@@ -1,0 +1,51 @@
+#include "main_window.h"
+
+#include <QApplication>
+#include <QCommandLineParser>
+#include <QMessageBox>
+#include <QFileInfo>
+#include <QIcon>
+#include <QLibraryInfo>
+#include <QLocale>
+#include <QSettings>
+#include <QTranslator>
+
+int main(int argc, char* argv[])
+{
+    QApplication app(argc, argv);
+    QCoreApplication::setOrganizationName(QStringLiteral("MDGUI"));
+    QCoreApplication::setApplicationName(QStringLiteral("mdgui"));
+    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QGuiApplication::setDesktopFileName(QStringLiteral("mdgui"));
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("mdgui"),
+                                                QIcon::fromTheme(QStringLiteral("text-x-generic"))));
+    QTranslator qtTranslations;
+    if (qtTranslations.load(QLocale(QStringLiteral("ru_RU")), QStringLiteral("qtbase"),
+        QStringLiteral("_"), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {
+        app.installTranslator(&qtTranslations);
+    }
+    QCommandLineParser parser;
+    parser.setApplicationDescription(QStringLiteral("Markdown-редактор для Linux без веб-движка"));
+    parser.addHelpOption();
+    parser.addVersionOption();
+    parser.addPositionalArgument(QStringLiteral("path"), QStringLiteral("Markdown-файл или рабочий каталог"),
+                                 QStringLiteral("[path]"));
+    parser.process(app);
+    if (parser.positionalArguments().size() > 1) {
+        parser.showHelp(1);
+    }
+
+    QSettings settings;
+    MainWindow window(settings);
+    if (!parser.positionalArguments().isEmpty()) {
+        QString error;
+        const QString path = parser.positionalArguments().first();
+        const bool opened = QFileInfo(path).isDir() ? window.openWorkspace(path, &error)
+                                                  : window.openDocument(path, &error);
+        if (!opened && !error.isEmpty()) {
+            QMessageBox::warning(&window, QStringLiteral("Открытие документа"), error);
+        }
+    }
+    window.show();
+    return app.exec();
+}

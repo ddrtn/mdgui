@@ -1,0 +1,338 @@
+#include "export_service.h"
+#include "preview/mermaid_renderer.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <csignal>
+#include <unistd.h>
+
+namespace {
+void errorText(QString* error, const QString& text)
+{
+    if (error) {
+        *error = text;
+    }
+}
+
+bool fileHash(const QString& path, QByteArray* result)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!hash.addData(&file) || file.error() != QFileDevice::NoError) {
+        return false;
+    }
+    *result = hash.result();
+    return true;
+}
+} // namespace
+
+ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
+    : QObject(parent), m_pandoc(std::move(pandoc)), m_pdfEngine(std::move(pdfEngine))
+{
+    if (m_pandoc.isEmpty()) {
+        m_pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    }
+    if (m_pdfEngine.isEmpty()) {
+        m_pdfEngine = QStandardPaths::findExecutable(QStringLiteral("typst"));
+        if (m_pdfEngine.isEmpty()) {
+            m_pdfEngine = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+        }
+    }
+    m_process.setProcessChannelMode(QProcess::MergedChannels);
+    // A dedicated process group lets cancellation stop Pandoc and its PDF engine together.
+    m_process.setChildProcessModifier([] {
+        if (::setsid() < 0) {
+            constexpr char message[] = "Could not create a converter process group\n";
+            ::write(STDERR_FILENO, message, sizeof(message) - 1);
+            ::_exit(126);
+        }
+    });
+    m_killTimer.setSingleShot(true);
+    m_killTimer.setInterval(1500);
+    connect(&m_killTimer, &QTimer::timeout, this, [this] {
+        killProcessGroup(SIGKILL);
+        m_process.kill();
+    });
+    connect(&m_process, &QProcess::started, this, [this] {
+        m_processGroup = m_process.processId();
+        if (m_cancelled) {
+            cancel();
+            return;
+        }
+        m_process.write(m_source);
+        m_process.closeWriteChannel();
+        m_source.clear();
+    });
+    connect(&m_process, &QProcess::readyRead, this, [this] {
+        constexpr int maximumLog = 1024 * 1024;
+        const QByteArray chunk = m_process.readAll();
+        m_log.append(chunk.left(qMax(0, maximumLog - static_cast<int>(m_log.size()))));
+    });
+    connect(&m_process, &QProcess::finished, this, &ExportService::processFinished);
+    connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            complete(false, tr("Не удалось запустить конвертер: %1").arg(m_process.errorString()));
+        }
+    });
+}
+
+ExportService::~ExportService()
+{
+    if (m_preparation) {
+        m_preparation->disconnect(this);
+        m_preparation->requestInterruption();
+        m_preparation->wait();
+    }
+    if (m_process.state() != QProcess::NotRunning) {
+        m_process.blockSignals(true);
+        if (m_process.state() == QProcess::Starting) {
+            m_process.waitForStarted(1500);
+            m_processGroup = m_process.processId();
+        }
+        killProcessGroup(SIGKILL);
+        m_process.kill();
+        m_process.waitForFinished(1500);
+    }
+}
+
+bool ExportService::isBusy() const { return m_busy; }
+bool ExportService::wasCancelled() const { return m_cancelled; }
+QString ExportService::pdfEngine() const { return m_pdfEngine; }
+QStringList ExportService::warnings() const { return m_warnings; }
+bool ExportService::isAvailable(Format format) const
+{
+    return QFileInfo(m_pandoc).isFile() && QFileInfo(m_pandoc).isExecutable()
+           && (format != Format::Pdf || (QFileInfo(m_pdfEngine).isFile()
+                                         && QFileInfo(m_pdfEngine).isExecutable()));
+}
+
+QString ExportService::extension(Format format)
+{
+    switch (format) {
+    case Format::Pdf: return QStringLiteral("pdf");
+    case Format::Odt: return QStringLiteral("odt");
+    case Format::Html: return QStringLiteral("html");
+    case Format::Epub: return QStringLiteral("epub");
+    case Format::Fb2: return QStringLiteral("fb2");
+    }
+    return {};
+}
+
+bool ExportService::start(const QString& source, const QString& sourcePath, const QString& target,
+                          Format format, const ExportOptions& options, QString* error)
+{
+    if (m_busy) {
+        errorText(error, tr("Предыдущий экспорт ещё выполняется."));
+        return false;
+    }
+    if (format == Format::Pdf) {
+        static const QRegularExpression fontName(QStringLiteral("\\A[\\p{L}\\p{N} ._+,\\-]{1,120}\\z"));
+        if (!fontName.match(options.pdfFont).hasMatch()
+            || !fontName.match(options.pdfMonoFont).hasMatch()) {
+            errorText(error, tr("Укажите имена установленных PDF-шрифтов без управляющих символов "
+                               "и фрагментов шаблонного кода (до 120 символов)."));
+            return false;
+        }
+    }
+    if ((options.diagrams.dpi != 150 && options.diagrams.dpi != 300)
+        || !(options.diagrams.maximumWidthMm >= 10 && options.diagrams.maximumWidthMm <= 500)) {
+        errorText(error, tr("Некорректное качество или ширина диаграмм."));
+        return false;
+    }
+    if (!isAvailable(format)) {
+        errorText(error, tr("Для экспорта нужен Pandoc; для PDF дополнительно требуется Typst или XeLaTeX."));
+        return false;
+    }
+    const QString suffix = extension(format);
+    if (suffix.isEmpty() || target.isEmpty()) {
+        errorText(error, tr("Выберите поддерживаемый формат и целевой файл."));
+        return false;
+    }
+    m_target = QFileInfo(target).absoluteFilePath();
+    const QFileInfo targetInfo(m_target);
+    const QFileInfo sourceInfo(sourcePath);
+    if (!sourcePath.isEmpty()
+        && (sourceInfo.absoluteFilePath() == m_target
+            || (!sourceInfo.canonicalFilePath().isEmpty()
+                && sourceInfo.canonicalFilePath() == targetInfo.canonicalFilePath()))) {
+        errorText(error, tr("Нельзя заменять исходный Markdown-файл результатом экспорта."));
+        return false;
+    }
+    m_targetExisted = targetInfo.exists();
+    m_targetHash.clear();
+    if (targetInfo.isSymLink() || targetInfo.isDir()
+        || (m_targetExisted && (!options.overwrite || !fileHash(m_target, &m_targetHash)))) {
+        errorText(error, tr("Целевой файл уже существует или недоступен для безопасной перезаписи."));
+        return false;
+    }
+    m_temporary = std::make_unique<QTemporaryDir>(targetInfo.absolutePath()
+                                                + QStringLiteral("/.mdgui-export-XXXXXX"));
+    if (!m_temporary->isValid()) {
+        errorText(error, tr("Не удалось создать временный каталог рядом с целевым файлом."));
+        m_temporary.reset();
+        return false;
+    }
+    m_output = m_temporary->filePath(QStringLiteral("document.") + suffix);
+    QStringList arguments = {QStringLiteral("--from=gfm"), QStringLiteral("--standalone"),
+                              QStringLiteral("--output=") + m_output};
+    if (format != Format::Pdf) {
+        arguments.append(QStringLiteral("--to=") + (format == Format::Epub ? QStringLiteral("epub3") : suffix));
+    } else {
+        arguments.append(QStringLiteral("--pdf-engine=") + m_pdfEngine);
+        arguments.append(QStringLiteral("--variable=mainfont:") + options.pdfFont);
+        // Pandoc's native templates use different names for the code font.
+        const bool typst = QFileInfo(m_pdfEngine).baseName() == QStringLiteral("typst");
+        arguments.append((typst ? QStringLiteral("--variable=codefont:")
+                                : QStringLiteral("--variable=monofont:")) + options.pdfMonoFont);
+    }
+    if (!options.title.isEmpty()) {
+        arguments.append(QStringLiteral("--metadata=title:") + options.title);
+    }
+    if (!options.author.isEmpty()) {
+        arguments.append(QStringLiteral("--metadata=author:") + options.author);
+    }
+    const QString resourceDirectory = sourcePath.isEmpty() ? QDir::currentPath()
+                                                : QFileInfo(sourcePath).absolutePath();
+    if (!QFileInfo(resourceDirectory).isDir()) {
+        errorText(error, tr("Каталог исходного документа недоступен для загрузки изображений."));
+        m_temporary.reset();
+        return false;
+    }
+    arguments.append(QStringLiteral("--resource-path=") + resourceDirectory);
+    if (format == Format::Html) {
+        arguments.append(QStringLiteral("--embed-resources"));
+    }
+    m_process.setWorkingDirectory(resourceDirectory);
+    m_arguments = arguments;
+    m_warnings.clear();
+    m_log.clear();
+    m_processGroup = 0;
+    m_cancelled = false;
+    m_busy = true;
+    m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
+        format == Format::Html, MermaidRenderer::findProgram(), options.diagrams);
+    connect(m_preparation.get(), &QThread::finished, this, [this] {
+        const auto prepared = m_preparation->result;
+        if (m_cancelled || !prepared.error.isEmpty()) {
+            complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
+            return;
+        }
+        m_warnings = prepared.warnings;
+        m_source = prepared.markdown.toUtf8();
+        emit progress(tr("Конвертация документа…"));
+        m_process.start(m_pandoc, m_arguments);
+    });
+    emit started();
+    emit progress(tr("Подготовка диаграмм…"));
+    m_preparation->start();
+    if (m_cancelled) {
+        m_preparation->requestInterruption();
+    }
+    return true;
+}
+
+void ExportService::killProcessGroup(int signal)
+{
+    if (m_processGroup > 0) {
+        ::kill(-static_cast<pid_t>(m_processGroup), signal);
+    }
+}
+
+void ExportService::cancel()
+{
+    if (!m_busy) {
+        return;
+    }
+    m_cancelled = true;
+    if (m_preparation) {
+        m_preparation->requestInterruption();
+    }
+    // Do not signal a forked child before exec: it may still inherit the parent's
+    // handlers. The started callback retries cancellation after startup completes.
+    if (m_process.state() != QProcess::Running) {
+        return;
+    }
+    killProcessGroup(SIGTERM);
+    m_process.terminate();
+    m_killTimer.start();
+}
+
+bool ExportService::publish(QString* error)
+{
+    QByteArray currentHash;
+    const QFileInfo targetInfo(m_target);
+    const bool exists = targetInfo.exists();
+    if (targetInfo.isSymLink() || targetInfo.isDir() || exists != m_targetExisted
+        || (exists && (!fileHash(m_target, &currentHash) || currentHash != m_targetHash))) {
+        errorText(error, tr("Целевой файл изменился во время экспорта. Внешние изменения сохранены."));
+        return false;
+    }
+    QFile source(m_output);
+    if (!source.open(QIODevice::ReadOnly) || source.size() == 0) {
+        errorText(error, tr("Конвертер не создал непустой результат."));
+        return false;
+    }
+    QSaveFile target(m_target);
+    if (!target.open(QIODevice::WriteOnly)) {
+        errorText(error, tr("Не удалось открыть результат для записи: %1").arg(target.errorString()));
+        return false;
+    }
+    while (!source.atEnd()) {
+        const QByteArray bytes = source.read(64 * 1024);
+        if (source.error() != QFileDevice::NoError || target.write(bytes) != bytes.size()) {
+            errorText(error, tr("Ошибка записи результата экспорта."));
+            return false;
+        }
+    }
+    if (!target.commit()) {
+        errorText(error, tr("Не удалось завершить запись: %1").arg(target.errorString()));
+        return false;
+    }
+    return true;
+}
+
+void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
+{
+    if (!m_busy) {
+        return;
+    }
+    m_log.append(m_process.readAll().left(4096));
+    if (m_cancelled) {
+        killProcessGroup(SIGKILL);
+        complete(false, tr("Экспорт отменён."));
+    } else if (status != QProcess::NormalExit || exitCode != 0) {
+        complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
+    } else {
+        emit progress(tr("Запись результата…"));
+        QString error;
+        const bool success = publish(&error);
+        QString message = success ? tr("Экспорт завершён: %1").arg(m_target) : error;
+        if (success && !m_warnings.isEmpty()) {
+            message += tr("\nПредупреждения:\n") + m_warnings.join(QLatin1Char('\n'));
+        }
+        complete(success, message);
+    }
+}
+
+void ExportService::complete(bool success, const QString& message)
+{
+    m_killTimer.stop();
+    m_busy = false;
+    m_processGroup = 0;
+    m_source.clear();
+    if (m_preparation) {
+        m_preparation->wait();
+        m_preparation.reset();
+    }
+    m_temporary.reset();
+    emit finished(success, message);
+}

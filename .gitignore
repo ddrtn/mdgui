@@ -1,0 +1,9 @@
+/build/
+/CMakeFiles/
+/CMakeCache.txt
+*.user
+*.user.*
+/CMakeUserPresets.json
+/.mdgui/
+/.cache/
+/compile_commands.json

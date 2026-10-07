@@ -1,0 +1,30 @@
+{
+    "version": 3,
+    "configurePresets": [
+        {
+            "name": "atom-debug",
+            "displayName": "Debug, external build directory (Atom)",
+            "generator": "Unix Makefiles",
+            "binaryDir": "${sourceDir}/../mdgui-build",
+            "cacheVariables": {
+                "CMAKE_BUILD_TYPE": "Debug",
+                "BUILD_TESTING": "ON"
+            }
+        }
+    ],
+    "buildPresets": [
+        {
+            "name": "atom-debug",
+            "configurePreset": "atom-debug",
+            "jobs": 1
+        }
+    ],
+    "testPresets": [
+        {
+            "name": "atom-debug",
+            "configurePreset": "atom-debug",
+            "execution": { "jobs": 1 },
+            "output": { "outputOnFailure": true }
+        }
+    ]
+}

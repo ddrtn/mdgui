@@ -1,0 +1,25 @@
+<RCC>
+  <qresource prefix="/icons/actions">
+    <file alias="new.svg">icons/actions/new.svg</file>
+    <file alias="open.svg">icons/actions/open.svg</file>
+    <file alias="folder.svg">icons/actions/folder.svg</file>
+    <file alias="save.svg">icons/actions/save.svg</file>
+    <file alias="save-as.svg">icons/actions/save-as.svg</file>
+    <file alias="export.svg">icons/actions/export.svg</file>
+    <file alias="quit.svg">icons/actions/quit.svg</file>
+    <file alias="undo.svg">icons/actions/undo.svg</file>
+    <file alias="redo.svg">icons/actions/redo.svg</file>
+    <file alias="search.svg">icons/actions/search.svg</file>
+    <file alias="next.svg">icons/actions/next.svg</file>
+    <file alias="previous.svg">icons/actions/previous.svg</file>
+    <file alias="line.svg">icons/actions/line.svg</file>
+    <file alias="editor.svg">icons/actions/editor.svg</file>
+    <file alias="preview.svg">icons/actions/preview.svg</file>
+    <file alias="split.svg">icons/actions/split.svg</file>
+    <file alias="wrap.svg">icons/actions/wrap.svg</file>
+    <file alias="up.svg">icons/actions/up.svg</file>
+    <file alias="down.svg">icons/actions/down.svg</file>
+    <file alias="refresh.svg">icons/actions/refresh.svg</file>
+    <file alias="sidebar.svg">icons/actions/sidebar.svg</file>
+  </qresource>
+</RCC>

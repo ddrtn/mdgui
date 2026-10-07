@@ -1,0 +1,856 @@
+#include "main_window.h"
+#include "action_icons.h"
+
+#include "document/document_session.h"
+#include "editor/markdown_editor.h"
+#include "export/export_service.h"
+#include "preview/markdown_preview.h"
+#include "workspace/workspace_controller.h"
+#include "workspace/workspace_model.h"
+
+#include <QAction>
+#include <QActionGroup>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QDesktopServices>
+#include <QDir>
+#include <QDockWidget>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QInputDialog>
+#include <QItemSelectionModel>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenuBar>
+#include <QMenu>
+#include <QMessageBox>
+#include <QProgressDialog>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QSignalBlocker>
+#include <QSettings>
+#include <QSplitter>
+#include <QStatusBar>
+#include <QStyle>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTimer>
+#include <QToolBar>
+#include <QTreeView>
+#include <QVBoxLayout>
+
+MainWindow::MainWindow(QSettings& settings, QWidget* parent)
+    : QMainWindow(parent), m_settings(settings), m_session(new DocumentSession(this)),
+      m_editor(new MarkdownEditor(this)), m_preview(new MarkdownPreview(this)),
+      m_documentSplitter(new QSplitter(Qt::Horizontal, this)), m_tree(new QTreeView(this)),
+      m_workspace(new WorkspaceController(this, settings.format() == QSettings::IniFormat
+          ? QFileInfo(settings.fileName()).absolutePath() + QStringLiteral("/workspaces") : QString())),
+      m_export(new ExportService(this)),
+      m_previewTimer(new QTimer(this)), m_positionLabel(new QLabel(this)),
+      m_encodingLabel(new QLabel(this)), m_searchBar(new QWidget(this)),
+      m_searchInput(new QLineEdit(this))
+{
+    setObjectName(QStringLiteral("mainWindow"));
+    resize(1000, 650);
+    m_editor->attachDocument(m_session->document());
+    m_documentSplitter->setObjectName(QStringLiteral("documentSplitter"));
+    m_documentSplitter->setChildrenCollapsible(false);
+    m_documentSplitter->addWidget(m_editor);
+    m_documentSplitter->addWidget(m_preview);
+    m_documentSplitter->setSizes({500, 500});
+
+    auto* central = new QWidget(this);
+    auto* centralLayout = new QVBoxLayout(central);
+    centralLayout->setContentsMargins(0, 0, 0, 0);
+    centralLayout->setSpacing(0);
+    centralLayout->addWidget(m_documentSplitter, 1);
+    auto* searchLayout = new QHBoxLayout(m_searchBar);
+    searchLayout->addWidget(new QLabel(tr("Найти:"), m_searchBar));
+    m_searchInput->setObjectName(QStringLiteral("searchInput"));
+    m_searchInput->setClearButtonEnabled(true);
+    searchLayout->addWidget(m_searchInput, 1);
+    auto* previous = new QPushButton(tr("Назад"), m_searchBar);
+    auto* next = new QPushButton(tr("Далее"), m_searchBar);
+    auto* closeSearch = new QPushButton(tr("Закрыть"), m_searchBar);
+    searchLayout->addWidget(previous);
+    searchLayout->addWidget(next);
+    searchLayout->addWidget(closeSearch);
+    centralLayout->addWidget(m_searchBar);
+    m_searchBar->hide();
+    setCentralWidget(central);
+
+    auto* dock = new QDockWidget(tr("Документы"), this);
+    dock->setObjectName(QStringLiteral("workspaceDock"));
+    dock->setAllowedAreas(Qt::LeftDockWidgetArea | Qt::RightDockWidgetArea);
+    m_tree->setObjectName(QStringLiteral("workspaceTree"));
+    m_tree->setAccessibleName(tr("Дерево документов"));
+    m_tree->setHeaderHidden(true);
+    m_tree->setModel(m_workspace->model());
+    m_tree->setSelectionMode(QAbstractItemView::SingleSelection);
+    m_tree->setDragDropMode(QAbstractItemView::InternalMove);
+    m_tree->setDefaultDropAction(Qt::MoveAction);
+    m_tree->setDropIndicatorShown(true);
+    m_tree->setUniformRowHeights(true);
+    m_tree->setContextMenuPolicy(Qt::ActionsContextMenu);
+    m_tree->setSortingEnabled(false);
+    auto* workspacePanel = new QWidget(dock);
+    auto* workspaceLayout = new QVBoxLayout(workspacePanel);
+    workspaceLayout->setContentsMargins(0, 0, 0, 0);
+    auto* workspaceTools = new QToolBar(tr("Дерево документов"), workspacePanel);
+    workspaceTools->setObjectName(QStringLiteral("workspaceTools"));
+    workspaceTools->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    workspaceLayout->addWidget(workspaceTools);
+    workspaceLayout->addWidget(m_tree);
+    dock->setWidget(workspacePanel);
+    addDockWidget(Qt::LeftDockWidgetArea, dock);
+    connect(m_tree, &QTreeView::clicked, this, &MainWindow::activateTreeDocument);
+    connect(m_tree, &QTreeView::activated, this, &MainWindow::activateTreeDocument);
+    connect(m_tree, &QTreeView::expanded, this, [this](const QModelIndex& index) {
+        if (!m_restoringTree) {
+            m_workspace->setExpanded(m_workspace->model()->relativePath(index), true);
+        }
+    });
+    connect(m_tree, &QTreeView::collapsed, this, [this](const QModelIndex& index) {
+        if (!m_restoringTree) {
+            m_workspace->setExpanded(m_workspace->model()->relativePath(index), false);
+        }
+    });
+    connect(m_tree->selectionModel(), &QItemSelectionModel::currentChanged, this,
+            [this](const QModelIndex& current) {
+                if (!m_restoringTree) {
+                    m_workspace->setSelected(m_workspace->model()->relativePath(current));
+                }
+                const bool valid = current.isValid();
+                if (m_moveUpAction) {
+                    m_moveUpAction->setEnabled(valid && current.row() > 0);
+                    m_moveDownAction->setEnabled(valid && current.row() + 1
+                        < m_workspace->model()->rowCount(current.parent()));
+                }
+            });
+    connect(m_workspace, &WorkspaceController::treeAboutToChange, this,
+            [this] { m_restoringTree = true; });
+    connect(m_workspace, &WorkspaceController::treeChanged, this, &MainWindow::restoreTreeState);
+    connect(m_workspace->model(), &QAbstractItemModel::rowsMoved, this, [this] {
+        const auto current = m_tree->currentIndex();
+        if (m_moveUpAction) {
+            m_moveUpAction->setEnabled(current.isValid() && current.row() > 0);
+            m_moveDownAction->setEnabled(current.isValid() && current.row() + 1
+                < m_workspace->model()->rowCount(current.parent()));
+        }
+    });
+    connect(m_workspace, &WorkspaceController::warning, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 15000); });
+    connect(m_workspace, &WorkspaceController::activeDocumentRenamed, this,
+            [this](const QString& previousPath, const QString& path) {
+                if (m_session->filePath() == previousPath && !m_session->relocateFile(path)) {
+                    statusBar()->showMessage(tr("Файл переименован и изменён извне; текст сохранён в редакторе."), 15000);
+                }
+            });
+
+    m_previewTimer->setSingleShot(true);
+    m_previewTimer->setInterval(250);
+    connect(m_previewTimer, &QTimer::timeout, this, &MainWindow::updatePreview);
+    connect(m_editor, &QPlainTextEdit::textChanged, this, &MainWindow::documentChanged);
+    connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::updateStatus);
+    connect(m_session->document(), &QTextDocument::modificationChanged, this,
+            &MainWindow::updateStatus);
+    connect(m_session, &DocumentSession::filePathChanged, this, [this] {
+        m_previewDirty = true;
+        m_preview->invalidate();
+        m_preview->verticalScrollBar()->setValue(0);
+        updatePreview();
+        updateStatus();
+        m_workspace->setActiveDocument(m_session->filePath());
+        selectActiveDocument();
+    });
+    connect(m_preview, &MarkdownPreview::markdownLinkRequested, this,
+            [this](const QString& path, const QString& fragment) {
+                if (!maybeSave()) {
+                    return;
+                }
+                QString error;
+                if (!openDocument(path, &error)) {
+                    QMessageBox::warning(this, tr("Открытие документа"), error);
+                } else if (!fragment.isEmpty()) {
+                    m_preview->navigateToAnchor(fragment);
+                }
+            });
+    connect(m_preview, &MarkdownPreview::externalLinkRequested, this, [this](const QUrl& url) {
+        if (!QDesktopServices::openUrl(url)) {
+            statusBar()->showMessage(tr("Не удалось открыть ссылку: %1").arg(url.toString()), 5000);
+        }
+    });
+    connect(m_searchInput, &QLineEdit::returnPressed, this, [this] { findText(); });
+    connect(next, &QPushButton::clicked, this, [this] { findText(); });
+    connect(previous, &QPushButton::clicked, this, [this] { findText(true); });
+    connect(closeSearch, &QPushButton::clicked, this, [this] {
+        m_searchBar->hide();
+        (m_mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview)
+                                       : static_cast<QWidget*>(m_editor))->setFocus();
+    });
+    statusBar()->addPermanentWidget(m_positionLabel);
+    statusBar()->addPermanentWidget(m_encodingLabel);
+    auto* previewStatus = new QLabel(tr("Превью: обновление…"), this);
+    previewStatus->setObjectName(QStringLiteral("previewStatus"));
+    previewStatus->hide();
+    statusBar()->addPermanentWidget(previewStatus);
+    connect(m_preview, &MarkdownPreview::renderingChanged, previewStatus, &QWidget::setVisible);
+    createActions();
+    connect(m_export, &ExportService::started, this, [this] {
+        if (!m_export->isBusy()) {
+            return;
+        }
+        m_exportAction->setEnabled(false);
+        // No idle dialog means no deferred QProgressDialog force-show timer.
+        m_exportProgress = new QProgressDialog(tr("Экспорт документа…"), tr("Отмена"), 0, 0, this);
+        m_exportProgress->setObjectName(QStringLiteral("exportProgress"));
+        m_exportProgress->setWindowTitle(tr("Экспорт"));
+        m_exportProgress->setWindowModality(Qt::NonModal);
+        m_exportProgress->setMinimumDuration(0);
+        connect(m_exportProgress, &QProgressDialog::canceled, m_export, &ExportService::cancel);
+        m_exportProgress->show();
+    });
+    connect(m_export, &ExportService::progress, this, [this](const QString& stage) {
+        if (m_exportProgress && m_export->isBusy()) {
+            m_exportProgress->setLabelText(stage);
+        }
+    });
+    connect(m_export, &ExportService::finished, this, [this](bool success, const QString& message) {
+        if (m_exportProgress) {
+            m_exportProgress->reset();
+            m_exportProgress->hide();
+            m_exportProgress->deleteLater();
+            m_exportProgress = nullptr;
+        }
+        m_exportAction->setEnabled(true);
+        if (!success && !m_export->wasCancelled()) {
+            QMessageBox warning(QMessageBox::Warning, tr("Ошибка экспорта"),
+                tr("Не удалось завершить экспорт. Подробности приведены в журнале."),
+                QMessageBox::Ok, this);
+            warning.setTextFormat(Qt::PlainText);
+            warning.setDetailedText(message);
+            warning.exec();
+        } else if (success && !m_export->warnings().isEmpty()) {
+            QMessageBox warning(QMessageBox::Warning, tr("Экспорт с предупреждениями"),
+                tr("Файл создан, но качество диаграмм требует проверки. "
+                   "Откройте подробности перед использованием результата."), QMessageBox::Ok, this);
+            warning.setObjectName(QStringLiteral("exportWarnings"));
+            warning.setTextFormat(Qt::PlainText);
+            warning.setDetailedText(m_export->warnings().join(QLatin1Char('\n')));
+            warning.exec();
+            statusBar()->showMessage(tr("Экспорт завершён с предупреждениями."), 15000);
+        } else {
+            statusBar()->showMessage(message, 15000);
+        }
+        if (m_closeAfterExport) {
+            m_closeAfterExport = false;
+            QTimer::singleShot(0, this, [this] { close(); });
+        }
+    });
+    workspaceTools->addAction(m_moveUpAction);
+    workspaceTools->addAction(m_moveDownAction);
+    auto* refreshTree = workspaceTools->addAction(tr("Обновить"));
+    refreshTree->setObjectName(QStringLiteral("refreshWorkspace"));
+    refreshTree->setShortcut(QKeySequence(QStringLiteral("F5")));
+    setActionIcon(refreshTree, QStringLiteral("refresh"));
+    refreshTree->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    m_tree->addAction(refreshTree);
+    connect(refreshTree, &QAction::triggered, m_workspace, &WorkspaceController::refresh);
+    menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addSeparator();
+    menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addAction(dock->toggleViewAction());
+    setActionIcon(dock->toggleViewAction(), QStringLiteral("sidebar"));
+    restoreSettings();
+    updateStatus();
+}
+
+DocumentSession* MainWindow::session() const { return m_session; }
+MarkdownEditor* MainWindow::editor() const { return m_editor; }
+MarkdownPreview* MainWindow::preview() const { return m_preview; }
+MainWindow::DisplayMode MainWindow::displayMode() const { return m_mode; }
+WorkspaceController* MainWindow::workspace() const { return m_workspace; }
+ExportService* MainWindow::exportService() const { return m_export; }
+
+void MainWindow::createActions()
+{
+    auto* fileMenu = menuBar()->addMenu(tr("&Файл"));
+    auto* toolBar = addToolBar(tr("Основная панель"));
+    toolBar->setObjectName(QStringLiteral("mainToolBar"));
+    toolBar->setMovable(false);
+    toolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    toolBar->setIconSize(QSize(24, 24));
+    const auto addAction = [this](QMenu* menu, const QString& text, const QKeySequence& shortcut,
+                                 auto callback) {
+        auto* action = menu->addAction(text);
+        action->setShortcut(shortcut);
+        connect(action, &QAction::triggered, this, callback);
+        return action;
+    };
+    toolBar->addAction(addAction(fileMenu, tr("&Новый"), QKeySequence::New, [this] { newDocument(); }));
+    toolBar->addAction(addAction(fileMenu, tr("&Открыть…"), QKeySequence::Open,
+                                [this] { chooseDocument(); }));
+    auto* openDirectory = addAction(fileMenu, tr("Открыть каталог…"),
+                                    QKeySequence(QStringLiteral("Ctrl+Shift+O")),
+                                    [this] { chooseWorkspace(); });
+    openDirectory->setObjectName(QStringLiteral("openWorkspaceAction"));
+    toolBar->addAction(openDirectory);
+    toolBar->addAction(addAction(fileMenu, tr("&Сохранить"), QKeySequence::Save,
+                                [this] { saveDocument(); }));
+    addAction(fileMenu, tr("Сохранить &как…"), QKeySequence::SaveAs,
+              [this] { saveDocument(true); });
+    m_exportAction = addAction(fileMenu, tr("Экспорт…"), QKeySequence(QStringLiteral("Ctrl+E")),
+                               [this] { chooseExport(); });
+    m_exportAction->setObjectName(QStringLiteral("exportAction"));
+    toolBar->addAction(m_exportAction);
+    fileMenu->addSeparator();
+    addAction(fileMenu, tr("&Выход"), QKeySequence::Quit, [this] { close(); });
+
+    auto* editMenu = menuBar()->addMenu(tr("&Правка"));
+    m_undoAction = addAction(editMenu, tr("&Отменить"), QKeySequence::Undo,
+                             [this] { m_editor->undo(); });
+    m_redoAction = addAction(editMenu, tr("&Повторить"), QKeySequence::Redo,
+                             [this] { m_editor->redo(); });
+    m_undoAction->setEnabled(false);
+    m_redoAction->setEnabled(false);
+    connect(m_editor, &QPlainTextEdit::undoAvailable, m_undoAction, &QAction::setEnabled);
+    connect(m_editor, &QPlainTextEdit::redoAvailable, m_redoAction, &QAction::setEnabled);
+    toolBar->addSeparator();
+    toolBar->addAction(m_undoAction);
+    toolBar->addAction(m_redoAction);
+    editMenu->addSeparator();
+    toolBar->addAction(addAction(editMenu, tr("Найти…"), QKeySequence::Find, [this] { showSearch(); }));
+    addAction(editMenu, tr("Найти далее"), QKeySequence::FindNext, [this] { findText(); });
+    addAction(editMenu, tr("Найти назад"), QKeySequence::FindPrevious,
+              [this] { findText(true); });
+    addAction(editMenu, tr("Перейти к строке…"), QKeySequence(QStringLiteral("Ctrl+G")),
+              [this] { goToLine(); });
+    editMenu->addSeparator();
+    m_moveUpAction = editMenu->addAction(tr("Выше в дереве"));
+    m_moveDownAction = editMenu->addAction(tr("Ниже в дереве"));
+    m_moveUpAction->setObjectName(QStringLiteral("moveTreeUp"));
+    m_moveDownAction->setObjectName(QStringLiteral("moveTreeDown"));
+    m_moveUpAction->setShortcut(QKeySequence(QStringLiteral("Alt+Up")));
+    m_moveDownAction->setShortcut(QKeySequence(QStringLiteral("Alt+Down")));
+    for (auto* action : {m_moveUpAction, m_moveDownAction}) {
+        action->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+        action->setEnabled(false);
+        m_tree->addAction(action);
+    }
+    const auto moveTree = [this](int direction) {
+        const QPersistentModelIndex current(m_tree->currentIndex());
+        if (m_workspace->model()->moveSibling(current, direction)) {
+            m_tree->setCurrentIndex(current);
+            // The selected index stays persistent, so currentChanged may not be emitted.
+            m_moveUpAction->setEnabled(current.row() > 0);
+            m_moveDownAction->setEnabled(current.row() + 1
+                < m_workspace->model()->rowCount(current.parent()));
+        }
+    };
+    connect(m_moveUpAction, &QAction::triggered, this, [moveTree] { moveTree(-1); });
+    connect(m_moveDownAction, &QAction::triggered, this, [moveTree] { moveTree(1); });
+
+    auto* viewMenu = menuBar()->addMenu(tr("&Вид"));
+    viewMenu->setObjectName(QStringLiteral("viewMenu"));
+    auto* modeGroup = new QActionGroup(this);
+    modeGroup->setExclusive(true);
+    const QString labels[] = {tr("Редактор"), tr("Превью"), tr("Редактор и превью")};
+    toolBar->addSeparator();
+    for (int i = 0; i < 3; ++i) {
+        auto* action = viewMenu->addAction(labels[i]);
+        action->setObjectName(QStringLiteral("modeAction%1").arg(i));
+        action->setCheckable(true);
+        action->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+%1").arg(i + 1)));
+        modeGroup->addAction(action);
+        toolBar->addAction(action);
+        m_modeActions[i] = action;
+        connect(action, &QAction::triggered, this,
+                [this, i] { setDisplayMode(static_cast<DisplayMode>(i)); });
+    }
+    auto* wrapAction = viewMenu->addAction(tr("Перенос длинных строк"));
+    wrapAction->setCheckable(true);
+    wrapAction->setChecked(m_settings.value(QStringLiteral("editor/wordWrap"), true).toBool());
+    m_editor->setLineWrapMode(wrapAction->isChecked() ? QPlainTextEdit::WidgetWidth
+                                                    : QPlainTextEdit::NoWrap);
+    connect(wrapAction, &QAction::toggled, this, [this](bool enabled) {
+        m_editor->setLineWrapMode(enabled ? QPlainTextEdit::WidgetWidth : QPlainTextEdit::NoWrap);
+    });
+    const auto decorate = [](QMenu* menu, const QStringList& names) {
+        int index = 0;
+        for (auto* action : menu->actions()) {
+            if (!action->isSeparator()) {
+                setActionIcon(action, names.at(index++));
+            }
+        }
+    };
+    decorate(fileMenu, {"new", "open", "folder", "save", "save-as", "export", "quit"});
+    decorate(editMenu, {"undo", "redo", "search", "next", "previous", "line", "up", "down"});
+    decorate(viewMenu, {"editor", "preview", "split", "wrap"});
+}
+
+void MainWindow::setDisplayMode(DisplayMode mode)
+{
+    if (mode != DisplayMode::Editor && mode != DisplayMode::Preview && mode != DisplayMode::Split) {
+        return;
+    }
+    if (m_mode == DisplayMode::Split && mode != DisplayMode::Split) {
+        m_splitState = m_documentSplitter->saveState();
+    }
+    m_mode = mode;
+    m_editor->setVisible(mode != DisplayMode::Preview);
+    m_preview->setVisible(mode != DisplayMode::Editor);
+    if (mode == DisplayMode::Split && !m_splitState.isEmpty()) {
+        m_documentSplitter->restoreState(m_splitState);
+    }
+    m_modeActions[static_cast<int>(mode)]->setChecked(true);
+    if (mode != DisplayMode::Editor) {
+        updatePreview();
+    } else {
+        m_previewTimer->stop();
+        // Hidden layouts may change width, font or theme before they are shown again.
+        m_previewDirty = true;
+        m_preview->invalidate();
+    }
+    (mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview)
+                                 : static_cast<QWidget*>(m_editor))->setFocus();
+}
+
+void MainWindow::documentChanged()
+{
+    m_previewDirty = true;
+    m_preview->invalidate();
+    if (m_mode != DisplayMode::Editor) {
+        m_previewTimer->start();
+    }
+    updateStatus();
+}
+
+void MainWindow::updatePreview()
+{
+    m_previewTimer->stop();
+    if (m_mode == DisplayMode::Editor || !m_previewDirty) {
+        return;
+    }
+    m_preview->render(m_session->sourceText(), m_session->filePath());
+    m_previewDirty = false;
+}
+
+void MainWindow::updateStatus()
+{
+    const QString name = m_session->filePath().isEmpty() ? tr("Без имени")
+                                                        : QFileInfo(m_session->filePath()).fileName();
+    setWindowTitle(QStringLiteral("%1[*] — MDGUI").arg(name));
+    setWindowModified(m_session->isModified());
+    setWindowFilePath(m_session->filePath());
+    const QTextCursor cursor = m_editor->textCursor();
+    m_positionLabel->setText(tr("Стр. %1, стлб. %2")
+                                .arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
+    m_encodingLabel->setText(m_session->encodingDescription());
+}
+
+bool MainWindow::openDocument(const QString& path, QString* error)
+{
+    // Callers in the interactive UI must run maybeSave() first.
+    if (!m_session->openFile(path, error)) {
+        return false;
+    }
+    m_editor->moveCursor(QTextCursor::Start);
+    m_preview->verticalScrollBar()->setValue(0);
+    m_settings.setValue(QStringLiteral("files/lastDirectory"), QFileInfo(path).absolutePath());
+    return true;
+}
+
+bool MainWindow::maybeSave()
+{
+    if (!m_session->isModified()) {
+        return true;
+    }
+    const auto choice = QMessageBox::warning(this, tr("Несохранённые изменения"),
+                                             tr("Сохранить изменения текущего документа?"),
+                                             QMessageBox::Save | QMessageBox::Discard
+                                                 | QMessageBox::Cancel,
+                                             QMessageBox::Save);
+    if (choice == QMessageBox::Save) {
+        return saveDocument();
+    }
+    return choice == QMessageBox::Discard;
+}
+
+void MainWindow::newDocument()
+{
+    if (maybeSave()) {
+        m_session->newDocument();
+        m_editor->setFocus();
+    }
+}
+
+void MainWindow::chooseDocument()
+{
+    if (!maybeSave()) {
+        return;
+    }
+    const QString path = QFileDialog::getOpenFileName(
+        this, tr("Открыть Markdown"), m_settings.value(QStringLiteral("files/lastDirectory")).toString(),
+        tr("Markdown (*.md *.markdown *.MD *.MARKDOWN);;Все файлы (*)"));
+    if (path.isEmpty()) {
+        return;
+    }
+    QString error;
+    if (!openDocument(path, &error)) {
+        QMessageBox::warning(this, tr("Открытие документа"), error);
+    }
+}
+
+bool MainWindow::openWorkspace(const QString& path, QString* error)
+{
+    if (!maybeSave()) {
+        return false;
+    }
+    if (!m_workspace->openDirectory(path, error)) {
+        return false;
+    }
+    m_settings.setValue(QStringLiteral("files/lastWorkspace"), m_workspace->rootPath());
+    auto* dock = findChild<QDockWidget*>(QStringLiteral("workspaceDock"));
+    dock->setWindowTitle(QFileInfo(m_workspace->rootPath()).fileName());
+    dock->setToolTip(m_workspace->rootPath());
+    dock->show();
+    const QString restoredDocument = m_workspace->layout().activeDocument;
+    m_restoringTree = true;
+    m_session->newDocument();
+    if (!restoredDocument.isEmpty()) {
+        QString documentError;
+        if (!openDocument(QDir(m_workspace->rootPath()).filePath(restoredDocument), &documentError)) {
+            statusBar()->showMessage(documentError, 10000);
+        }
+    }
+    restoreTreeState();
+    return true;
+}
+
+void MainWindow::chooseWorkspace()
+{
+    const QString path = QFileDialog::getExistingDirectory(this, tr("Открыть рабочий каталог"),
+        m_settings.value(QStringLiteral("files/lastWorkspace")).toString());
+    if (path.isEmpty()) {
+        return;
+    }
+    QString error;
+    if (!openWorkspace(path, &error) && !error.isEmpty()) {
+        QMessageBox::warning(this, tr("Открытие каталога"), error);
+    }
+}
+
+void MainWindow::activateTreeDocument(const QModelIndex& index)
+{
+    auto* model = m_workspace->model();
+    if (!index.isValid() || model->isDirectory(index)) {
+        return;
+    }
+    const QString path = model->absolutePath(index);
+    if (path == m_session->filePath()) {
+        return;
+    }
+    if (!maybeSave()) {
+        selectActiveDocument();
+        return;
+    }
+    QString error;
+    if (!openDocument(path, &error)) {
+        QMessageBox::warning(this, tr("Открытие документа"), error);
+        selectActiveDocument();
+    }
+}
+
+void MainWindow::selectActiveDocument()
+{
+    if (m_restoringTree) {
+        return;
+    }
+    auto* model = m_workspace->model();
+    const auto index = model->indexForPath(m_workspace->relativePathForFile(m_session->filePath()));
+    if (index.isValid()) {
+        for (auto parent = index.parent(); parent.isValid(); parent = parent.parent()) {
+            m_tree->expand(parent);
+        }
+        m_tree->setCurrentIndex(index);
+        m_tree->scrollTo(index);
+    }
+}
+
+void MainWindow::restoreTreeState()
+{
+    m_restoringTree = true;
+    const QSignalBlocker blocker(m_tree->selectionModel());
+    auto* model = m_workspace->model();
+    for (const auto& path : m_workspace->layout().expanded) {
+        m_tree->expand(model->indexForPath(path));
+    }
+    const auto selected = model->indexForPath(m_workspace->layout().selected);
+    if (selected.isValid()) {
+        m_tree->setCurrentIndex(selected);
+    }
+    m_restoringTree = false;
+    if (m_moveUpAction) {
+        m_moveUpAction->setEnabled(selected.isValid() && selected.row() > 0);
+        m_moveDownAction->setEnabled(selected.isValid() && selected.row() + 1
+                                      < model->rowCount(selected.parent()));
+    }
+}
+
+bool MainWindow::saveDocument(bool saveAs)
+{
+    QString path = m_session->filePath();
+    if (saveAs || path.isEmpty()) {
+        path = QFileDialog::getSaveFileName(this, tr("Сохранить Markdown"),
+                                           path.isEmpty() ? QStringLiteral("document.md") : path,
+                                           tr("Markdown (*.md *.markdown);;Все файлы (*)"));
+        if (path.isEmpty()) {
+            return false;
+        }
+    }
+    QString error;
+    auto result = m_session->saveFile(path, false, &error);
+    if (result == DocumentSession::SaveResult::Conflict) {
+        const auto answer = QMessageBox::warning(
+            this, tr("Конфликт сохранения"),
+            error + tr("\nПерезаписать файл текущим текстом из редактора?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            return false;
+        }
+        result = m_session->saveFile(path, true, &error);
+    }
+    if (result != DocumentSession::SaveResult::Saved) {
+        QMessageBox::warning(this, tr("Сохранение документа"), error);
+        return false;
+    }
+    statusBar()->showMessage(tr("Документ сохранён"), 3000);
+    return true;
+}
+
+void MainWindow::chooseExport()
+{
+    if (m_export->isBusy()) {
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("exportOptions"));
+    dialog.setWindowTitle(tr("Экспорт документа"));
+    dialog.setMinimumWidth(440);
+    auto* layout = new QFormLayout(&dialog);
+    auto* formatInput = new QComboBox(&dialog);
+    formatInput->setObjectName(QStringLiteral("exportFormat"));
+    const ExportService::Format formats[] = {ExportService::Format::Pdf, ExportService::Format::Odt,
+        ExportService::Format::Html, ExportService::Format::Epub, ExportService::Format::Fb2};
+    for (const auto format : formats) {
+        formatInput->addItem(ExportService::extension(format).toUpper(), static_cast<int>(format));
+    }
+    const int savedFormat = m_settings.value(QStringLiteral("export/format"), 2).toInt();
+    formatInput->setCurrentIndex(savedFormat >= 0 && savedFormat < 5 ? savedFormat : 2);
+    auto* titleInput = new QLineEdit(QFileInfo(m_session->filePath()).completeBaseName(), &dialog);
+    titleInput->setObjectName(QStringLiteral("exportTitle"));
+    auto* authorInput = new QLineEdit(m_settings.value(QStringLiteral("export/author")).toString(), &dialog);
+    authorInput->setObjectName(QStringLiteral("exportAuthor"));
+    auto* fontInput = new QLineEdit(m_settings.value(QStringLiteral("export/pdfFont"),
+                                                    QStringLiteral("DejaVu Serif")).toString(), &dialog);
+    fontInput->setObjectName(QStringLiteral("exportPdfFont"));
+    auto* monoFontInput = new QLineEdit(m_settings.value(QStringLiteral("export/pdfMonoFont"),
+        QStringLiteral("DejaVu Sans Mono")).toString(), &dialog);
+    monoFontInput->setObjectName(QStringLiteral("exportPdfMonoFont"));
+    auto* dependencyLabel = new QLabel(&dialog);
+    dependencyLabel->setWordWrap(true);
+    layout->addRow(tr("Формат:"), formatInput);
+    layout->addRow(tr("Заголовок:"), titleInput);
+    layout->addRow(tr("Автор:"), authorInput);
+    layout->addRow(tr("Шрифт PDF:"), fontInput);
+    layout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
+    layout->addRow(dependencyLabel);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    layout->addRow(buttons);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, buttons, dependencyLabel] {
+        const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
+        const bool pdf = format == ExportService::Format::Pdf;
+        const bool available = m_export->isAvailable(format);
+        fontInput->setEnabled(pdf);
+        monoFontInput->setEnabled(pdf);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(available);
+        dependencyLabel->setText(!available
+            ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
+            : pdf ? tr("Движок PDF: %1. Оба шрифта должны быть установлены и поддерживать кириллицу.")
+                        .arg(QFileInfo(m_export->pdfEngine()).fileName())
+                  : tr("Экспортируется текущий текст, включая несохранённые изменения."));
+        dialog.adjustSize();
+    };
+    connect(formatInput, &QComboBox::currentIndexChanged, &dialog, updateOptions);
+    updateOptions();
+    if (dialog.exec() != QDialog::Accepted) {
+        return;
+    }
+    const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
+    const QString suffix = ExportService::extension(format);
+    const QFileInfo sourceInfo(m_session->filePath());
+    const QString name = m_session->filePath().isEmpty() ? QStringLiteral("document")
+                                                        : sourceInfo.completeBaseName();
+    const QString directory = m_settings.value(QStringLiteral("export/directory"),
+        m_session->filePath().isEmpty() ? QDir::currentPath() : sourceInfo.absolutePath()).toString();
+    QString target = QFileDialog::getSaveFileName(this, tr("Экспорт в %1").arg(suffix.toUpper()),
+        QDir(directory).filePath(name + QLatin1Char('.') + suffix),
+        tr("Документ %1 (*.%2)").arg(suffix.toUpper(), suffix), nullptr,
+        QFileDialog::DontConfirmOverwrite);
+    if (target.isEmpty()) {
+        return;
+    }
+    if (!target.endsWith(QLatin1Char('.') + suffix, Qt::CaseInsensitive)) {
+        target += QLatin1Char('.') + suffix;
+    }
+    ExportOptions options;
+    options.title = titleInput->text();
+    options.author = authorInput->text();
+    options.pdfFont = fontInput->text().trimmed();
+    if (options.pdfFont.isEmpty()) {
+        options.pdfFont = QStringLiteral("DejaVu Serif");
+    }
+    options.pdfMonoFont = monoFontInput->text().trimmed();
+    if (options.pdfMonoFont.isEmpty()) {
+        options.pdfMonoFont = QStringLiteral("DejaVu Sans Mono");
+    }
+    if (QFileInfo::exists(target)) {
+        if (QMessageBox::question(this, tr("Перезапись результата"),
+            tr("Файл уже существует. Заменить его после успешного экспорта?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+            return;
+        }
+        options.overwrite = true;
+    }
+    QString error;
+    if (!m_export->start(m_session->sourceText(), m_session->filePath(), target, format, options, &error)) {
+        QMessageBox::warning(this, tr("Экспорт"), error);
+        return;
+    }
+    m_settings.setValue(QStringLiteral("export/format"), formatInput->currentIndex());
+    m_settings.setValue(QStringLiteral("export/author"), options.author);
+    m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
+    m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
+    m_settings.setValue(QStringLiteral("export/directory"), QFileInfo(target).absolutePath());
+}
+
+void MainWindow::showSearch()
+{
+    m_searchBar->show();
+    const QString selected = m_mode == DisplayMode::Preview ? m_preview->textCursor().selectedText()
+                                                          : m_editor->textCursor().selectedText();
+    if (!selected.isEmpty() && !selected.contains(QChar::ParagraphSeparator)) {
+        m_searchInput->setText(selected);
+    }
+    m_searchInput->setFocus();
+    m_searchInput->selectAll();
+}
+
+void MainWindow::findText(bool backwards)
+{
+    const QString text = m_searchInput->text();
+    if (text.isEmpty()) {
+        showSearch();
+        return;
+    }
+    const auto flags = backwards ? QTextDocument::FindBackward : QTextDocument::FindFlags();
+    const auto searchIn = [&text, flags, backwards](auto* widget) {
+        const QTextCursor original = widget->textCursor();
+        if (widget->find(text, flags)) {
+            return true;
+        }
+        widget->moveCursor(backwards ? QTextCursor::End : QTextCursor::Start);
+        if (widget->find(text, flags)) {
+            return true;
+        }
+        widget->setTextCursor(original);
+        return false;
+    };
+    const bool found = m_mode == DisplayMode::Preview ? searchIn(m_preview) : searchIn(m_editor);
+    if (!found) {
+        statusBar()->showMessage(tr("Текст не найден"), 3000);
+    }
+}
+
+void MainWindow::goToLine()
+{
+    bool accepted = false;
+    const int line = QInputDialog::getInt(this, tr("Перейти к строке"), tr("Номер строки:"),
+                                         m_editor->textCursor().blockNumber() + 1, 1,
+                                         m_session->document()->blockCount(), 1, &accepted);
+    if (!accepted) {
+        return;
+    }
+    if (m_mode == DisplayMode::Preview) {
+        setDisplayMode(DisplayMode::Editor);
+    }
+    m_editor->setTextCursor(QTextCursor(m_session->document()->findBlockByNumber(line - 1)));
+    m_editor->centerCursor();
+    m_editor->setFocus();
+}
+
+void MainWindow::restoreSettings()
+{
+    restoreGeometry(m_settings.value(QStringLiteral("window/geometry")).toByteArray());
+    restoreState(m_settings.value(QStringLiteral("window/state")).toByteArray());
+    m_splitState = m_settings.value(QStringLiteral("window/splitter")).toByteArray();
+    const int mode = m_settings.value(QStringLiteral("window/mode"), 2).toInt();
+    // Start outside split mode so restoring a single-pane mode cannot overwrite saved widths.
+    m_mode = DisplayMode::Editor;
+    setDisplayMode(mode >= 0 && mode <= 2 ? static_cast<DisplayMode>(mode) : DisplayMode::Split);
+}
+
+void MainWindow::persistSettings()
+{
+    m_workspace->flush();
+    if (m_mode == DisplayMode::Split) {
+        m_splitState = m_documentSplitter->saveState();
+    }
+    m_settings.setValue(QStringLiteral("window/geometry"), saveGeometry());
+    m_settings.setValue(QStringLiteral("window/state"), saveState());
+    m_settings.setValue(QStringLiteral("window/splitter"), m_splitState);
+    m_settings.setValue(QStringLiteral("window/mode"), static_cast<int>(m_mode));
+    m_settings.setValue(QStringLiteral("editor/wordWrap"),
+                        m_editor->lineWrapMode() != QPlainTextEdit::NoWrap);
+    m_settings.sync();
+}
+
+void MainWindow::closeEvent(QCloseEvent* event)
+{
+    if (m_export->isBusy()) {
+        event->ignore();
+        if (QMessageBox::question(this, tr("Экспорт выполняется"),
+            tr("Отменить экспорт и закрыть окно?"), QMessageBox::Yes | QMessageBox::No,
+            QMessageBox::No) == QMessageBox::Yes) {
+            m_closeAfterExport = true;
+            if (m_export->isBusy()) {
+                m_export->cancel();
+            } else {
+                // Conversion may finish while the confirmation runs its nested event loop.
+                m_closeAfterExport = false;
+                QTimer::singleShot(0, this, [this] { close(); });
+            }
+        }
+        return;
+    }
+    if (!maybeSave()) {
+        event->ignore();
+        return;
+    }
+    QString layoutError;
+    if (!m_workspace->flush(&layoutError)) {
+        const auto answer = QMessageBox::warning(this, tr("Layout не сохранён"),
+            layoutError + tr("\nВыйти без сохранения текущего порядка дерева?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+        if (answer != QMessageBox::Yes) {
+            event->ignore();
+            return;
+        }
+    }
+    persistSettings();
+    event->accept();
+}

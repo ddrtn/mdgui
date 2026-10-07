@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=MDGUI
+GenericName=Markdown Editor
+GenericName[ru]=Редактор Markdown
+Comment=Edit and preview Markdown documents without a web engine
+Comment[ru]=Редактирование и превью Markdown без веб-движка
+Exec=mdgui %f
+TryExec=mdgui
+Icon=mdgui
+Terminal=false
+Categories=Utility;TextEditor;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=mdgui
+Keywords=Markdown;notes;editor;
+Keywords[ru]=Markdown;заметки;редактор;

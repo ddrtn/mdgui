@@ -1,0 +1,186 @@
+#include "document_session.h"
+
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QPlainTextDocumentLayout>
+#include <QSaveFile>
+#include <QStringDecoder>
+#include <QTextDocument>
+
+namespace {
+void setError(QString* error, const QString& message)
+{
+    if (error) {
+        *error = message;
+    }
+}
+
+QByteArray hash(const QByteArray& bytes)
+{
+    return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
+}
+
+QString resolvedPath(const QString& path)
+{
+    const QFileInfo info(path);
+    const QString canonical = info.canonicalFilePath();
+    return canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+}
+} // namespace
+
+DocumentSession::DocumentSession(QObject* parent)
+    : QObject(parent), m_document(new QTextDocument(this))
+{
+    m_document->setDocumentLayout(new QPlainTextDocumentLayout(m_document));
+}
+
+QTextDocument* DocumentSession::document() const { return m_document; }
+QString DocumentSession::filePath() const { return m_filePath; }
+bool DocumentSession::isModified() const { return m_document->isModified(); }
+
+QString DocumentSession::sourceText() const
+{
+    // toPlainText() replaces non-breaking spaces. Keep them in Markdown source.
+    QString text = m_document->toRawText();
+    text.replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    return text;
+}
+
+QString DocumentSession::encodingDescription() const
+{
+    return QStringLiteral("UTF-8%1 · %2")
+        .arg(m_hasBom ? QStringLiteral(" BOM") : QString(),
+             m_lineEnding == QStringLiteral("\r\n") ? QStringLiteral("CRLF")
+             : m_lineEnding == QStringLiteral("\r") ? QStringLiteral("CR")
+                                                    : QStringLiteral("LF"));
+}
+
+void DocumentSession::newDocument()
+{
+    m_filePath.clear();
+    m_diskHash.clear();
+    m_originalBytes.clear();
+    m_originalText.clear();
+    m_lineEnding = QStringLiteral("\n");
+    m_hasBom = false;
+    m_document->setPlainText({});
+    m_document->setModified(false);
+    emit filePathChanged(m_filePath);
+}
+
+bool DocumentSession::openFile(const QString& path, QString* error)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        setError(error, tr("Не удалось открыть файл: %1").arg(file.errorString()));
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError) {
+        setError(error, tr("Не удалось прочитать файл: %1").arg(file.errorString()));
+        return false;
+    }
+    const bool hasBom = bytes.startsWith(QByteArray::fromHex("efbbbf"));
+    const QByteArray payload = hasBom ? bytes.mid(3) : bytes;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    QString text = decoder.decode(payload);
+    if (decoder.hasError() || text.contains(QChar::Null)) {
+        setError(error, tr("Файл должен содержать текст в UTF-8. Текущий документ сохранён в редакторе."));
+        return false;
+    }
+    QString lineEnding = QStringLiteral("\n");
+    const qsizetype firstCr = text.indexOf(QLatin1Char('\r'));
+    const qsizetype firstLf = text.indexOf(QLatin1Char('\n'));
+    if (firstCr >= 0 && (firstLf < 0 || firstCr < firstLf)) {
+        lineEnding = text.mid(firstCr, 2) == QStringLiteral("\r\n")
+                         ? QStringLiteral("\r\n") : QStringLiteral("\r");
+    }
+    text.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+
+    // Only replace the active session after every validation has succeeded.
+    m_filePath = resolvedPath(path);
+    m_lineEnding = lineEnding;
+    m_hasBom = hasBom;
+    m_diskHash = hash(bytes);
+    m_originalBytes = bytes;
+    m_document->setPlainText(text);
+    m_originalText = sourceText();
+    m_document->setModified(false);
+    emit filePathChanged(m_filePath);
+    return true;
+}
+
+bool DocumentSession::relocateFile(const QString& path)
+{
+    if (m_filePath.isEmpty()) {
+        return false;
+    }
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return false;
+    }
+    const QByteArray bytes = file.readAll();
+    if (file.error() != QFileDevice::NoError || hash(bytes) != m_diskHash) {
+        return false;
+    }
+    m_filePath = resolvedPath(path);
+    emit filePathChanged(m_filePath);
+    return true;
+}
+
+DocumentSession::SaveResult DocumentSession::saveFile(const QString& path,
+                                                     bool overwriteExternal, QString* error)
+{
+    const QString target = path.isEmpty() ? m_filePath : resolvedPath(path);
+    if (target.isEmpty()) {
+        setError(error, tr("Выберите путь для сохранения документа."));
+        return SaveResult::Error;
+    }
+    if (!overwriteExternal) {
+        if (target == m_filePath) {
+            QFile current(target);
+            if (!current.open(QIODevice::ReadOnly)) {
+                setError(error, tr("Файл исчез или стал недоступен после открытия."));
+                return SaveResult::Conflict;
+            }
+            const QByteArray currentBytes = current.readAll();
+            if (current.error() != QFileDevice::NoError || hash(currentBytes) != m_diskHash) {
+                setError(error, tr("Файл изменён другой программой после открытия."));
+                return SaveResult::Conflict;
+            }
+        } else if (QFileInfo::exists(target)) {
+            setError(error, tr("Файл с таким именем уже существует."));
+            return SaveResult::Conflict;
+        }
+    }
+
+    const QString source = sourceText();
+    QByteArray bytes;
+    if (source == m_originalText) {
+        bytes = m_originalBytes;
+    } else {
+        QString output = source;
+        if (m_lineEnding != QStringLiteral("\n")) {
+            output.replace(QStringLiteral("\n"), m_lineEnding);
+        }
+        bytes = output.toUtf8();
+        if (m_hasBom) {
+            bytes.prepend(QByteArray::fromHex("efbbbf"));
+        }
+    }
+    QSaveFile file(target);
+    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.commit()) {
+        setError(error, tr("Не удалось сохранить файл: %1").arg(file.errorString()));
+        return SaveResult::Error;
+    }
+    m_filePath = target;
+    m_diskHash = hash(bytes);
+    m_originalBytes = bytes;
+    m_originalText = source;
+    m_document->setModified(false);
+    emit filePathChanged(m_filePath);
+    return SaveResult::Saved;
+}

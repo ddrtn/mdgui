@@ -1,0 +1,173 @@
+cmake_minimum_required(VERSION 3.22)
+project(mdgui VERSION 0.1.0 LANGUAGES CXX)
+
+if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
+    message(FATAL_ERROR "Use an external build directory: cmake -S . -B ../mdgui-build")
+endif()
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_AUTOMOC ON)
+set(CMAKE_AUTORCC ON)
+# AUTOMOC has its own process pool; keep it serial on the Atom host too.
+set(CMAKE_AUTOGEN_PARALLEL 1)
+
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg)
+include(CTest)
+include(GNUInstallDirs)
+set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
+    OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+
+add_library(mdgui_core STATIC
+    assets/actions.qrc
+    src/app/action_icons.cpp
+    src/app/action_icons.h
+    src/app/main_window.cpp
+    src/app/main_window.h
+    src/document/document_session.cpp
+    src/document/document_session.h
+    src/document/markdown_fences.cpp
+    src/document/markdown_fences.h
+    src/editor/markdown_editor.cpp
+    src/editor/markdown_editor.h
+    src/editor/markdown_highlighter.cpp
+    src/editor/markdown_highlighter.h
+    src/export/export_service.cpp
+    src/export/export_service.h
+    src/export/export_preparation.cpp
+    src/export/export_preparation.h
+    src/preview/markdown_preview.cpp
+    src/preview/markdown_preview.h
+    src/preview/preview_worker.cpp
+    src/preview/preview_worker.h
+    src/preview/code_tokens.cpp
+    src/preview/code_tokens.h
+    src/preview/mermaid_renderer.cpp
+    src/preview/mermaid_renderer.h
+    src/preview/svg_text.cpp
+    src/preview/svg_text.h
+    src/preview/preview_markup.cpp
+    src/preview/preview_markup.h
+    src/workspace/layout_store.cpp
+    src/workspace/layout_store.h
+    src/workspace/workspace_model.cpp
+    src/workspace/workspace_model.h
+    src/workspace/workspace_controller.cpp
+    src/workspace/workspace_controller.h
+)
+target_include_directories(mdgui_core PUBLIC src)
+target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg)
+file(RELATIVE_PATH mdgui_mermaid_relative "${CMAKE_INSTALL_FULL_BINDIR}"
+    "${CMAKE_INSTALL_FULL_LIBEXECDIR}/mdgui/mmdr")
+set_source_files_properties(src/preview/mermaid_renderer.cpp PROPERTIES
+    COMPILE_DEFINITIONS "MDGUI_MERMAID_RELATIVE_PATH=\"${mdgui_mermaid_relative}\"")
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+    target_compile_options(mdgui_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+endif()
+
+add_executable(mdgui src/app/main.cpp)
+target_link_libraries(mdgui PRIVATE mdgui_core)
+
+install(TARGETS mdgui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES assets/mdgui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+install(FILES assets/icons/mdgui.svg
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS README.md)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" mdgui_installed_readme)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
+    CONTENT "${mdgui_installed_readme}")
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR})
+install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
+set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
+    "Optional trusted mmdr binary to include in the local installation/package")
+if(MDGUI_MERMAID_EXECUTABLE)
+    if(NOT EXISTS "${MDGUI_MERMAID_EXECUTABLE}" OR IS_DIRECTORY "${MDGUI_MERMAID_EXECUTABLE}")
+        message(FATAL_ERROR "MDGUI_MERMAID_EXECUTABLE must point to an existing mmdr executable")
+    endif()
+    install(PROGRAMS "${MDGUI_MERMAID_EXECUTABLE}"
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/mdgui RENAME mmdr)
+    install(FILES docs/third-party/mmdr-LICENSE.txt
+        DESTINATION ${CMAKE_INSTALL_DOCDIR}/third-party)
+endif()
+
+# Export tools are optional; do not pull a large TeX installation into the editor.
+set(MDGUI_PACKAGE_MAINTAINER "Local MDGUI build" CACHE STRING
+    "Debian package maintainer (set Name <email> before public distribution)")
+set(CPACK_GENERATOR "DEB")
+set(CPACK_PACKAGE_NAME "mdgui")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Markdown editor for Linux using Qt Widgets")
+set(CPACK_PACKAGE_CONTACT "${MDGUI_PACKAGE_MAINTAINER}")
+set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+set(CPACK_THREADS 1)
+set(CPACK_STRIP_FILES TRUE)
+set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+set(CPACK_DEBIAN_PACKAGE_SECTION "editors")
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+set(CPACK_DEBIAN_PACKAGE_DEPENDS "qt6-qpa-plugins")
+set(CPACK_DEBIAN_PACKAGE_RECOMMENDS "qt6-wayland, qt6-translations-l10n, qt6-svg-plugins")
+set(CPACK_DEBIAN_PACKAGE_SUGGESTS "pandoc, texlive-xetex, fonts-dejavu-core")
+include(CPack)
+
+if(BUILD_TESTING)
+    find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_tests tests/unit/editor_tests.cpp)
+    target_link_libraries(mdgui_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    add_test(NAME mdgui_tests COMMAND mdgui_tests)
+    add_executable(mdgui_workspace_tests tests/unit/workspace_tests.cpp)
+    target_link_libraries(mdgui_workspace_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_workspace_tests COMMAND mdgui_workspace_tests)
+    add_executable(mdgui_preview_tests tests/unit/preview_tests.cpp)
+    target_link_libraries(mdgui_preview_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_preview_tests COMMAND mdgui_preview_tests)
+    add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders codeHighlighting mermaidRealDiagrams mermaidMultilineLabels)
+    set_tests_properties(mdgui_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5"
+        TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_hidpi_tests PROPERTIES TIMEOUT 120)
+    add_executable(mdgui_launch_tests tests/integration/launch_tests.cpp)
+    target_link_libraries(mdgui_launch_tests PRIVATE Qt6::Core Qt6::Test)
+    target_compile_definitions(mdgui_launch_tests PRIVATE
+        MDGUI_BINARY="$<TARGET_FILE:mdgui>"
+        MDGUI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    add_dependencies(mdgui_launch_tests mdgui)
+    add_test(NAME mdgui_launch_tests COMMAND mdgui_launch_tests)
+    add_executable(mdgui_corpus_check tests/integration/corpus_check.cpp)
+    target_link_libraries(mdgui_corpus_check PRIVATE mdgui_core)
+    find_program(DESKTOP_FILE_VALIDATE desktop-file-validate)
+    if(DESKTOP_FILE_VALIDATE)
+        add_test(NAME mdgui_desktop_validate
+            COMMAND ${DESKTOP_FILE_VALIDATE} ${CMAKE_CURRENT_SOURCE_DIR}/assets/mdgui.desktop)
+    endif()
+    add_executable(mdgui_fake_converter tests/helpers/fake_converter.cpp)
+    target_link_libraries(mdgui_fake_converter PRIVATE Qt6::Core)
+    add_executable(mdgui_export_tests tests/unit/export_tests.cpp)
+    target_link_libraries(mdgui_export_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_export_tests PRIVATE
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
+    add_dependencies(mdgui_export_tests mdgui_fake_converter)
+    add_executable(mdgui_fake_mermaid tests/helpers/fake_mermaid.cpp)
+    target_link_libraries(mdgui_fake_mermaid PRIVATE Qt6::Core)
+    target_compile_definitions(mdgui_preview_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_preview_tests mdgui_fake_mermaid)
+    target_compile_definitions(mdgui_export_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_export_tests mdgui_fake_mermaid)
+    add_test(NAME mdgui_export_tests COMMAND mdgui_export_tests)
+    set_tests_properties(mdgui_tests mdgui_workspace_tests mdgui_preview_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 60
+        RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_export_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        TIMEOUT 180
+        RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_preview_tests PROPERTIES TIMEOUT 120)
+    set_tests_properties(mdgui_launch_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+endif()

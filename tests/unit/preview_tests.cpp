@@ -1,0 +1,792 @@
+#include "app/main_window.h"
+#include "app/action_icons.h"
+#include "document/document_session.h"
+#include "editor/markdown_editor.h"
+#include "preview/markdown_preview.h"
+#include "preview/code_tokens.h"
+#include "preview/mermaid_renderer.h"
+#include "preview/svg_text.h"
+#include "preview/preview_markup.h"
+#include "preview/preview_worker.h"
+#include "workspace/workspace_controller.h"
+#include "workspace/workspace_model.h"
+
+#include <QApplication>
+#include <QAction>
+#include <QElapsedTimer>
+#include <QDialog>
+#include <QFile>
+#include <QImage>
+#include <QLabel>
+#include <QPalette>
+#include <QPainter>
+#include <QProcess>
+#include <QMenu>
+#include <QMenuBar>
+#include <QScopeGuard>
+#include <QScrollBar>
+#include <QSettings>
+#include <QSignalSpy>
+#include <QSlider>
+#include <QSvgRenderer>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBlock>
+#include <QTextDocument>
+#include <QTextTable>
+#include <QToolBar>
+#include <QThread>
+#include <QTimer>
+#include <QTreeView>
+#include <QXmlStreamReader>
+
+namespace {
+QString largeSource(const QString& marker)
+{
+    return QStringLiteral("## Раздел\n\nАбзац **жирный** и `код`.\n\n").repeated(600)
+           + QStringLiteral("\n# ") + marker;
+}
+
+int tokenAt(QTextDocument* document, const QString& word)
+{
+    QTextCursor cursor = document->find(word);
+    return cursor.isNull() ? 0 : cursor.charFormat().property(PreviewMarkup::TokenProperty).toInt();
+}
+
+int diagramCount(QTextDocument* document)
+{
+    int result = 0;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto format = it.fragment().charFormat();
+            if (format.isImageFormat()
+                && format.toImageFormat().name().startsWith(QStringLiteral("mdgui-mermaid:"))) {
+                ++result;
+            }
+        }
+    }
+    return result;
+}
+
+PreviewRequest diagramRequest(const QString& source, const QString& program)
+{
+    PreviewRequest request;
+    request.width = 520;
+    request.font = QApplication::font();
+    request.source = source;
+    request.mermaidProgram = program;
+    return request;
+}
+} // namespace
+
+class PreviewTests : public QObject {
+    Q_OBJECT
+private slots:
+    void init();
+    void newestLargeSnapshotWins();
+    void smallSnapshotReplacesPendingLarge();
+    void invalidationRejectsCompletion();
+    void asynchronousImagesAndAnchors();
+    void resizesAndThemeChanges();
+    void resizingInvalidatedDocument();
+    void keyboardFocusAndTreeOrder();
+    void hiddenPreviewStopsAndRestarts();
+    void editingWhileRenderingKeepsUndo();
+    void destructionWhileRendering();
+    void actionIcons();
+    void tablesHaveBorders();
+    void codeHighlighting();
+    void codeLexicalStates();
+    void fenceBoundariesAndContainers();
+    void mermaidRealDiagrams_data();
+    void mermaidRealDiagrams();
+    void mermaidErrorsAndLimits();
+    void mermaidCancellationAndCache();
+    void mermaidAsynchronousAndTheme();
+    void mermaidZoomViewer();
+    void mermaidMultilineLabels_data();
+    void mermaidMultilineLabels();
+    void svgUnsupportedTextIsPreserved();
+    void previewFeaturesScreenshots();
+};
+
+void PreviewTests::init()
+{
+    QTest::failOnWarning(QRegularExpression(QStringLiteral(
+        ".*(QObject::|QThread:|QPixmap:|QXmlStreamWriter:|timer.*thread).*")));
+}
+
+void PreviewTests::newestLargeSnapshotWins()
+{
+    MarkdownPreview preview;
+    preview.resize(520, 400);
+    preview.show();
+    QSignalSpy rendered(&preview, &MarkdownPreview::rendered);
+    preview.render(largeSource(QStringLiteral("OldMarker")), {});
+    QVERIFY(preview.isRendering());
+    QTest::qWait(20);
+    for (int version = 0; version < 10; ++version) {
+        preview.render(largeSource(QStringLiteral("Version%1").arg(version)), {});
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QVERIFY(preview.toPlainText().endsWith(QStringLiteral("Version9")));
+    QVERIFY(!preview.toPlainText().contains(QStringLiteral("OldMarker")));
+    QCOMPARE(preview.document()->thread(), QApplication::instance()->thread());
+    QCOMPARE(rendered.count(), 1);
+}
+
+void PreviewTests::smallSnapshotReplacesPendingLarge()
+{
+    MarkdownPreview preview;
+    preview.render(largeSource(QStringLiteral("OldMarker")), {});
+    QTest::qWait(20);
+    preview.render(QStringLiteral("# LatestSmall"), {});
+    QVERIFY(!preview.isRendering());
+    QCOMPARE(preview.toPlainText(), QStringLiteral("LatestSmall"));
+    QTest::qWait(600);
+    QCOMPARE(preview.toPlainText(), QStringLiteral("LatestSmall"));
+}
+
+void PreviewTests::invalidationRejectsCompletion()
+{
+    MarkdownPreview preview;
+    preview.render(QStringLiteral("# Previous"), {});
+    QSignalSpy rendered(&preview, &MarkdownPreview::rendered);
+    preview.render(largeSource(QStringLiteral("Invalidated")), {});
+    QTest::qWait(20);
+    preview.invalidate();
+    QTest::qWait(600);
+    QVERIFY(!preview.isRendering());
+    QCOMPARE(rendered.count(), 0);
+    QCOMPARE(preview.toPlainText(), QStringLiteral("Previous"));
+}
+
+void PreviewTests::asynchronousImagesAndAnchors()
+{
+    QTemporaryDir directory;
+    QImage image(12, 12, QImage::Format_ARGB32);
+    image.fill(Qt::green);
+    QVERIFY(image.save(directory.filePath(QStringLiteral("image.png"))));
+    MarkdownPreview preview;
+    preview.resize(520, 400);
+    preview.show();
+    const QString source = QStringLiteral("![Image](image.png)\n\n")
+        + largeSource(QStringLiteral("TargetAnchor"));
+    preview.render(source, directory.filePath(QStringLiteral("source.md")));
+    preview.navigateToAnchor(QStringLiteral("targetanchor"));
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    const QVariant resource = preview.document()->resource(QTextDocument::ImageResource,
+                                                          QUrl(QStringLiteral("image.png")));
+    QVERIFY(!resource.isNull());
+    QVERIFY(resource.canConvert<QImage>());
+    QVERIFY(preview.verticalScrollBar()->value() > 0);
+    const auto last = preview.document()->lastBlock();
+    QTextCursor cursor(last);
+    cursor.movePosition(QTextCursor::NextCharacter, QTextCursor::KeepAnchor);
+    QVERIFY(cursor.charFormat().anchorNames().contains(QStringLiteral("targetanchor")));
+    QTemporaryDir other;
+    preview.render(source, other.filePath(QStringLiteral("source.md")));
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QVERIFY(preview.document()->resource(QTextDocument::ImageResource,
+                                         QUrl(QStringLiteral("image.png"))).isNull());
+}
+
+void PreviewTests::resizesAndThemeChanges()
+{
+    MarkdownPreview preview;
+    preview.resize(520, 400);
+    preview.show();
+    const QString source = largeSource(QStringLiteral("ResizeMarker"));
+    preview.render(source, {});
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QElapsedTimer timer;
+    timer.start();
+    preview.resize(360, 400);
+    preview.resize(640, 400);
+    QVERIFY2(timer.elapsed() < 250, "Resize must not lay out large Markdown in the GUI");
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QCOMPARE(preview.document()->pageSize().width(), qreal(preview.viewport()->width()));
+    QPalette dark = preview.palette();
+    dark.setColor(QPalette::Base, QColor(QStringLiteral("#101010")));
+    dark.setColor(QPalette::Text, Qt::white);
+    preview.setPalette(dark);
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QVERIFY(preview.document()->defaultStyleSheet().contains(QStringLiteral("#7dd3fc")));
+    QVERIFY(preview.toPlainText().endsWith(QStringLiteral("ResizeMarker")));
+}
+
+void PreviewTests::hiddenPreviewStopsAndRestarts()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.setDisplayMode(MainWindow::DisplayMode::Editor);
+    window.editor()->insertPlainText(largeSource(QStringLiteral("HiddenMarker")));
+    window.setDisplayMode(MainWindow::DisplayMode::Split);
+    QVERIFY(window.preview()->isRendering());
+    window.setDisplayMode(MainWindow::DisplayMode::Editor);
+    QVERIFY(!window.preview()->isRendering());
+    QTest::qWait(400);
+    QVERIFY(!window.preview()->toPlainText().contains(QStringLiteral("HiddenMarker")));
+    window.setDisplayMode(MainWindow::DisplayMode::Split);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.preview()->isRendering(), 15000);
+    QVERIFY(window.preview()->toPlainText().contains(QStringLiteral("HiddenMarker")));
+}
+
+void PreviewTests::resizingInvalidatedDocument()
+{
+    MarkdownPreview preview;
+    preview.resize(520, 400);
+    preview.show();
+    const QString source = largeSource(QStringLiteral("Previous"));
+    preview.render(source, {});
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    preview.invalidate();
+    QElapsedTimer timer;
+    timer.start();
+    preview.resize(320, 400);
+    QVERIFY2(timer.elapsed() < 250, "Invalidated large layouts must not reflow in the GUI");
+    preview.render(source + QStringLiteral("\n# Latest"), {});
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 15000);
+    QVERIFY(preview.toPlainText().endsWith(QStringLiteral("Latest")));
+}
+
+void PreviewTests::keyboardFocusAndTreeOrder()
+{
+    QTemporaryDir directory;
+    for (const QString name : {QStringLiteral("A.md"), QStringLiteral("B.md")}) {
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("# Test\n") > 0);
+    }
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    QVERIFY(window.openWorkspace(directory.path()));
+    window.show();
+    window.activateWindow();
+    window.editor()->setFocus();
+    QTRY_VERIFY(window.editor()->hasFocus());
+    QTest::keyClick(window.editor(), Qt::Key_2, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(window.displayMode(), MainWindow::DisplayMode::Preview);
+    QTRY_VERIFY(window.preview()->hasFocus());
+    QTest::keyClick(window.preview(), Qt::Key_3, Qt::ControlModifier | Qt::AltModifier);
+    QCOMPARE(window.displayMode(), MainWindow::DisplayMode::Split);
+    QTRY_VERIFY(window.editor()->hasFocus());
+    auto* tree = window.findChild<QTreeView*>(QStringLiteral("workspaceTree"));
+    QVERIFY(tree);
+    tree->setCurrentIndex(window.workspace()->model()->indexForPath(QStringLiteral("A.md")));
+    tree->setFocus();
+    QTRY_VERIFY(tree->hasFocus());
+    QTest::keyClick(tree, Qt::Key_Down, Qt::AltModifier);
+    QCOMPARE(window.workspace()->model()->indexForPath(QStringLiteral("A.md")).row(), 1);
+    QTest::keyClick(tree, Qt::Key_Up, Qt::AltModifier);
+    QCOMPARE(window.workspace()->model()->indexForPath(QStringLiteral("A.md")).row(), 0);
+}
+
+void PreviewTests::editingWhileRenderingKeepsUndo()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.setDisplayMode(MainWindow::DisplayMode::Editor);
+    const QString source = largeSource(QStringLiteral("BeforeEdit"));
+    window.editor()->insertPlainText(source);
+    window.setDisplayMode(MainWindow::DisplayMode::Split);
+    auto* status = window.findChild<QLabel*>(QStringLiteral("previewStatus"));
+    QVERIFY(status && !status->isHidden());
+    bool edited = false;
+    QTimer::singleShot(50, &window, [&] {
+        QTextCursor cursor = window.editor()->textCursor();
+        cursor.beginEditBlock();
+        cursor.insertText(QStringLiteral("\n# AfterEdit"));
+        cursor.endEditBlock();
+        window.editor()->setTextCursor(cursor);
+        edited = true;
+    });
+    QTRY_VERIFY_WITH_TIMEOUT(window.preview()->toPlainText().endsWith(QStringLiteral("AfterEdit")), 15000);
+    QVERIFY(edited);
+    QVERIFY(status->isHidden());
+    QCOMPARE(window.session()->sourceText(), source + QStringLiteral("\n# AfterEdit"));
+    window.editor()->undo();
+    QCOMPARE(window.session()->sourceText(), source);
+}
+
+void PreviewTests::destructionWhileRendering()
+{
+    for (int attempt = 0; attempt < 4; ++attempt) {
+        auto preview = std::make_unique<MarkdownPreview>();
+        preview->render(largeSource(QStringLiteral("Closing")), {});
+        if (attempt % 2) {
+            QTest::qWait(20);
+        }
+        preview.reset();
+        QCoreApplication::processEvents();
+    }
+}
+
+void PreviewTests::actionIcons()
+{
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    int count = 0;
+    for (auto* menuAction : window.menuBar()->actions()) {
+        for (auto* action : menuAction->menu()->actions()) {
+            if (!action->isSeparator()) {
+                QVERIFY2(!action->icon().isNull(), qPrintable(action->text()));
+                QVERIFY(action->isIconVisibleInMenu());
+                QVERIFY(!action->toolTip().isEmpty());
+                QVERIFY(!action->icon().pixmap(24, 24).isNull());
+                ++count;
+            }
+        }
+    }
+    QCOMPARE(count, 20);
+    for (auto* toolbar : window.findChildren<QToolBar*>()) {
+        QCOMPARE(toolbar->toolButtonStyle(), Qt::ToolButtonIconOnly);
+        for (auto* action : toolbar->actions()) {
+            if (!action->isSeparator()) {
+                QVERIFY(!action->icon().isNull());
+            }
+        }
+    }
+    QVERIFY(actionIcon(QStringLiteral("not-present")).isNull());
+    const auto original = QApplication::palette();
+    const auto restore = qScopeGuard([&] { QApplication::setPalette(original); });
+    QPalette light = original;
+    light.setColor(QPalette::WindowText, QColor("#202020"));
+    QApplication::setPalette(light);
+    const QImage lightIcon = actionIcon("save").pixmap(24, 24).toImage();
+    QPalette dark = original;
+    dark.setColor(QPalette::WindowText, QColor("#eeeeee"));
+    QApplication::setPalette(dark);
+    const QImage darkIcon = actionIcon("save").pixmap(24, 24).toImage();
+    bool visible = false;
+    for (int y = 0; y < lightIcon.height(); ++y) {
+        for (int x = 0; x < lightIcon.width(); ++x) {
+            if (lightIcon.pixelColor(x, y).alpha() > 128) {
+                QVERIFY(lightIcon.pixelColor(x, y).lightness() < 80);
+                QVERIFY(darkIcon.pixelColor(x, y).lightness() > 180);
+                visible = true;
+            }
+        }
+    }
+    QVERIFY(visible);
+}
+
+void PreviewTests::tablesHaveBorders()
+{
+    MarkdownPreview preview;
+    const QString source = QStringLiteral("| Имя | Число |\n|:---|---:|\n| Альфа | 42 |\n| Бета | 7 |\n");
+    preview.render(source, {});
+    const auto tableFor = [&]() -> QTextTable* {
+        for (auto* frame : preview.document()->rootFrame()->childFrames()) {
+            if (auto* table = qobject_cast<QTextTable*>(frame)) {
+                return table;
+            }
+        }
+        return nullptr;
+    };
+    QTextTable* table = tableFor();
+    QVERIFY(table);
+    QCOMPARE(table->rows(), 3);
+    QCOMPARE(table->format().headerRowCount(), 1);
+    QVERIFY(table->format().borderCollapse());
+    for (int row = 0; row < table->rows(); ++row) {
+        for (int column = 0; column < table->columns(); ++column) {
+            const auto format = table->cellAt(row, column).format().toTableCellFormat();
+            QCOMPARE(format.topBorder(), qreal(1));
+            QCOMPARE(format.bottomBorder(), qreal(1));
+            QCOMPARE(format.leftBorder(), qreal(1));
+            QCOMPARE(format.rightBorder(), qreal(1));
+            QCOMPARE(format.topBorderStyle(), QTextFrameFormat::BorderStyle_Solid);
+            QVERIFY(format.topPadding() >= 4);
+        }
+    }
+    const QColor border = table->format().borderBrush().color();
+    QPalette dark = preview.palette();
+    dark.setColor(QPalette::Base, QColor("#101010"));
+    dark.setColor(QPalette::Text, Qt::white);
+    preview.setPalette(dark);
+    QVERIFY(tableFor());
+    QVERIFY(tableFor()->format().borderBrush().color() != border);
+    QVERIFY(preview.toPlainText().contains(QStringLiteral("Альфа")));
+}
+
+void PreviewTests::codeHighlighting()
+{
+    MarkdownPreview preview;
+    const QString source = QStringLiteral("```cpp\nconst int count = 42; // note\nconst char* name = \"текст\";\n```\n\n"
+        "```python\ndef hello():\n    return True\n```\n\n"
+        "```json\n{\"enabled\": true, \"count\": 99}\n```\n\n"
+        "```unknown\nplain_token\n```\n");
+    preview.render(source, {});
+    QCOMPARE(tokenAt(preview.document(), "const"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "42"), int(CodeTokens::Number));
+    QCOMPARE(tokenAt(preview.document(), "note"), int(CodeTokens::Comment));
+    QCOMPARE(tokenAt(preview.document(), QStringLiteral("текст")), int(CodeTokens::String));
+    QCOMPARE(tokenAt(preview.document(), "def"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "True"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "enabled"), int(CodeTokens::String));
+    QCOMPARE(tokenAt(preview.document(), "true"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "plain_token"), 0);
+    const QColor original = preview.document()->find("const").charFormat().foreground().color();
+    QPalette dark = preview.palette();
+    dark.setColor(QPalette::Base, QColor("#101010"));
+    preview.setPalette(dark);
+    QVERIFY(preview.document()->find("const").charFormat().foreground().color() != original);
+    QCOMPARE(tokenAt(preview.document(), "42"), int(CodeTokens::Number));
+}
+
+void PreviewTests::codeLexicalStates()
+{
+    CodeTokens::State state;
+    auto spans = CodeTokens::highlightLine("/* first", "c++", state);
+    QVERIFY(!state.terminator.isEmpty());
+    QCOMPARE(spans.first().kind, CodeTokens::Comment);
+    spans = CodeTokens::highlightLine("still */ return 5;", "cpp", state);
+    QCOMPARE(spans.first().kind, CodeTokens::Comment);
+    QCOMPARE(spans.at(1).kind, CodeTokens::Keyword);
+    QVERIFY(state.terminator.isEmpty());
+    spans = CodeTokens::highlightLine("\"\"\"hello", "py", state);
+    QCOMPARE(spans.first().kind, CodeTokens::String);
+    QVERIFY(!state.terminator.isEmpty());
+    spans = CodeTokens::highlightLine("end\"\"\" # note", "python", state);
+    QCOMPARE(spans.first().kind, CodeTokens::String);
+    QCOMPARE(spans.last().kind, CodeTokens::Comment);
+    QVERIFY(state.terminator.isEmpty());
+    spans = CodeTokens::highlightLine("R\"tag(// not comment", "cpp", state);
+    QCOMPARE(spans.first().kind, CodeTokens::String);
+    QVERIFY(!state.terminator.isEmpty());
+    spans = CodeTokens::highlightLine(")tag\"; return 1;", "cpp", state);
+    QCOMPARE(spans.first().kind, CodeTokens::String);
+    QCOMPARE(spans.at(1).kind, CodeTokens::Keyword);
+    QVERIFY(state.terminator.isEmpty());
+    spans = CodeTokens::highlightLine("select 'it''s fine' -- note", "sql", state);
+    QCOMPARE(spans.first().kind, CodeTokens::Keyword);
+    QCOMPARE(spans.at(1).kind, CodeTokens::String);
+    QCOMPARE(spans.last().kind, CodeTokens::Comment);
+    QCOMPARE(CodeTokens::canonicalLanguage("yml"), QStringLiteral("yaml"));
+    QCOMPARE(CodeTokens::canonicalLanguage("ts"), QStringLiteral("typescript"));
+}
+
+void PreviewTests::fenceBoundariesAndContainers()
+{
+    MarkdownPreview preview;
+    preview.render(QStringLiteral("```cpp\n/* unclosed\n```\n```cpp\nreturn 1;\n```\n\n"
+        "> ```py\n> def nested():\n>     pass\n> ```\n\n"
+        "- item\n\n  ```js\n  const nested = true;\n  ```\n\n"
+        "Paragraph outside the list.\n\n    ```python\n    literal\n    ```\n"), {});
+    QCOMPARE(tokenAt(preview.document(), "return"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "def"), int(CodeTokens::Keyword));
+    QCOMPARE(tokenAt(preview.document(), "const"), int(CodeTokens::Keyword));
+    QVERIFY(preview.toPlainText().contains(QStringLiteral("```python")));
+    QVERIFY(!preview.toPlainText().contains(QStringLiteral("mdgui-fence-")));
+    preview.render(QStringLiteral("````text\n> ````\n```python\nraw\n```\n````\n\n"
+                                  "    - ```python\n    literal\n    ```\n"), {});
+    QVERIFY(preview.toPlainText().contains(QStringLiteral("```python")));
+    QVERIFY(!preview.toPlainText().contains(QStringLiteral("mdgui-fence-")));
+}
+
+void PreviewTests::mermaidRealDiagrams_data()
+{
+    QTest::addColumn<QString>("diagram");
+    QTest::newRow("flowchart-cyrillic") << QStringLiteral("flowchart LR\n A[Начало] --> B{Выбор}\n B -->|Да| C[Готово]");
+    QTest::newRow("flowchart-subgraph") << QStringLiteral("graph TD\n subgraph Group\n A-->B\n end\n B-->C");
+    QTest::newRow("sequence") << QStringLiteral("sequenceDiagram\n participant A as Клиент\n participant B as Сервер\n A->>B: Запрос\n B-->>A: Ответ");
+    QTest::newRow("class") << QStringLiteral("classDiagram\n Animal <|-- Duck\n Animal : +int age");
+    QTest::newRow("pie") << QStringLiteral("pie title Части\n \"Да\": 60\n \"Нет\": 40");
+    QTest::newRow("er-cardinalities") << QStringLiteral("erDiagram\n SITE ||--o{ ROOM : contains\n ROOM {\n string name\n int capacity\n }\n");
+    QTest::newRow("state-transitions") << QStringLiteral("stateDiagram-v2\n [*] --> New\n New --> Active : начать\n Active --> [*]\n");
+    QTest::newRow("sequence-loop-alt") << QStringLiteral("sequenceDiagram\n participant A as Клиент\n participant B as Сервер\n loop Каждая запись\n A->>B: Данные\n alt Успех\n B-->>A: OK\n else Ошибка\n B-->>A: Fail\n end\n end\n");
+    QTest::newRow("nested-subgraphs") << QStringLiteral("flowchart TB\n subgraph Process[Процесс]\n subgraph JVM[Виртуальная машина]\n A[Поток] --> B[Память]\n end\n end\n");
+}
+
+void PreviewTests::mermaidRealDiagrams()
+{
+    QFETCH(QString, diagram);
+    const QString program = MermaidRenderer::findProgram();
+    if (program.isEmpty()) {
+        QSKIP("Optional native mmdr renderer is not installed");
+    }
+    MermaidRenderer renderer;
+    const auto request = diagramRequest("# Before\n\n````mermaid\n" + diagram + "\n````\n\nAfter", program);
+    auto document = preparePreview(request, [] { return false; }, &renderer);
+    QVERIFY(document);
+    QCOMPARE(diagramCount(document.get()), 1);
+    QVERIFY(document->toPlainText().startsWith(QStringLiteral("Before")));
+    QVERIFY(document->toPlainText().endsWith(QStringLiteral("After")));
+}
+
+void PreviewTests::mermaidErrorsAndLimits()
+{
+    MermaidRenderer renderer;
+    for (const QString marker : {QStringLiteral("FAIL"), QStringLiteral("INVALID"),
+                                 QStringLiteral("UNSAFE"), QStringLiteral("HUGE"),
+                                 QStringLiteral("EXTERNAL_STYLE"), QStringLiteral("EXTERNAL_FILL")}) {
+        const QString source = "```mermaid\n" + marker + "\n```\n";
+        auto document = preparePreview(diagramRequest(source, QStringLiteral(MDGUI_FAKE_MERMAID)),
+                                       [] { return false; }, &renderer);
+        QVERIFY(document);
+        QCOMPARE(diagramCount(document.get()), 0);
+        QVERIFY2(document->toPlainText().contains(QStringLiteral("Mermaid:")), qPrintable(marker));
+        QVERIFY(document->toPlainText().contains(marker));
+    }
+    auto missing = preparePreview(diagramRequest("```mermaid\nflowchart LR; A-->B\n```", {}),
+                                  [] { return false; }, &renderer);
+    QVERIFY(missing->toPlainText().contains(QStringLiteral("не найден")));
+    const auto tooLarge = renderer.render(QString(65537, QLatin1Char('x')),
+        QStringLiteral(MDGUI_FAKE_MERMAID), false, [] { return false; });
+    QVERIFY(tooLarge.svg.isEmpty());
+    QVERIFY(tooLarge.error.contains(QStringLiteral("лимит")));
+    auto adjacent = preparePreview(diagramRequest("```mermaid\nA\n```\n```mermaid\nB\n```",
+        QStringLiteral(MDGUI_FAKE_MERMAID)), [] { return false; }, &renderer);
+    QCOMPARE(diagramCount(adjacent.get()), 2);
+    auto many = preparePreview(diagramRequest(QStringLiteral("```mermaid\nA\n```\n").repeated(33),
+        QStringLiteral(MDGUI_FAKE_MERMAID)), [] { return false; }, &renderer);
+    QCOMPARE(diagramCount(many.get()), 32);
+    QVERIFY(many->toPlainText().contains(QStringLiteral("лимит 32")));
+}
+
+void PreviewTests::mermaidMultilineLabels_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<int>("scale");
+    QTest::newRow("light") << false << 1;
+    QTest::newRow("dark") << true << 1;
+    QTest::newRow("light-zoom") << false << 2;
+    QTest::newRow("dark-zoom") << true << 2;
+}
+
+void PreviewTests::mermaidMultilineLabels()
+{
+    QFETCH(bool, dark);
+    QFETCH(int, scale);
+    if (!dark && scale == 1) {
+        QProcess rawRenderer;
+        rawRenderer.start(QStringLiteral(MDGUI_FAKE_MERMAID), QStringList());
+        QVERIFY(rawRenderer.waitForStarted());
+        rawRenderer.write("MULTILINE");
+        rawRenderer.closeWriteChannel();
+        QVERIFY(rawRenderer.waitForFinished());
+        QSvgRenderer raw(rawRenderer.readAllStandardOutput());
+        QImage before(200, 70, QImage::Format_ARGB32_Premultiplied);
+        before.fill(Qt::white);
+        QPainter painter(&before);
+        raw.render(&painter);
+        painter.end();
+        int greenBelow = 0;
+        for (int y = 35; y < before.height(); ++y) {
+            for (int x = 0; x < before.width(); ++x) {
+                const QColor color = before.pixelColor(x, y);
+                greenBelow += color.green() > 60 && color.red() < 60;
+            }
+        }
+        qInfo("Unnormalized QtSvg: %d second-line pixels below baseline", greenBelow);
+    }
+    MermaidRenderer renderer;
+    const auto result = renderer.render("MULTILINE", QStringLiteral(MDGUI_FAKE_MERMAID),
+                                        dark, [] { return false; });
+    QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+    QVERIFY(!result.svg.contains("tspan"));
+    QVERIFY(result.svg.contains("y=\"52\""));
+    QXmlStreamReader xml(result.svg);
+    QVERIFY(xml.readNextStartElement());
+    QCOMPARE(xml.namespaceUri(), QStringLiteral("http://www.w3.org/2000/svg"));
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("text")) {
+            QCOMPARE(xml.namespaceUri(), QStringLiteral("http://www.w3.org/2000/svg"));
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QCOMPARE(SvgText::minimumExplicitFontSize(result.svg), 16.0);
+    QSvgRenderer svg(result.svg);
+    QVERIFY(svg.isValid());
+    QImage image(200 * scale, 70 * scale, QImage::Format_ARGB32_Premultiplied);
+    image.fill(dark ? Qt::black : Qt::white);
+    QPainter painter(&image);
+    svg.render(&painter);
+    painter.end();
+    int redAbove = 0;
+    int greenBelow = 0;
+    int outside = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const QColor color = image.pixelColor(x, y);
+            const bool red = color.red() > 150 && color.green() < 100;
+            const bool green = color.green() > 60 && color.red() < 60;
+            redAbove += red && y < 32 * scale;
+            greenBelow += green && y > 34 * scale;
+            outside += (red || green) && (x < 10 * scale || x > 190 * scale);
+        }
+    }
+    QVERIFY(redAbove > 40);
+    QVERIFY(greenBelow > 40);
+    QCOMPARE(outside, 0);
+    QCOMPARE(SvgText::normalizeLines(result.svg), result.svg);
+}
+
+void PreviewTests::svgUnsupportedTextIsPreserved()
+{
+    // Mixed inline runs, coordinate lists and nested spans must not be flattened.
+    for (const QByteArray text : {
+             QByteArray("<text x=\"0\" y=\"20\">inline<tspan>run</tspan></text>"),
+             QByteArray("<text x=\"1 2\"><tspan x=\"1\">list</tspan></text>"),
+             QByteArray("<text><tspan x=\"1\"><tspan>nested</tspan></tspan></text>")}) {
+        const QByteArray normalized = SvgText::normalizeLines("<svg>" + text + "</svg>");
+        QVERIFY(normalized.contains("tspan"));
+    }
+    QCOMPARE(SvgText::minimumExplicitFontSize("<svg><text>text</text></svg>"), 0.0);
+    const QByteArray prefixed = SvgText::normalizeLines(
+        "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\"><s:text x=\"20\" y=\"20\">"
+        "<s:tspan x=\"20\" dy=\"0\">First</s:tspan>"
+        "<s:tspan x=\"20\" dy=\"24\">Second</s:tspan></s:text></s:svg>");
+    QXmlStreamReader xml(prefixed);
+    int lines = 0;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("text")) {
+            QCOMPARE(xml.namespaceUri(), QStringLiteral("http://www.w3.org/2000/svg"));
+            ++lines;
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QCOMPARE(lines, 2);
+}
+
+void PreviewTests::mermaidCancellationAndCache()
+{
+    MermaidRenderer renderer;
+    QElapsedTimer timer;
+    timer.start();
+    const auto cancelled = renderer.render("SLOW", QStringLiteral(MDGUI_FAKE_MERMAID), false,
+                                          [&] { return timer.elapsed() > 100; });
+    QVERIFY(cancelled.svg.isEmpty());
+    QVERIFY(cancelled.error.isEmpty());
+    QVERIFY(timer.elapsed() < 2000);
+    const auto result = renderer.render("OK", QStringLiteral(MDGUI_FAKE_MERMAID), false,
+                                        [] { return false; });
+    QVERIFY(!result.svg.isEmpty());
+    const auto cached = renderer.render("OK", QStringLiteral(MDGUI_FAKE_MERMAID), false,
+                                        [] { return false; });
+    QCOMPARE(cached.svg, result.svg);
+}
+
+void PreviewTests::mermaidAsynchronousAndTheme()
+{
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) {
+            qputenv("MDGUI_MERMAID_RENDERER", original);
+        } else {
+            qunsetenv("MDGUI_MERMAID_RENDERER");
+        }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    MarkdownPreview preview;
+    preview.resize(520, 400);
+    preview.show();
+    QElapsedTimer timer;
+    timer.start();
+    preview.render("```mermaid\nSLOW\n```", {});
+    QVERIFY(preview.isRendering());
+    QVERIFY(timer.elapsed() < 250);
+    QTest::qWait(100);
+    preview.render("```mermaid\nOK\n```\n\nAfter", {});
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 3000);
+    QCOMPARE(diagramCount(preview.document()), 1);
+    QVERIFY(preview.toPlainText().endsWith(QStringLiteral("After")));
+    preview.resize(320, 400);
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 3000);
+    QCOMPARE(diagramCount(preview.document()), 1);
+    QPalette dark = preview.palette();
+    dark.setColor(QPalette::Base, QColor("#101010"));
+    preview.setPalette(dark);
+    QTRY_VERIFY_WITH_TIMEOUT(!preview.isRendering(), 3000);
+    QCOMPARE(diagramCount(preview.document()), 1);
+}
+
+void PreviewTests::previewFeaturesScreenshots()
+{
+    if (MermaidRenderer::findProgram().isEmpty()) {
+        QSKIP("Optional native mmdr renderer is not installed");
+    }
+    const auto original = QApplication::palette();
+    const auto restore = qScopeGuard([&] { QApplication::setPalette(original); });
+    const QString source = QStringLiteral("# Обновлённое превью\n\n"
+        "| Возможность | Реализация |\n|:---|:---|\n| Иконки | SVG |\n| Таблицы | Видимые границы |\n\n"
+        "## Mermaid\n\n```mermaid\nflowchart LR\n A[Markdown] --> B{Режим}\n"
+        " B -->|Правка| C[Редактор]\n B -->|Просмотр| D[Превью]\n```\n\n"
+        "## Подсветка кода\n\n```cpp\n// Исходник не меняется\nconst int count = 42;\n"
+        "const char* title = \"Markdown\";\nif (count > 0) {\n    showPreview(title);\n}\n```\n");
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.resize(1150, 740);
+    window.setDisplayMode(MainWindow::DisplayMode::Editor);
+    window.editor()->insertPlainText(source);
+    window.show();
+    window.setDisplayMode(MainWindow::DisplayMode::Split);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.preview()->isRendering(), 15000);
+    QCOMPARE(diagramCount(window.preview()->document()), 1);
+    QCOMPARE(window.session()->sourceText(), source);
+    const QString output = QCoreApplication::applicationDirPath();
+    QVERIFY(window.grab().save(output + QStringLiteral("/preview-features-light.png")));
+    QPalette dark = original;
+    dark.setColor(QPalette::Window, QColor("#202830"));
+    dark.setColor(QPalette::WindowText, QColor("#eeeeee"));
+    dark.setColor(QPalette::Base, QColor("#161e26"));
+    dark.setColor(QPalette::Text, QColor("#eeeeee"));
+    dark.setColor(QPalette::Button, QColor("#2a3540"));
+    dark.setColor(QPalette::ButtonText, QColor("#eeeeee"));
+    QApplication::setPalette(dark);
+    // Application palette propagation is queued; wait for the actual dark result,
+    // not the previous completed light snapshot.
+    QCoreApplication::processEvents();
+    QTRY_VERIFY_WITH_TIMEOUT(!window.preview()->isRendering()
+        && window.preview()->document()->defaultStyleSheet().contains(QStringLiteral("#7dd3fc")), 15000);
+    QCOMPARE(diagramCount(window.preview()->document()), 1);
+    QCOMPARE(window.session()->sourceText(), source);
+    QVERIFY(window.grab().save(output + QStringLiteral("/preview-features-dark.png")));
+}
+
+void PreviewTests::mermaidZoomViewer()
+{
+    MarkdownPreview preview;
+    auto document = preparePreview(diagramRequest(QStringLiteral("```mermaid\nOK\n```\n"),
+        QStringLiteral(MDGUI_FAKE_MERMAID)), [] { return false; });
+    QVERIFY(document);
+    QString imageUrl;
+    QString svgUrl;
+    for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto format = it.fragment().charFormat();
+            if (format.isImageFormat()) {
+                imageUrl = format.toImageFormat().name();
+                svgUrl = format.anchorHref();
+                QCOMPARE(QUrl(svgUrl).scheme(), QStringLiteral("mdgui-mermaid-svg"));
+                QVERIFY(!document->resource(PreviewMarkup::DiagramSvgResource, QUrl(svgUrl)).toByteArray().isEmpty());
+            }
+        }
+    }
+    QVERIFY(!imageUrl.isEmpty());
+    document->setParent(&preview);
+    preview.setDocument(document.release());
+    preview.anchorClicked(QUrl(svgUrl));
+    auto* viewer = preview.findChild<QDialog*>(QStringLiteral("diagramViewer"));
+    QVERIFY(viewer);
+    QVERIFY(viewer->isVisible());
+    auto* canvas = viewer->findChild<QWidget*>(QStringLiteral("diagramCanvas"));
+    auto* zoom = viewer->findChild<QSlider*>(QStringLiteral("diagramZoom"));
+    QVERIFY(canvas && zoom);
+    const QSize initial = canvas->size();
+    zoom->setValue(200);
+    QCOMPARE(canvas->size(), initial * 2);
+    viewer->close();
+    QTRY_VERIFY(preview.findChildren<QDialog*>().isEmpty());
+}
+
+QTEST_MAIN(PreviewTests)
+#include "preview_tests.moc"

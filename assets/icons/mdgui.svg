@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <title>MDGUI</title>
+  <path d="M14 4h25l13 13v41a2 2 0 0 1-2 2H14a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" fill="#f6f8fa" stroke="#176b87" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M39 4v13h13" fill="#d4eaf2" stroke="#176b87" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M20 39V26h4l5 7 5-7h4v13h-4v-7l-5 7-5-7v7z" fill="#176b87"/>
+  <path d="M29 44v7m-5-4 5 5 5-5" fill="none" stroke="#176b87" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

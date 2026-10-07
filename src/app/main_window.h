@@ -1,0 +1,86 @@
+#pragma once
+
+#include <QMainWindow>
+
+class QAction;
+class DocumentSession;
+class ExportService;
+class MarkdownEditor;
+class MarkdownPreview;
+class QCloseEvent;
+class QLabel;
+class QLineEdit;
+class QProgressDialog;
+class QSettings;
+class QSplitter;
+class QTimer;
+class QTreeView;
+class WorkspaceController;
+
+class MainWindow : public QMainWindow {
+    Q_OBJECT
+
+public:
+    enum class DisplayMode { Editor = 0, Preview = 1, Split = 2 };
+    Q_ENUM(DisplayMode)
+
+    explicit MainWindow(QSettings& settings, QWidget* parent = nullptr);
+    DisplayMode displayMode() const;
+    void setDisplayMode(DisplayMode mode);
+    DocumentSession* session() const;
+    MarkdownEditor* editor() const;
+    MarkdownPreview* preview() const;
+    bool openDocument(const QString& path, QString* error = nullptr);
+    bool openWorkspace(const QString& path, QString* error = nullptr);
+    WorkspaceController* workspace() const;
+    ExportService* exportService() const;
+    void persistSettings();
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void createActions();
+    void restoreSettings();
+    void updatePreview();
+    void updateStatus();
+    void documentChanged();
+    bool maybeSave();
+    bool saveDocument(bool saveAs = false);
+    void chooseDocument();
+    void chooseWorkspace();
+    void activateTreeDocument(const QModelIndex& index);
+    void restoreTreeState();
+    void selectActiveDocument();
+    void newDocument();
+    void showSearch();
+    void findText(bool backwards = false);
+    void goToLine();
+    void chooseExport();
+
+    QSettings& m_settings;
+    DocumentSession* m_session;
+    MarkdownEditor* m_editor;
+    MarkdownPreview* m_preview;
+    QSplitter* m_documentSplitter;
+    QTreeView* m_tree;
+    WorkspaceController* m_workspace;
+    ExportService* m_export;
+    QProgressDialog* m_exportProgress = nullptr;
+    QTimer* m_previewTimer;
+    QLabel* m_positionLabel;
+    QLabel* m_encodingLabel;
+    QWidget* m_searchBar;
+    QLineEdit* m_searchInput;
+    QAction* m_modeActions[3]{};
+    QAction* m_undoAction = nullptr;
+    QAction* m_redoAction = nullptr;
+    QAction* m_moveUpAction = nullptr;
+    QAction* m_moveDownAction = nullptr;
+    QAction* m_exportAction = nullptr;
+    DisplayMode m_mode = DisplayMode::Split;
+    QByteArray m_splitState;
+    bool m_previewDirty = true;
+    bool m_restoringTree = false;
+    bool m_closeAfterExport = false;
+};
