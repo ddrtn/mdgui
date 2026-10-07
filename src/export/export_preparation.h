@@ -4,6 +4,7 @@
 #include <QStringList>
 
 struct DiagramOptions {
+    enum class OverflowPolicy { Automatic, Warn, Paginate };
     bool dark = false;
     int dpi = 150;
     // Zero: use the PDF page area, or 160 mm for other formats.
@@ -11,6 +12,8 @@ struct DiagramOptions {
     // Zero means no page-height constraint (reflowable formats).
     double maximumHeightMm = 0;
     bool keepSourceOnError = false;
+    // Automatic: PDF/XeLaTeX uses readable fragments; other paths warn.
+    OverflowPolicy overflow = OverflowPolicy::Automatic;
 };
 
 struct PreparedExport {

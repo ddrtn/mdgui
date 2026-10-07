@@ -1,4 +1,5 @@
 #include "export_preparation.h"
+#include "diagram_pages.h"
 #include "document/markdown_fences.h"
 #include "preview/mermaid_renderer.h"
 #include "preview/svg_text.h"
@@ -31,6 +32,46 @@ void ExportPreparation::run()
     QList<Replacement> replacements;
     int index = 0;
     qint64 remainingPixels = 32 * 1024 * 1024;
+    const auto saveRaster = [&](QSvgRenderer& svg, const QString& path, const QRectF& region,
+                                double scale, QString* error) {
+        const double pixelWidth = region.width() * scale;
+        const double pixelHeight = region.height() * scale;
+        if (!std::isfinite(pixelWidth) || !std::isfinite(pixelHeight)
+            || pixelWidth <= 0 || pixelHeight <= 0 || pixelWidth > 16384 || pixelHeight > 16384
+            || pixelWidth * pixelHeight > 16 * 1024 * 1024) {
+            *error = QStringLiteral("Mermaid: слишком большое изображение для выбранного DPI.");
+            return false;
+        }
+        const QSize size(qCeil(pixelWidth), qCeil(pixelHeight));
+        const qint64 pixels = qint64(size.width()) * size.height();
+        if (pixels > remainingPixels) {
+            *error = QStringLiteral("Mermaid: лимит памяти изображений экспорта.");
+            return false;
+        }
+        remainingPixels -= pixels;
+        QImage image(size, QImage::Format_ARGB32_Premultiplied);
+        if (image.isNull()) {
+            *error = QStringLiteral("Mermaid: не удалось выделить память изображения.");
+            return false;
+        }
+        image.fill(m_options.dark ? QColor("#1f2937") : Qt::white);
+        image.setDotsPerMeterX(qRound(m_options.dpi / 0.0254));
+        image.setDotsPerMeterY(qRound(m_options.dpi / 0.0254));
+        QPainter painter(&image);
+        const QRectF canvas = svg.viewBoxF();
+        painter.translate(-(region.x() - canvas.x()) * scale, -(region.y() - canvas.y()) * scale);
+        svg.render(&painter, QRectF(0, 0, canvas.width() * scale, canvas.height() * scale));
+        painter.end();
+        if (cancelled()) {
+            return false;
+        }
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
+            *error = QStringLiteral("Mermaid: не удалось записать изображение.");
+            return false;
+        }
+        return true;
+    };
     for (const auto& block : blocks) {
         if (cancelled()) {
             return;
@@ -52,6 +93,7 @@ void ExportPreparation::run()
             return;
         }
         QString path;
+        QStringList parts;
         if (diagram.error.isEmpty() && !diagram.svg.isEmpty()) {
             QSvgRenderer svg(diagram.svg);
             const QSizeF natural = svg.viewBoxF().size();
@@ -61,57 +103,60 @@ void ExportPreparation::run()
             } else {
                 path = QDir(m_directory).filePath(QStringLiteral("mermaid-%1.").arg(index)
                                                 + (m_vector ? QStringLiteral("svg") : QStringLiteral("png")));
-                QSaveFile file(path);
-                bool saved = file.open(QIODevice::WriteOnly);
-                if (saved && m_vector) {
-                    saved = file.write(diagram.svg) == diagram.svg.size();
-                } else if (saved) {
+                bool saved = false;
+                if (m_vector) {
+                    QSaveFile file(path);
+                    saved = file.open(QIODevice::WriteOnly)
+                        && file.write(diagram.svg) == diagram.svg.size() && file.commit();
+                } else {
                     qreal pixelWidth = qMin(natural.width() * (m_options.dpi / 96.0),
                                             m_options.maximumWidthMm / 25.4 * m_options.dpi);
                     if (m_options.maximumHeightMm > 0) {
                         pixelWidth = qMin(pixelWidth, m_options.maximumHeightMm / 25.4
                             * m_options.dpi * natural.width() / natural.height());
                     }
-                    const qreal pixelHeight = pixelWidth * natural.height() / natural.width();
                     const double fontSize = SvgText::minimumExplicitFontSize(diagram.svg);
                     const double points = fontSize * pixelWidth / natural.width()
                                           / m_options.dpi * 72.0;
-                    if (fontSize > 0 && points < 8.0) {
+                    const bool paginate = fontSize > 0 && points < 8.0
+                        && m_options.overflow == DiagramOptions::OverflowPolicy::Paginate;
+                    if (fontSize > 0 && points < 8.0 && !paginate) {
                         result.warnings.append(QStringLiteral("Диаграмма %1: подписи не более %2 пт "
                             "при выбранной области изображения (ориентир 8 пт). "
-                            "Выберите большую страницу, уменьшите поля или измените "
-                            "компоновку исходной схемы. Повышение DPI не увеличивает кегль.")
+                            "Требуется компактная компоновка или разбиение схемы на части "
+                            "для базовой книжной A4. Повышение DPI не увеличивает кегль.")
                             .arg(index).arg(points, 0, 'f', 1));
                     }
-                    if (!std::isfinite(pixelHeight) || pixelWidth > 16384 || pixelHeight > 16384
-                        || pixelWidth * pixelHeight > 16 * 1024 * 1024) {
-                        diagram.error = QStringLiteral("Mermaid: слишком большое изображение для выбранного DPI.");
-                        saved = false;
-                    } else {
-                        const QSize size(qMax(1, qCeil(pixelWidth)), qMax(1, qCeil(pixelHeight)));
-                        const qint64 pixels = qint64(size.width()) * size.height();
-                        if (pixels > remainingPixels) {
-                            diagram.error = QStringLiteral("Mermaid: лимит памяти изображений экспорта.");
-                            saved = false;
-                        } else {
-                            remainingPixels -= pixels;
-                            QImage image(size, QImage::Format_ARGB32_Premultiplied);
-                            image.fill(m_options.dark ? QColor("#1f2937") : Qt::white);
-                            image.setDotsPerMeterX(qRound(m_options.dpi / 0.0254));
-                            image.setDotsPerMeterY(qRound(m_options.dpi / 0.0254));
-                            QPainter painter(&image);
-                            svg.render(&painter, QRectF(QPointF(), size));
-                            painter.end();
-                            saved = image.save(&file, "PNG");
+                    saved = saveRaster(svg, path, svg.viewBoxF(), pixelWidth / natural.width(), &diagram.error);
+                    if (saved && paginate) {
+                        const auto plan = DiagramPages::prepare(diagram.svg, m_options.maximumWidthMm,
+                                                                m_options.maximumHeightMm);
+                        diagram.error = plan.error;
+                        saved = plan.error.isEmpty();
+                        for (const auto& region : plan.regions) {
+                            if (cancelled()) {
+                                return;
+                            }
+                            const QString part = QDir(m_directory).filePath(QStringLiteral("mermaid-%1-part-%2.png")
+                                                                            .arg(index).arg(parts.size() + 1));
+                            if (!saveRaster(svg, part, region,
+                                plan.millimetersPerUnit / 25.4 * m_options.dpi, &diagram.error)) {
+                                saved = false;
+                                break;
+                            }
+                            parts.append(part);
                         }
                     }
                 }
-                if (!saved || !file.commit()) {
+                if (!saved) {
                     if (diagram.error.isEmpty()) {
                         diagram.error = QStringLiteral("Mermaid: не удалось записать изображение.");
                     }
                 }
             }
+        }
+        if (cancelled()) {
+            return;
         }
         if (!diagram.error.isEmpty()) {
             const QString error = QStringLiteral("Диаграмма %1: %2").arg(index).arg(diagram.error);
@@ -122,11 +167,21 @@ void ExportPreparation::run()
             result.warnings.append(error);
             continue;
         }
-        const QString image = block.prefix + QStringLiteral("![Диаграмма Mermaid %1](<%2>)\n")
+        QString image = block.prefix + QStringLiteral("![Диаграмма Mermaid %1](<%2>)\n")
             .arg(index).arg(QString::fromUtf8(QUrl::fromLocalFile(path).toEncoded()))
             + block.continuationPrefix + QLatin1Char('\n') + block.continuationPrefix
-            + QStringLiteral("*Диаграмма Mermaid %1*\n").arg(index)
+            + (parts.isEmpty() ? QStringLiteral("*Диаграмма Mermaid %1*\n").arg(index)
+                : QStringLiteral("*Диаграмма Mermaid %1 — обзор. Далее крупные фрагменты с перекрытием; "
+                                 "компоновка и связи не изменены.*\n").arg(index))
             + block.continuationPrefix + QLatin1Char('\n');
+        for (qsizetype part = 0; part < parts.size(); ++part) {
+            const QString caption = QStringLiteral("Диаграмма Mermaid %1 — фрагмент %2/%3 (перекрытие)")
+                .arg(index).arg(part + 1).arg(parts.size());
+            image += block.continuationPrefix + QStringLiteral("![%1](<%2>)\n").arg(caption,
+                QString::fromUtf8(QUrl::fromLocalFile(parts.at(part)).toEncoded()))
+                + block.continuationPrefix + QLatin1Char('\n') + block.continuationPrefix
+                + QStringLiteral("*%1*\n").arg(caption) + block.continuationPrefix + QLatin1Char('\n');
+        }
         replacements.append({block.start, block.end - block.start, image});
     }
     result.markdown = m_source;

@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "action_icons.h"
 #include "export_page_widget.h"
+#include "export_diagram_widget.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -647,8 +648,10 @@ void MainWindow::chooseExport()
     auto* basic = new QWidget(tabs);
     auto* basicLayout = new QFormLayout(basic);
     auto* pageInput = new ExportPageWidget(m_settings, tabs);
+    auto* diagramInput = new ExportDiagramWidget(m_settings, tabs);
     tabs->addTab(basic, tr("Основное"));
     tabs->addTab(pageInput, tr("Страница"));
+    tabs->addTab(diagramInput, tr("Диаграммы"));
     layout->addWidget(tabs);
     auto* formatInput = new QComboBox(&dialog);
     formatInput->setObjectName(QStringLiteral("exportFormat"));
@@ -683,15 +686,16 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setObjectName(QStringLiteral("exportReset"));
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
-        [pageInput, fontInput, monoFontInput] {
+        [pageInput, diagramInput, fontInput, monoFontInput] {
             pageInput->setOptions({});
+            diagramInput->reset();
             fontInput->setText(QStringLiteral("DejaVu Serif"));
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
         });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, pageInput,
-                                buttons, dependencyLabel] {
+                                diagramInput, buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
@@ -699,6 +703,7 @@ void MainWindow::chooseExport()
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
         pageInput->setEnabled(pageSupported);
+        diagramInput->setPaginationSupported(pageSupported);
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
             && (!pageSupported || pageInput->options().isValid()));
         dependencyLabel->setText(!available
@@ -735,6 +740,7 @@ void MainWindow::chooseExport()
         target += QLatin1Char('.') + suffix;
     }
     ExportOptions options;
+    options.diagrams = diagramInput->options();
     if (format == ExportService::Format::Pdf
         && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst")) {
         options.page = pageInput->options();
@@ -766,6 +772,7 @@ void MainWindow::chooseExport()
     m_settings.setValue(QStringLiteral("export/author"), options.author);
     m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
     m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
+    diagramInput->save(m_settings);
     if (pageInput->isEnabled()) {
         pageInput->save(m_settings);
     }

@@ -157,8 +157,17 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     if ((options.diagrams.dpi != 150 && options.diagrams.dpi != 300)
         || !(options.diagrams.maximumWidthMm == 0
              || (options.diagrams.maximumWidthMm >= 10 && options.diagrams.maximumWidthMm <= 500))
-        || !(options.diagrams.maximumHeightMm >= 0 && options.diagrams.maximumHeightMm <= 500)) {
+        || !(options.diagrams.maximumHeightMm >= 0 && options.diagrams.maximumHeightMm <= 500)
+        || (options.diagrams.overflow != DiagramOptions::OverflowPolicy::Automatic
+            && options.diagrams.overflow != DiagramOptions::OverflowPolicy::Warn
+            && options.diagrams.overflow != DiagramOptions::OverflowPolicy::Paginate)) {
         errorText(error, tr("Некорректное качество или ширина диаграмм."));
+        return false;
+    }
+    const bool paginationSupported = format == Format::Pdf
+        && QFileInfo(m_pdfEngine).baseName() != QStringLiteral("typst");
+    if (options.diagrams.overflow == DiagramOptions::OverflowPolicy::Paginate && !paginationSupported) {
+        errorText(error, tr("Разбиение диаграмм пока поддерживается только PDF/XeLaTeX."));
         return false;
     }
     if (!isAvailable(format)) {
@@ -256,6 +265,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_cancelled = false;
     m_busy = true;
     DiagramOptions diagrams = options.diagrams;
+    if (diagrams.overflow == DiagramOptions::OverflowPolicy::Automatic) {
+        diagrams.overflow = paginationSupported ? DiagramOptions::OverflowPolicy::Paginate
+                                                : DiagramOptions::OverflowPolicy::Warn;
+    }
     if (format == Format::Pdf) {
         const QSizeF area = options.page.contentSizeMm();
         diagrams.maximumWidthMm = diagrams.maximumWidthMm == 0 ? area.width()

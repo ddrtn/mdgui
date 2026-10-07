@@ -11,6 +11,25 @@ int main(int argc, char* argv[])
         return 2;
     }
     const QByteArray source = input.readAll();
+    if (source.contains("NESTED")) {
+        QFile svg(QStringLiteral(MDGUI_FIXTURE_DIR) + QStringLiteral("/mermaid-nested-heading.svg"));
+        QFile layout(QStringLiteral(MDGUI_FIXTURE_DIR) + QStringLiteral("/mermaid-nested-heading.json"));
+        if (!svg.open(QIODevice::ReadOnly) || !layout.open(QIODevice::ReadOnly)) {
+            return 8;
+        }
+        const auto arguments = app.arguments();
+        const qsizetype dump = arguments.indexOf(QStringLiteral("--dumpLayout"));
+        if (dump >= 0 && dump + 1 < arguments.size()) {
+            QFile output(arguments.at(dump + 1));
+            const QByteArray bytes = layout.readAll();
+            if (!output.open(QIODevice::WriteOnly) || output.write(bytes) != bytes.size()) {
+                return 8;
+            }
+        }
+        const QByteArray bytes = svg.readAll();
+        std::fwrite(bytes.constData(), 1, static_cast<size_t>(bytes.size()), stdout);
+        return 0;
+    }
     if (source.contains("SLOW")) {
         QThread::msleep(5000);
     }
@@ -37,6 +56,18 @@ int main(int argc, char* argv[])
                    "<tspan x=\"100\" dy=\"0\" fill=\"red\">Первая</tspan>"
                    "<tspan x=\"100\" dy=\"24\" fill=\"green\">Вторая</tspan>"
                    "</text></svg>", stdout);
+    } else if (source.contains("IMPOSSIBLE")) {
+        std::fputs("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 3000 70\">"
+                   "<text x=\"20\" y=\"35\" font-size=\"16\">", stdout);
+        for (int i = 0; i < 200; ++i) {
+            std::fputc('W', stdout);
+        }
+        std::fputs("</text></svg>", stdout);
+    } else if (source.contains("TALL")) {
+        std::fputs("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -20 160 1800\">"
+                   "<rect x=\"10\" y=\"-10\" width=\"140\" height=\"1780\" fill=\"#eeeeee\"/>"
+                   "<text x=\"20\" y=\"15\" font-size=\"16\">Top</text>"
+                   "<text x=\"20\" y=\"1750\" font-size=\"16\">Bottom</text></svg>", stdout);
     } else if (source.contains("WIDE")) {
         std::fputs("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 1400 70\">"
                    "<text x=\"20\" y=\"35\" font-size=\"16\">Wide diagram</text></svg>", stdout);

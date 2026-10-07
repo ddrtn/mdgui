@@ -1,17 +1,20 @@
 #include "mermaid_renderer.h"
 #include "svg_text.h"
+#include "svg_groups.h"
 
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QDir>
 #include <QElapsedTimer>
+#include <QFile>
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
 #include <QStandardPaths>
 #include <QSet>
+#include <QTemporaryFile>
 #include <QXmlStreamReader>
 
 #ifdef Q_OS_LINUX
@@ -86,6 +89,22 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
     process.setArguments({QStringLiteral("-i"), QStringLiteral("-"), QStringLiteral("-e"),
         QStringLiteral("svg"), QStringLiteral("-t"),
         dark ? QStringLiteral("dark") : QStringLiteral("neutral")});
+    QTemporaryFile layoutFile(m_directory.filePath(QStringLiteral("layout-XXXXXX.json")));
+    static const QRegularExpression flowchart(QStringLiteral("\\A\\s*(?:flowchart|graph)\\b"));
+    static const QRegularExpression subgraph(QStringLiteral("^\\s*subgraph\\b"),
+                                            QRegularExpression::MultilineOption);
+    auto groups = subgraph.globalMatch(source);
+    int groupCount = 0;
+    while (groups.hasNext() && groupCount < 2) {
+        groups.next();
+        ++groupCount;
+    }
+    if (flowchart.match(source).hasMatch() && groupCount >= 2 && layoutFile.open()) {
+        layoutFile.close();
+        auto arguments = process.arguments();
+        arguments.append({QStringLiteral("--dumpLayout"), layoutFile.fileName()});
+        process.setArguments(arguments);
+    }
     process.setWorkingDirectory(m_directory.path());
     QProcessEnvironment environment = QProcessEnvironment::systemEnvironment();
     environment.insert(QStringLiteral("XDG_CACHE_HOME"), m_directory.path());
@@ -97,9 +116,11 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
         const rlimit memory{256 * 1024 * 1024, 256 * 1024 * 1024};
         const rlimit cpu{8, 8};
         const rlimit core{0, 0};
+        const rlimit files{8 * 1024 * 1024, 8 * 1024 * 1024};
         setrlimit(RLIMIT_AS, &memory);
         setrlimit(RLIMIT_CPU, &cpu);
         setrlimit(RLIMIT_CORE, &core);
+        setrlimit(RLIMIT_FSIZE, &files);
     });
 #endif
     process.start();
@@ -182,6 +203,12 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
         return {{}, QStringLiteral("Mermaid: некорректный SVG: %1").arg(xml.errorString())};
     }
     svg = SvgText::normalizeLines(svg);
+    if (!layoutFile.fileName().isEmpty() && QFileInfo(layoutFile.fileName()).size() <= 4 * 1024 * 1024) {
+        QFile layout(layoutFile.fileName());
+        if (layout.open(QIODevice::ReadOnly)) {
+            svg = SvgGroups::reserveOuterHeading(svg, layout.read(4 * 1024 * 1024 + 1));
+        }
+    }
     if (svg.size() > 4 * 1024 * 1024) {
         return {{}, QStringLiteral("Mermaid: слишком большой нормализованный SVG.")};
     }

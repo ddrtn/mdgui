@@ -6,6 +6,7 @@
 #include "preview/code_tokens.h"
 #include "preview/mermaid_renderer.h"
 #include "preview/svg_text.h"
+#include "preview/svg_groups.h"
 #include "preview/preview_markup.h"
 #include "preview/preview_worker.h"
 #include "workspace/workspace_controller.h"
@@ -18,6 +19,9 @@
 #include <QFile>
 #include <QImage>
 #include <QLabel>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QPalette>
 #include <QPainter>
 #include <QProcess>
@@ -39,6 +43,7 @@
 #include <QTimer>
 #include <QTreeView>
 #include <QXmlStreamReader>
+#include <QtMath>
 
 namespace {
 QString largeSource(const QString& marker)
@@ -77,6 +82,46 @@ PreviewRequest diagramRequest(const QString& source, const QString& program)
     request.mermaidProgram = program;
     return request;
 }
+
+QByteArray headingFixture(const QString& extension)
+{
+    QFile file(QStringLiteral(MDGUI_FIXTURE_DIR) + QStringLiteral("/mermaid-nested-heading.") + extension);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+QMap<QString, QString> elementAttributes(const QByteArray& svg, const QString& id)
+{
+    QXmlStreamReader xml(svg);
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.attributes().value("id") == id) {
+            QMap<QString, QString> result;
+            for (const auto& attribute : xml.attributes()) {
+                result.insert(attribute.qualifiedName().toString(), attribute.value().toString());
+            }
+            return result;
+        }
+    }
+    return {};
+}
+
+int greenPixels(QSvgRenderer& svg, int scale)
+{
+    const QSizeF size = svg.viewBoxF().size() * scale;
+    QImage image(qCeil(size.width()), qCeil(size.height()), QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    svg.render(&painter);
+    painter.end();
+    int pixels = 0;
+    for (int y = 0; y < image.height(); ++y) {
+        for (int x = 0; x < image.width(); ++x) {
+            const auto color = image.pixelColor(x, y);
+            pixels += color.green() > 80 && color.red() < 50 && color.blue() < 50;
+        }
+    }
+    return pixels;
+}
 } // namespace
 
 class PreviewTests : public QObject {
@@ -107,6 +152,10 @@ private slots:
     void mermaidMultilineLabels_data();
     void mermaidMultilineLabels();
     void svgUnsupportedTextIsPreserved();
+    void outerHeadingGeometry_data();
+    void outerHeadingGeometry();
+    void unsupportedOuterHeadingIsPreserved();
+    void mermaidOuterHeadingNative();
     void previewFeaturesScreenshots();
 };
 
@@ -625,6 +674,133 @@ void PreviewTests::mermaidMultilineLabels()
     QVERIFY(greenBelow > 40);
     QCOMPARE(outside, 0);
     QCOMPARE(SvgText::normalizeLines(result.svg), result.svg);
+}
+
+void PreviewTests::outerHeadingGeometry_data()
+{
+    mermaidMultilineLabels_data();
+}
+
+void PreviewTests::outerHeadingGeometry()
+{
+    QFETCH(bool, dark);
+    QFETCH(int, scale);
+    QByteArray original = headingFixture(QStringLiteral("svg"));
+    const QByteArray layout = headingFixture(QStringLiteral("json"));
+    QVERIFY(!original.isEmpty() && !layout.isEmpty());
+    if (dark) {
+        original.replace("#ffffff", "#1f2937");
+    }
+    const QByteArray repaired = SvgGroups::reserveOuterHeading(original, layout);
+    QVERIFY(repaired != original);
+    QCOMPARE(SvgGroups::reserveOuterHeading(repaired, layout), repaired);
+    for (const QString id : {QStringLiteral("child"), QStringLiteral("node-A"),
+                              QStringLiteral("node-B"), QStringLiteral("edge")}) {
+        QCOMPARE(elementAttributes(repaired, id), elementAttributes(original, id));
+    }
+    QSvgRenderer before(original);
+    QSvgRenderer after(repaired);
+    QVERIFY(before.isValid() && after.isValid());
+    QCOMPARE(after.viewBoxF().width(), before.viewBoxF().width());
+    QVERIFY(after.viewBoxF().height() > before.viewBoxF().height());
+    QVERIFY(after.viewBoxF().height() < before.viewBoxF().height() + 40);
+    QVERIFY(after.viewBoxF().contains(after.boundsOnElement(QStringLiteral("outer"))));
+    const QRectF heading = after.boundsOnElement(QStringLiteral("heading"));
+    const QRectF child = after.boundsOnElement(QStringLiteral("child"));
+    QVERIFY(heading.bottom() < child.top() - 7);
+    QVERIFY(after.boundsOnElement(QStringLiteral("outer")).contains(heading));
+    QVERIFY(greenPixels(after, scale) > greenPixels(before, scale) + 40 * scale);
+    const auto request = diagramRequest(QStringLiteral("```mermaid\nflowchart TB\n%% NESTED\n"
+        "subgraph Root\nsubgraph Child\nA\nend\nB\nend\n```\n"), QStringLiteral(MDGUI_FAKE_MERMAID));
+    MermaidRenderer renderer;
+    auto document = preparePreview(request, [] { return false; }, &renderer);
+    QVERIFY(document);
+    QCOMPARE(diagramCount(document.get()), 1);
+    QByteArray prefixed = original;
+    prefixed.replace("<svg ", "<s:svg xmlns:s=\"http://www.w3.org/2000/svg\" ");
+    prefixed.replace("</svg>", "</s:svg>");
+    QXmlStreamReader xml(SvgGroups::reserveOuterHeading(prefixed, layout));
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement()) {
+            QCOMPARE(xml.namespaceUri(), QStringLiteral("http://www.w3.org/2000/svg"));
+        }
+    }
+    QVERIFY(!xml.hasError());
+}
+
+void PreviewTests::unsupportedOuterHeadingIsPreserved()
+{
+    const QByteArray original = headingFixture(QStringLiteral("svg"));
+    const QByteArray layout = headingFixture(QStringLiteral("json"));
+    QCOMPARE(SvgGroups::reserveOuterHeading(original, "{}"), original);
+    QCOMPARE(SvgGroups::reserveOuterHeading(original, "not JSON"), original);
+    for (int type = 0; type < 4; ++type) {
+        QJsonObject metadata = QJsonDocument::fromJson(layout).object();
+        if (type == 0) {
+            metadata.insert("kind", "Sequence");
+        } else if (type == 1) {
+            auto nodes = metadata.value("nodes").toArray();
+            nodes.append(QJsonObject{{"id", "unrelated"}, {"x", 10}, {"y", 10},
+                                     {"width", 10}, {"height", 10}});
+            metadata.insert("nodes", nodes);
+        } else {
+            auto groups = metadata.value("subgraphs").toArray();
+            auto child = groups.at(1).toObject();
+            if (type == 2) {
+                child.insert("nodes", QJsonArray{"A", "B"});
+            } else {
+                child.insert("x", -100);
+            }
+            groups[1] = child;
+            metadata.insert("subgraphs", groups);
+        }
+        QCOMPARE(SvgGroups::reserveOuterHeading(original, QJsonDocument(metadata).toJson()), original);
+    }
+    QByteArray transformed = original;
+    transformed.replace("<svg ", "<svg transform=\"translate(10 10)\" ");
+    QCOMPARE(SvgGroups::reserveOuterHeading(transformed, layout), transformed);
+}
+
+void PreviewTests::mermaidOuterHeadingNative()
+{
+    const QString program = MermaidRenderer::findProgram();
+    if (program.isEmpty()) {
+        QSKIP("Optional native mmdr is required");
+    }
+    const QString source = QStringLiteral("flowchart TB\nsubgraph Process[Процесс JVM]\n"
+        "subgraph T1[Поток 1]\nA[Стек кадров]\nend\n"
+        "subgraph T2[Поток 2]\nB[Стек кадров]\nend\nH[Куча]\n"
+        "A -->|ссылки| H\nB -->|ссылки| H\nend\n");
+    MermaidRenderer renderer;
+    for (bool dark : {false, true}) {
+        const auto result = renderer.render(source, program, dark, [] { return false; });
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QXmlStreamReader xml(result.svg);
+        double titleY = 1000;
+        QList<double> groupY;
+        while (!xml.atEnd()) {
+            xml.readNext();
+            if (!xml.isStartElement()) {
+                continue;
+            }
+            if (xml.name() == QStringLiteral("rect") && xml.attributes().value("rx") == QStringLiteral("10")) {
+                groupY.append(xml.attributes().value("y").toDouble());
+            } else if (xml.name() == QStringLiteral("text")) {
+                const double y = xml.attributes().value("y").toDouble();
+                if (xml.readElementText() == QStringLiteral("Процесс JVM")) {
+                    titleY = y;
+                }
+            }
+        }
+        QVERIFY(!xml.hasError());
+        QCOMPARE(groupY.size(), 3);
+        QVERIFY(titleY + 16 * 0.3 + 8 <= qMin(groupY.at(1), groupY.at(2)) + 0.02);
+        QSvgRenderer svg(result.svg);
+        QVERIFY(svg.isValid());
+        QVERIFY(svg.viewBoxF().top() < 0);
+        QCOMPARE(renderer.render(source, program, dark, [] { return false; }).svg, result.svg);
+    }
 }
 
 void PreviewTests::svgUnsupportedTextIsPreserved()

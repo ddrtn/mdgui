@@ -1,8 +1,10 @@
 #include "app/main_window.h"
 #include "app/export_page_widget.h"
+#include "app/export_diagram_widget.h"
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
+#include "export/diagram_pages.h"
 #include "document/markdown_fences.h"
 #include "preview/mermaid_renderer.h"
 
@@ -10,6 +12,7 @@
 #include <QAbstractButton>
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
@@ -36,6 +39,7 @@
 #include <QTimer>
 #include <QTabWidget>
 #include <QXmlStreamReader>
+#include <QSvgRenderer>
 #include <limits>
 
 namespace {
@@ -99,6 +103,12 @@ private slots:
     void realPdfPage();
     void realPdfDiagramSize();
     void diagramHeightConstraint();
+    void diagramPageGeometry();
+    void paginatedPreparation();
+    void paginationFailurePreservesTarget();
+    void realA4Fragments();
+    void diagramSettings();
+    void nestedHeadingPreparation();
     void diagramReadabilityWarning();
     void successfulExportWarningVisible();
     void missingDependencies();
@@ -219,6 +229,38 @@ void ExportTests::diagramReadabilityWarning()
     QVERIFY(worker.result.warnings.first().contains(QStringLiteral("не более 5.2 пт")));
     QVERIFY(worker.result.warnings.first().contains(QStringLiteral("8 пт")));
     QVERIFY(QFile::exists(directory.filePath(QStringLiteral("mermaid-1.png"))));
+}
+
+void ExportTests::nestedHeadingPreparation()
+{
+    const QString source = QStringLiteral("```mermaid\nflowchart TB\n%% NESTED\n"
+        "subgraph Root\nsubgraph Child\nA\nend\nB\nend\n```\n");
+    for (bool vector : {false, true}) {
+        QTemporaryDir dir;
+        ExportPreparation worker(source, dir.path(), vector, QStringLiteral(MDGUI_FAKE_MERMAID), {});
+        QSignalSpy finished(&worker, &QThread::finished);
+        worker.start();
+        QVERIFY(awaitResult(finished));
+        worker.wait();
+        QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+        QVERIFY(!worker.result.markdown.contains(QStringLiteral("```mermaid")));
+        if (vector) {
+            QXmlStreamReader xml(readBytes(dir.filePath(QStringLiteral("mermaid-1.svg"))));
+            bool heading = false;
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (xml.isStartElement() && xml.attributes().value("id") == QStringLiteral("heading")) {
+                    heading = true;
+                    QVERIFY(xml.attributes().value("y").toDouble() < 10);
+                }
+            }
+            QVERIFY(!xml.hasError() && heading);
+        } else {
+            const QImage image(dir.filePath(QStringLiteral("mermaid-1.png")));
+            QVERIFY(!image.isNull());
+            QVERIFY(image.height() >= 330);
+        }
+    }
 }
 
 void ExportTests::pageValidation()
@@ -387,6 +429,202 @@ void ExportTests::diagramHeightConstraint()
     QVERIFY(!worker.result.warnings.isEmpty());
 }
 
+void ExportTests::diagramPageGeometry()
+{
+    const QByteArray svg = QByteArrayLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 -30 1400 2100\">"
+        "<rect x=\"10\" y=\"-20\" width=\"1380\" height=\"2080\" fill=\"white\"/>"
+        "<text id=\"first\" x=\"10\" y=\"0\" font-size=\"16\">First</text>"
+        "<text id=\"middle\" x=\"700\" y=\"1250\" font-size=\"16\">Middle</text>"
+        "<text id=\"last\" x=\"1300\" y=\"2000\" font-size=\"16\">Last</text></svg>");
+    const auto plan = DiagramPages::prepare(svg, 160, 227);
+    QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
+    QVERIFY(plan.regions.size() > 3 && plan.regions.size() <= 16);
+    QVERIFY(plan.millimetersPerUnit * 16 / 25.4 * 72 >= 8);
+    QSvgRenderer renderer(svg);
+    for (const auto& id : {QStringLiteral("first"), QStringLiteral("middle"), QStringLiteral("last")}) {
+        const QRectF bounds = renderer.boundsOnElement(id).adjusted(-2, -2, 2, 2);
+        bool covered = false;
+        for (const auto& region : plan.regions) {
+            QVERIFY(region.width() * plan.millimetersPerUnit <= 160.01);
+            QVERIFY(region.height() * plan.millimetersPerUnit <= 227.01);
+            QVERIFY(renderer.viewBoxF().contains(region));
+            covered |= region.contains(bounds);
+        }
+        QVERIFY2(covered, qPrintable(id));
+    }
+    QCOMPARE(plan.regions.first().top(), -30.0);
+    QVERIFY(plan.regions.at(1).left() < plan.regions.first().right());
+    QVERIFY(!DiagramPages::prepare(svg, 1, 1).error.isEmpty());
+    QVERIFY(!DiagramPages::prepare(svg, 0, 227).error.isEmpty());
+    QVERIFY(!DiagramPages::prepare(svg, std::numeric_limits<double>::quiet_NaN(), 227).error.isEmpty());
+    QByteArray transformed = svg;
+    transformed.replace("id=\"first\"", "id=\"first\" transform=\"scale(0.5)\"");
+    QVERIFY(!DiagramPages::prepare(transformed, 160, 227).error.isEmpty());
+    QByteArray tiny = svg;
+    tiny.replace("font-size=\"16\"", "font-size=\"0\"");
+    QVERIFY(!DiagramPages::prepare(tiny, 160, 227).error.isEmpty());
+}
+
+void ExportTests::paginatedPreparation()
+{
+    QTemporaryDir dir;
+    DiagramOptions options;
+    options.overflow = DiagramOptions::OverflowPolicy::Paginate;
+    options.maximumWidthMm = 160;
+    options.maximumHeightMm = 227;
+    const QString source = QStringLiteral("Before\n\n```mermaid\nWIDE\n```\n\n```mermaid\nTALL\n```\n\nAfter\n");
+    ExportPreparation worker(source, dir.path(), false, QStringLiteral(MDGUI_FAKE_MERMAID), options);
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(awaitResult(finished));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QVERIFY(worker.result.warnings.isEmpty());
+    QVERIFY(worker.result.markdown.startsWith(QStringLiteral("Before\n")));
+    QVERIFY(worker.result.markdown.endsWith(QStringLiteral("After\n")));
+    QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 3/3")));
+    QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 2/2")));
+    QCOMPARE(QDir(dir.path()).entryList({QStringLiteral("*.png")}, QDir::Files).size(), 7);
+    const QImage wide(dir.filePath(QStringLiteral("mermaid-1-part-1.png")));
+    const QImage tallFirst(dir.filePath(QStringLiteral("mermaid-2-part-1.png")));
+    const QImage tallLast(dir.filePath(QStringLiteral("mermaid-2-part-2.png")));
+    QVERIFY(!wide.isNull() && !tallFirst.isNull() && !tallLast.isNull());
+    QVERIFY(wide.width() <= qCeil(160 / 25.4 * 150));
+    QVERIFY(tallFirst.height() <= qCeil(227 / 25.4 * 150));
+    QCOMPARE(wide.dotsPerMeterX(), qRound(150 / 0.0254));
+    // A negative viewBox origin must not offset the top label out of its crop.
+    const auto darkPixels = [](const QImage& image, const QRect& rect) {
+        int count = 0;
+        const QRect scan = rect.intersected(image.rect());
+        for (int y = scan.top(); y <= scan.bottom(); ++y) {
+            for (int x = scan.left(); x <= scan.right(); ++x) {
+                if (qGray(image.pixel(x, y)) < 120) {
+                    ++count;
+                }
+            }
+        }
+        return count;
+    };
+    QVERIFY(darkPixels(tallFirst, QRect(0, 0, tallFirst.width(), 50)) > 20);
+    QVERIFY(darkPixels(tallLast, QRect(0, tallLast.height() - 65, tallLast.width(), 65)) > 20);
+}
+
+void ExportTests::paginationFailurePreservesTarget()
+{
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", original); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString target = dir.filePath(QStringLiteral("result.pdf"));
+    QVERIFY(writeBytes(target, QByteArrayLiteral("previous")));
+    ExportOptions options;
+    options.overwrite = true;
+    options.diagrams.overflow = DiagramOptions::OverflowPolicy::Paginate;
+    const QString helper = QString::fromUtf8(MDGUI_FAKE_CONVERTER);
+    ExportService service(nullptr, helper, helper);
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(QStringLiteral("```mermaid\nIMPOSSIBLE\n```\n"), {}, target,
+                          ExportService::Format::Pdf, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY(!finished.first().at(0).toBool());
+    QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("не помещается")));
+    QCOMPARE(readBytes(target), QByteArrayLiteral("previous"));
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+    QString error;
+    QVERIFY(!service.start(QStringLiteral("# test"), {}, dir.filePath(QStringLiteral("result.html")),
+                           ExportService::Format::Html, options, &error));
+    QVERIFY(error.contains(QStringLiteral("только PDF")));
+    options.diagrams.overflow = static_cast<DiagramOptions::OverflowPolicy>(100);
+    QVERIFY(!service.start(QStringLiteral("# test"), {}, target, ExportService::Format::Pdf, options));
+}
+
+void ExportTests::realA4Fragments()
+{
+    const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    const QString pdfimages = QStandardPaths::findExecutable(QStringLiteral("pdfimages"));
+    const QString pdfinfo = QStandardPaths::findExecutable(QStringLiteral("pdfinfo"));
+    if (xelatex.isEmpty() || pandoc.isEmpty() || pdfimages.isEmpty() || pdfinfo.isEmpty()) {
+        QSKIP("XeLaTeX, Pandoc and Poppler are required");
+    }
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", original); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    const QString target = dir.filePath(QStringLiteral("a4.pdf"));
+    QVERIFY(service.start(QStringLiteral("```mermaid\nWIDE\n```\n\n```mermaid\nTALL\n```\n"), {}, target,
+                          ExportService::Format::Pdf));
+    QVERIFY(awaitResult(finished, 30000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QVERIFY(service.warnings().isEmpty());
+    const QByteArray info = runTool(pdfinfo, {target});
+    QVERIFY(info.contains("595.28 x 841.89 pts (A4)"));
+    const QString listing = QString::fromUtf8(runTool(pdfimages, {QStringLiteral("-list"), target}));
+    auto matches = QRegularExpression(QStringLiteral("\\s+image\\s+(\\d+)\\s+(\\d+)\\s+rgb\\s+3\\s+8"
+        "\\s+image\\s+no\\s+\\d+\\s+\\d+\\s+(\\d+)\\s+(\\d+)")).globalMatch(listing);
+    int images = 0;
+    while (matches.hasNext()) {
+        const auto match = matches.next();
+        const double width = match.captured(1).toDouble();
+        const double xppi = match.captured(3).toDouble();
+        const double yppi = match.captured(4).toDouble();
+        QVERIFY2(xppi >= 149 && xppi <= 151 && yppi >= 149 && yppi <= 151, qPrintable(listing));
+        // Images 0 and 4 are explicitly small overviews; the rest are >=8 pt.
+        if (images != 0 && images != 4) {
+            const double regionWidth = images < 4 ? 160 / (8.2 / 72 * 25.4 / 16) : 160;
+            QVERIFY(16 * width / regionWidth / xppi * 72 >= 8);
+        }
+        ++images;
+    }
+    QCOMPARE(images, 7);
+}
+
+void ExportTests::diagramSettings()
+{
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    ExportDiagramWidget input(settings);
+    input.setPaginationSupported(true);
+    QCOMPARE(input.options().dpi, 150);
+    QCOMPARE(input.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
+    input.findChild<QComboBox*>(QStringLiteral("exportDiagramDpi"))->setCurrentIndex(1);
+    input.findChild<QCheckBox*>(QStringLiteral("exportDiagramDark"))->setChecked(true);
+    input.findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"))->setChecked(false);
+    input.save(settings);
+    settings.sync();
+    QSettings reloaded(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    ExportDiagramWidget restored(reloaded);
+    restored.setPaginationSupported(true);
+    QCOMPARE(restored.options().dpi, 300);
+    QVERIFY(restored.options().dark);
+    QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Warn);
+    restored.reset();
+    QCOMPARE(restored.options().dpi, 150);
+    QVERIFY(!restored.options().dark);
+    QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
+    restored.setPaginationSupported(false);
+    QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Warn);
+    settings.setValue(QStringLiteral("export/diagrams/dpi"), -300);
+    settings.setValue(QStringLiteral("export/diagrams/dark"), QStringLiteral("broken"));
+    settings.setValue(QStringLiteral("export/diagrams/paginate"), QStringLiteral("broken"));
+    ExportDiagramWidget corrupt(settings);
+    corrupt.setPaginationSupported(true);
+    QCOMPARE(corrupt.options().dpi, 150);
+    QVERIFY(!corrupt.options().dark);
+    QCOMPARE(corrupt.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
+}
+
 void ExportTests::realPdfDiagramSize()
 {
     const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
@@ -432,6 +670,7 @@ void ExportTests::realPdfDiagramSize()
     ExportService capped(nullptr, helper, helper);
     QSignalSpy cappedFinished(&capped, &ExportService::finished);
     options.diagrams.maximumWidthMm = 100;
+    options.diagrams.overflow = DiagramOptions::OverflowPolicy::Warn;
     QVERIFY(capped.start(QStringLiteral("```mermaid\nWIDE\n```\n"), {},
                           dir.filePath(QStringLiteral("capped.pdf")), ExportService::Format::Pdf, options));
     QVERIFY(awaitResult(cappedFinished));
@@ -794,12 +1033,15 @@ void ExportTests::optionsDialog()
         inspected = formats && formats->count() == 5 && font && !font->isEnabled()
                     && monoFont && !monoFont->isEnabled()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
-                    && page && !page->isEnabled() && tabs && tabs->count() == 2;
+                    && page && !page->isEnabled() && tabs && tabs->count() == 3;
         if (inspected) {
             formats->setCurrentIndex(0);
             inspected = font->isEnabled() && monoFont->isEnabled();
             if (QFileInfo(window.exportService()->pdfEngine()).baseName() != QStringLiteral("typst")) {
                 inspected &= page->isEnabled();
+                auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
+                inspected &= paginate && paginate->isEnabled() && paginate->isChecked();
+                paginate->setChecked(false);
                 page->setCurrentIndex(static_cast<int>(PageOptions::Paper::A5));
                 auto* left = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginLeft"));
                 auto* right = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginRight"));
@@ -809,6 +1051,7 @@ void ExportTests::optionsDialog()
                 inspected &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
                 dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
                 inspected &= page->currentIndex() == 0 && left->value() == 25 && right->value() == 25;
+                inspected &= paginate->isChecked();
                 tabs->setCurrentIndex(1);
                 inspected &= dialog->height() <= 600;
             }

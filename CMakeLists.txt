@@ -25,6 +25,8 @@ add_library(mdgui_core STATIC
     src/app/action_icons.h
     src/app/export_page_widget.cpp
     src/app/export_page_widget.h
+    src/app/export_diagram_widget.cpp
+    src/app/export_diagram_widget.h
     src/app/main_window.cpp
     src/app/main_window.h
     src/document/document_session.cpp
@@ -41,6 +43,8 @@ add_library(mdgui_core STATIC
     src/export/export_preparation.h
     src/export/page_options.cpp
     src/export/page_options.h
+    src/export/diagram_pages.cpp
+    src/export/diagram_pages.h
     src/preview/markdown_preview.cpp
     src/preview/markdown_preview.h
     src/preview/preview_worker.cpp
@@ -51,6 +55,8 @@ add_library(mdgui_core STATIC
     src/preview/mermaid_renderer.h
     src/preview/svg_text.cpp
     src/preview/svg_text.h
+    src/preview/svg_groups.cpp
+    src/preview/svg_groups.h
     src/preview/preview_markup.cpp
     src/preview/preview_markup.h
     src/workspace/layout_store.cpp
@@ -129,7 +135,7 @@ if(BUILD_TESTING)
     add_executable(mdgui_preview_tests tests/unit/preview_tests.cpp)
     target_link_libraries(mdgui_preview_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_preview_tests COMMAND mdgui_preview_tests)
-    add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders codeHighlighting mermaidRealDiagrams mermaidMultilineLabels)
+    add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders codeHighlighting mermaidRealDiagrams mermaidMultilineLabels outerHeadingGeometry)
     set_tests_properties(mdgui_hidpi_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5"
         TIMEOUT 60 RUN_SERIAL TRUE)
@@ -156,8 +162,11 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
     add_dependencies(mdgui_export_tests mdgui_fake_converter)
     add_executable(mdgui_fake_mermaid tests/helpers/fake_mermaid.cpp)
+    target_compile_definitions(mdgui_fake_mermaid PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(mdgui_fake_mermaid PRIVATE Qt6::Core)
     target_compile_definitions(mdgui_preview_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_preview_tests mdgui_fake_mermaid)
     target_compile_definitions(mdgui_export_tests PRIVATE
