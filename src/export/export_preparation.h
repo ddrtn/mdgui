@@ -6,7 +6,10 @@
 struct DiagramOptions {
     bool dark = false;
     int dpi = 150;
-    double maximumWidthMm = 160;
+    // Zero: use the PDF page area, or 160 mm for other formats.
+    double maximumWidthMm = 0;
+    // Zero means no page-height constraint (reflowable formats).
+    double maximumHeightMm = 0;
     bool keepSourceOnError = false;
 };
 

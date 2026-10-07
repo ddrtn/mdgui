@@ -17,6 +17,9 @@ ExportPreparation::ExportPreparation(QString source, QString directory, bool vec
     : m_source(std::move(source)), m_directory(std::move(directory)), m_vector(vector),
       m_program(std::move(program)), m_options(options)
 {
+    if (m_options.maximumWidthMm == 0) {
+        m_options.maximumWidthMm = 160;
+    }
 }
 
 void ExportPreparation::run()
@@ -63,17 +66,21 @@ void ExportPreparation::run()
                 if (saved && m_vector) {
                     saved = file.write(diagram.svg) == diagram.svg.size();
                 } else if (saved) {
-                    const qreal pixelWidth = qMin(natural.width() * (m_options.dpi / 96.0),
-                                                 m_options.maximumWidthMm / 25.4 * m_options.dpi);
+                    qreal pixelWidth = qMin(natural.width() * (m_options.dpi / 96.0),
+                                            m_options.maximumWidthMm / 25.4 * m_options.dpi);
+                    if (m_options.maximumHeightMm > 0) {
+                        pixelWidth = qMin(pixelWidth, m_options.maximumHeightMm / 25.4
+                            * m_options.dpi * natural.width() / natural.height());
+                    }
                     const qreal pixelHeight = pixelWidth * natural.height() / natural.width();
                     const double fontSize = SvgText::minimumExplicitFontSize(diagram.svg);
                     const double points = fontSize * pixelWidth / natural.width()
                                           / m_options.dpi * 72.0;
                     if (fontSize > 0 && points < 8.0) {
                         result.warnings.append(QStringLiteral("Диаграмма %1: подписи не более %2 пт "
-                            "при выбранной ширине изображения (ориентир 8 пт). "
-                            "На странице они могут стать ещё мельче; требуется более широкая "
-                            "страница или другая компоновка исходной схемы.")
+                            "при выбранной области изображения (ориентир 8 пт). "
+                            "Выберите большую страницу, уменьшите поля или измените "
+                            "компоновку исходной схемы. Повышение DPI не увеличивает кегль.")
                             .arg(index).arg(points, 0, 'f', 1));
                     }
                     if (!std::isfinite(pixelHeight) || pixelWidth > 16384 || pixelHeight > 16384

@@ -1,4 +1,5 @@
 #include "app/main_window.h"
+#include "app/export_page_widget.h"
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
@@ -10,6 +11,8 @@
 #include <QApplication>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
+#include <QDoubleSpinBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
@@ -22,6 +25,8 @@
 #include <QMessageBox>
 #include <QProcess>
 #include <QProgressDialog>
+#include <QPushButton>
+#include <QRegularExpression>
 #include <QSettings>
 #include <QScopeGuard>
 #include <QSignalSpy>
@@ -29,7 +34,9 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
+#include <QTabWidget>
 #include <QXmlStreamReader>
+#include <limits>
 
 namespace {
 class ExportShowObserver : public QObject {
@@ -86,6 +93,12 @@ private slots:
     void pdfArguments();
     void pdfArguments_data();
     void pdfFontValidation();
+    void pageValidation();
+    void pageSettings();
+    void pdfPageArguments();
+    void realPdfPage();
+    void realPdfDiagramSize();
+    void diagramHeightConstraint();
     void diagramReadabilityWarning();
     void successfulExportWarningVisible();
     void missingDependencies();
@@ -206,6 +219,225 @@ void ExportTests::diagramReadabilityWarning()
     QVERIFY(worker.result.warnings.first().contains(QStringLiteral("не более 5.2 пт")));
     QVERIFY(worker.result.warnings.first().contains(QStringLiteral("8 пт")));
     QVERIFY(QFile::exists(directory.filePath(QStringLiteral("mermaid-1.png"))));
+}
+
+void ExportTests::pageValidation()
+{
+    PageOptions page;
+    QCOMPARE(page.sizeMm(), QSizeF(210, 297));
+    QCOMPARE(page.contentSizeMm(), QSizeF(160, 247));
+    page.paper = PageOptions::Paper::A3;
+    page.landscape = true;
+    QCOMPARE(page.sizeMm(), QSizeF(420, 297));
+    QCOMPARE(page.contentSizeMm(), QSizeF(370, 247));
+    QVERIFY(page.isValid());
+    QTemporaryDir dir;
+    const QString helper = QString::fromUtf8(MDGUI_FAKE_CONVERTER);
+    ExportService service(nullptr, helper, helper);
+    QSignalSpy started(&service, &ExportService::started);
+    for (int invalid = 0; invalid < 8; ++invalid) {
+        ExportOptions options;
+        switch (invalid) {
+        case 0: options.page.widthMm = std::numeric_limits<double>::quiet_NaN(); break;
+        case 1: options.page.leftMm = std::numeric_limits<double>::infinity(); break;
+        case 2: options.page.paper = static_cast<PageOptions::Paper>(100); break;
+        case 3: options.page.topMm = -1; break;
+        case 4: options.page.paper = PageOptions::Paper::A5;
+                options.page.leftMm = 100; options.page.rightMm = 100; break;
+        case 5: options.page.widthMm = 501; break;
+        case 6: options.diagrams.maximumWidthMm = -1; break;
+        case 7: options.diagrams.maximumHeightMm = std::numeric_limits<double>::quiet_NaN(); break;
+        }
+        QString error;
+        QVERIFY(!service.start("source", {}, dir.filePath("invalid.pdf"),
+                               ExportService::Format::Pdf, options, &error));
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!service.isBusy());
+        QVERIFY(started.isEmpty());
+        QVERIFY(temporaryExports(dir.path()).isEmpty());
+    }
+    QVERIFY(QFile::link(helper, dir.filePath(QStringLiteral("typst"))));
+    ExportService typst(nullptr, helper, dir.filePath(QStringLiteral("typst")));
+    ExportOptions options;
+    options.page = page;
+    QString error;
+    QVERIFY(!typst.start("source", {}, dir.filePath("unsupported.pdf"),
+                          ExportService::Format::Pdf, options, &error));
+    QVERIFY(error.contains(QStringLiteral("XeLaTeX")));
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::pageSettings()
+{
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    PageOptions page;
+    page.paper = PageOptions::Paper::Custom;
+    page.landscape = true;
+    page.widthMm = 190.5;
+    page.heightMm = 310;
+    page.leftMm = 12;
+    page.bottomMm = 18;
+    {
+        ExportPageWidget widget(settings);
+        widget.setOptions(page);
+        QCOMPARE(widget.options(), page);
+        widget.save(settings);
+    }
+    settings.sync();
+    QSettings restored(settings.fileName(), QSettings::IniFormat);
+    ExportPageWidget widget(restored);
+    QCOMPARE(widget.options(), page);
+    restored.setValue(QStringLiteral("export/page/paper"), 100);
+    ExportPageWidget corrupt(restored);
+    QCOMPARE(corrupt.options(), PageOptions{});
+    corrupt.setOptions({});
+    corrupt.save(restored);
+    ExportPageWidget reset(restored);
+    QCOMPARE(reset.options(), PageOptions{});
+    restored.setValue(QStringLiteral("export/page/left"), QStringLiteral("not-a-number"));
+    ExportPageWidget corruptNumber(restored);
+    QCOMPARE(corruptNumber.options(), PageOptions{});
+}
+
+void ExportTests::pdfPageArguments()
+{
+    QTemporaryDir dir;
+    const QString helper = QString::fromUtf8(MDGUI_FAKE_CONVERTER);
+    ExportService service(nullptr, helper, helper);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.page.paper = PageOptions::Paper::A3;
+    options.page.landscape = true;
+    options.page.leftMm = 12.5;
+    QVERIFY(service.start("source", {}, dir.filePath("page.pdf"), ExportService::Format::Pdf, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY(finished.first().at(0).toBool());
+    const auto args = QJsonDocument::fromJson(readBytes(dir.filePath("page.pdf"))).object()
+                          .value(QStringLiteral("arguments")).toArray();
+    QVERIFY(args.contains(QStringLiteral("--variable=geometry:paperwidth=420.0mm,paperheight=297.0mm,"
+                                         "left=12.5mm,right=25.0mm,top=25.0mm,bottom=25.0mm")));
+}
+
+void ExportTests::realPdfPage()
+{
+    const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    const QString pdfinfo = QStandardPaths::findExecutable(QStringLiteral("pdfinfo"));
+    const QString pdftotext = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+    if (xelatex.isEmpty() || pandoc.isEmpty() || pdfinfo.isEmpty() || pdftotext.isEmpty()) {
+        QSKIP("XeLaTeX, Pandoc and Poppler tools are required");
+    }
+    QTemporaryDir dir;
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.page.paper = PageOptions::Paper::Custom;
+    options.page.widthMm = 160;
+    options.page.heightMm = 120;
+    options.page.leftMm = 10;
+    options.page.rightMm = 15;
+    options.page.topMm = 12;
+    options.page.bottomMm = 18;
+    const QString target = dir.filePath(QStringLiteral("custom.pdf"));
+    QVERIFY(service.start("PageMarker", {}, target, ExportService::Format::Pdf, options));
+    QVERIFY(awaitResult(finished, 30000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const QString info = QString::fromUtf8(runTool(pdfinfo, {target}));
+    const auto size = QRegularExpression(QStringLiteral("Page size:\\s+([0-9.]+) x ([0-9.]+) pts")).match(info);
+    QVERIFY2(size.hasMatch(), qPrintable(info));
+    QVERIFY(qAbs(size.captured(1).toDouble() - 160 / 25.4 * 72) < 0.1);
+    QVERIFY(qAbs(size.captured(2).toDouble() - 120 / 25.4 * 72) < 0.1);
+    const QByteArray bbox = runTool(pdftotext, {QStringLiteral("-bbox"), target, QStringLiteral("-")});
+    QXmlStreamReader xml(bbox);
+    bool marker = false;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
+            const auto attributes = xml.attributes();
+            if (xml.readElementText() == QStringLiteral("PageMarker")) {
+                marker = true;
+                const double x = attributes.value(QStringLiteral("xMin")).toDouble();
+                const double y = attributes.value(QStringLiteral("yMin")).toDouble();
+                QVERIFY(qAbs(x - 10 / 25.4 * 72) < 1);
+                QVERIFY(y >= 12 / 25.4 * 72 - 1 && y < 12 / 25.4 * 72 + 15);
+            }
+        }
+    }
+    QVERIFY(marker);
+}
+
+void ExportTests::diagramHeightConstraint()
+{
+    QTemporaryDir dir;
+    DiagramOptions options;
+    options.maximumWidthMm = 370;
+    options.maximumHeightMm = 5;
+    ExportPreparation worker(QStringLiteral("```mermaid\nWIDE\n```\n"), dir.path(),
+                             false, QStringLiteral(MDGUI_FAKE_MERMAID), options);
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(awaitResult(finished));
+    worker.wait();
+    QVERIFY(worker.result.error.isEmpty());
+    const QImage image(dir.filePath(QStringLiteral("mermaid-1.png")));
+    QVERIFY(!image.isNull());
+    QVERIFY(image.height() <= qCeil(5 / 25.4 * 150));
+    QVERIFY(image.width() <= qCeil(100 / 25.4 * 150));
+    QVERIFY(!worker.result.warnings.isEmpty());
+}
+
+void ExportTests::realPdfDiagramSize()
+{
+    const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    const QString pdfimages = QStandardPaths::findExecutable(QStringLiteral("pdfimages"));
+    if (xelatex.isEmpty() || pandoc.isEmpty() || pdfimages.isEmpty()) {
+        QSKIP("XeLaTeX, Pandoc and pdfimages are required");
+    }
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) {
+            qputenv("MDGUI_MERMAID_RENDERER", original);
+        } else {
+            qunsetenv("MDGUI_MERMAID_RENDERER");
+        }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.page.paper = PageOptions::Paper::A3;
+    options.page.landscape = true;
+    const QString target = dir.filePath(QStringLiteral("readable.pdf"));
+    QVERIFY(service.start(QStringLiteral("```mermaid\nWIDE\n```\n"), {}, target,
+                           ExportService::Format::Pdf, options));
+    QVERIFY(awaitResult(finished, 30000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QVERIFY(service.warnings().isEmpty());
+    const QString listing = QString::fromUtf8(runTool(pdfimages, {QStringLiteral("-list"), target}));
+    const auto image = QRegularExpression(QStringLiteral("\\s+image\\s+(\\d+)\\s+\\d+\\s+rgb\\s+3\\s+8"
+        "\\s+image\\s+no\\s+\\d+\\s+\\d+\\s+(\\d+)\\s+\\d+")).match(listing);
+    QVERIFY2(image.hasMatch(), qPrintable(listing));
+    const double width = image.captured(1).toDouble();
+    const double ppi = image.captured(2).toDouble();
+    QVERIFY(ppi >= 149 && ppi <= 151); // No additional Pandoc page shrink.
+    const double points = 16 * width / 1400 / ppi * 72;
+    QVERIFY2(points >= 8, qPrintable(QStringLiteral("Actual label size: %1 pt").arg(points)));
+    QVERIFY(width / ppi * 25.4 <= options.page.contentSizeMm().width() + 1);
+    // An explicit cap must still win over a larger page.
+    const QString helper = QString::fromUtf8(MDGUI_FAKE_CONVERTER);
+    ExportService capped(nullptr, helper, helper);
+    QSignalSpy cappedFinished(&capped, &ExportService::finished);
+    options.diagrams.maximumWidthMm = 100;
+    QVERIFY(capped.start(QStringLiteral("```mermaid\nWIDE\n```\n"), {},
+                          dir.filePath(QStringLiteral("capped.pdf")), ExportService::Format::Pdf, options));
+    QVERIFY(awaitResult(cappedFinished));
+    QVERIFY(cappedFinished.first().at(0).toBool());
+    QCOMPARE(capped.warnings().size(), 1);
+    QVERIFY(capped.warnings().first().contains(QStringLiteral("не более 3.2 пт")));
 }
 
 void ExportTests::successfulExportWarningVisible()
@@ -557,12 +789,29 @@ void ExportTests::optionsDialog()
         auto* formats = dialog->findChild<QComboBox*>(QStringLiteral("exportFormat"));
         auto* font = dialog->findChild<QLineEdit*>(QStringLiteral("exportPdfFont"));
         auto* monoFont = dialog->findChild<QLineEdit*>(QStringLiteral("exportPdfMonoFont"));
+        auto* page = dialog->findChild<QComboBox*>(QStringLiteral("exportPaper"));
+        auto* tabs = dialog->findChild<QTabWidget*>(QStringLiteral("exportTabs"));
         inspected = formats && formats->count() == 5 && font && !font->isEnabled()
                     && monoFont && !monoFont->isEnabled()
-                    && monoFont->text() == QStringLiteral("DejaVu Sans Mono");
+                    && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
+                    && page && !page->isEnabled() && tabs && tabs->count() == 2;
         if (inspected) {
             formats->setCurrentIndex(0);
             inspected = font->isEnabled() && monoFont->isEnabled();
+            if (QFileInfo(window.exportService()->pdfEngine()).baseName() != QStringLiteral("typst")) {
+                inspected &= page->isEnabled();
+                page->setCurrentIndex(static_cast<int>(PageOptions::Paper::A5));
+                auto* left = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginLeft"));
+                auto* right = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginRight"));
+                left->setValue(100);
+                right->setValue(100);
+                auto* buttons = dialog->findChild<QDialogButtonBox*>();
+                inspected &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
+                dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
+                inspected &= page->currentIndex() == 0 && left->value() == 25 && right->value() == 25;
+                tabs->setCurrentIndex(1);
+                inspected &= dialog->height() <= 600;
+            }
         }
         const QString screenshot = qEnvironmentVariable("MDGUI_EXPORT_SCREENSHOT");
         if (!screenshot.isEmpty()) {

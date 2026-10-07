@@ -5,6 +5,8 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
@@ -135,6 +137,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         return false;
     }
     if (format == Format::Pdf) {
+        if (!options.page.isValid(error)) {
+            return false;
+        }
+        if (QFileInfo(m_pdfEngine).baseName() == QStringLiteral("typst")
+            && options.page != PageOptions{}) {
+            errorText(error, tr("Пользовательская страница пока поддерживается только PDF/XeLaTeX. "
+                               "Для Typst используйте стандартную A4 с полями 25 мм."));
+            return false;
+        }
         static const QRegularExpression fontName(QStringLiteral("\\A[\\p{L}\\p{N} ._+,\\-]{1,120}\\z"));
         if (!fontName.match(options.pdfFont).hasMatch()
             || !fontName.match(options.pdfMonoFont).hasMatch()) {
@@ -144,7 +155,9 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
     }
     if ((options.diagrams.dpi != 150 && options.diagrams.dpi != 300)
-        || !(options.diagrams.maximumWidthMm >= 10 && options.diagrams.maximumWidthMm <= 500)) {
+        || !(options.diagrams.maximumWidthMm == 0
+             || (options.diagrams.maximumWidthMm >= 10 && options.diagrams.maximumWidthMm <= 500))
+        || !(options.diagrams.maximumHeightMm >= 0 && options.diagrams.maximumHeightMm <= 500)) {
         errorText(error, tr("Некорректное качество или ширина диаграмм."));
         return false;
     }
@@ -193,6 +206,30 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         const bool typst = QFileInfo(m_pdfEngine).baseName() == QStringLiteral("typst");
         arguments.append((typst ? QStringLiteral("--variable=codefont:")
                                 : QStringLiteral("--variable=monofont:")) + options.pdfMonoFont);
+        if (typst) {
+            // The native template accepts a margin map, not a geometry string.
+            const QJsonObject margins{{"left", "25mm"}, {"right", "25mm"},
+                                      {"top", "25mm"}, {"bottom", "25mm"}};
+            const QByteArray metadata = QJsonDocument(QJsonObject{{"papersize", "a4"},
+                                                                 {"margin", margins}}).toJson();
+            const QString path = m_temporary->filePath(QStringLiteral("page.json"));
+            QSaveFile file(path);
+            if (!file.open(QIODevice::WriteOnly) || file.write(metadata) != metadata.size()
+                || !file.commit()) {
+                errorText(error, tr("Не удалось записать настройки страницы."));
+                m_temporary.reset();
+                return false;
+            }
+            arguments.append(QStringLiteral("--metadata-file=") + path);
+        } else {
+            const auto& page = options.page;
+            const QSizeF size = page.sizeMm();
+            arguments.append(QStringLiteral("--variable=geometry:paperwidth=%1mm,paperheight=%2mm,"
+                                            "left=%3mm,right=%4mm,top=%5mm,bottom=%6mm")
+                .arg(size.width(), 0, 'f', 1).arg(size.height(), 0, 'f', 1)
+                .arg(page.leftMm, 0, 'f', 1).arg(page.rightMm, 0, 'f', 1)
+                .arg(page.topMm, 0, 'f', 1).arg(page.bottomMm, 0, 'f', 1));
+        }
     }
     if (!options.title.isEmpty()) {
         arguments.append(QStringLiteral("--metadata=title:") + options.title);
@@ -218,8 +255,16 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_processGroup = 0;
     m_cancelled = false;
     m_busy = true;
+    DiagramOptions diagrams = options.diagrams;
+    if (format == Format::Pdf) {
+        const QSizeF area = options.page.contentSizeMm();
+        diagrams.maximumWidthMm = diagrams.maximumWidthMm == 0 ? area.width()
+            : qMin(diagrams.maximumWidthMm, area.width());
+        diagrams.maximumHeightMm = diagrams.maximumHeightMm == 0 ? area.height() - 20
+            : qMin(diagrams.maximumHeightMm, area.height() - 20);
+    }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
-        format == Format::Html, MermaidRenderer::findProgram(), options.diagrams);
+        format == Format::Html, MermaidRenderer::findProgram(), diagrams);
     connect(m_preparation.get(), &QThread::finished, this, [this] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {

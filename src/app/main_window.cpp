@@ -1,5 +1,6 @@
 #include "main_window.h"
 #include "action_icons.h"
+#include "export_page_widget.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -36,6 +37,7 @@
 #include <QSplitter>
 #include <QStatusBar>
 #include <QStyle>
+#include <QTabWidget>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTimer>
@@ -639,7 +641,15 @@ void MainWindow::chooseExport()
     dialog.setObjectName(QStringLiteral("exportOptions"));
     dialog.setWindowTitle(tr("Экспорт документа"));
     dialog.setMinimumWidth(440);
-    auto* layout = new QFormLayout(&dialog);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* tabs = new QTabWidget(&dialog);
+    tabs->setObjectName(QStringLiteral("exportTabs"));
+    auto* basic = new QWidget(tabs);
+    auto* basicLayout = new QFormLayout(basic);
+    auto* pageInput = new ExportPageWidget(m_settings, tabs);
+    tabs->addTab(basic, tr("Основное"));
+    tabs->addTab(pageInput, tr("Страница"));
+    layout->addWidget(tabs);
     auto* formatInput = new QComboBox(&dialog);
     formatInput->setObjectName(QStringLiteral("exportFormat"));
     const ExportService::Format formats[] = {ExportService::Format::Pdf, ExportService::Format::Odt,
@@ -661,31 +671,48 @@ void MainWindow::chooseExport()
     monoFontInput->setObjectName(QStringLiteral("exportPdfMonoFont"));
     auto* dependencyLabel = new QLabel(&dialog);
     dependencyLabel->setWordWrap(true);
-    layout->addRow(tr("Формат:"), formatInput);
-    layout->addRow(tr("Заголовок:"), titleInput);
-    layout->addRow(tr("Автор:"), authorInput);
-    layout->addRow(tr("Шрифт PDF:"), fontInput);
-    layout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
-    layout->addRow(dependencyLabel);
-    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
-    layout->addRow(buttons);
+    basicLayout->addRow(tr("Формат:"), formatInput);
+    basicLayout->addRow(tr("Заголовок:"), titleInput);
+    basicLayout->addRow(tr("Автор:"), authorInput);
+    basicLayout->addRow(tr("Шрифт PDF:"), fontInput);
+    basicLayout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
+    layout->addWidget(dependencyLabel);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
+                                        | QDialogButtonBox::RestoreDefaults, &dialog);
+    layout->addWidget(buttons);
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setObjectName(QStringLiteral("exportReset"));
+    buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
+    connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
+        [pageInput, fontInput, monoFontInput] {
+            pageInput->setOptions({});
+            fontInput->setText(QStringLiteral("DejaVu Serif"));
+            monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
+        });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, buttons, dependencyLabel] {
+    const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, pageInput,
+                                buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
+        const bool pageSupported = pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst");
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
-        buttons->button(QDialogButtonBox::Ok)->setEnabled(available);
+        pageInput->setEnabled(pageSupported);
+        buttons->button(QDialogButtonBox::Ok)->setEnabled(available
+            && (!pageSupported || pageInput->options().isValid()));
         dependencyLabel->setText(!available
             ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
-            : pdf ? tr("Движок PDF: %1. Оба шрифта должны быть установлены и поддерживать кириллицу.")
-                        .arg(QFileInfo(m_export->pdfEngine()).fileName())
-                  : tr("Экспортируется текущий текст, включая несохранённые изменения."));
+            : pdf ? tr("Движок PDF: %1. Оба шрифта должны поддерживать кириллицу. %2")
+                        .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
+                            ? tr("Настройки страницы применяются к результату.")
+                            : tr("Для Typst пока используется A4 с полями 25 мм; другой размер требует XeLaTeX."))
+                  : tr("Экспортируется текущий текст, включая несохранённые изменения. "
+                       "Настройки страницы для этого формата пока не поддерживаются."));
         dialog.adjustSize();
     };
     connect(formatInput, &QComboBox::currentIndexChanged, &dialog, updateOptions);
+    pageInput->changed = updateOptions;
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -708,6 +735,10 @@ void MainWindow::chooseExport()
         target += QLatin1Char('.') + suffix;
     }
     ExportOptions options;
+    if (format == ExportService::Format::Pdf
+        && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst")) {
+        options.page = pageInput->options();
+    }
     options.title = titleInput->text();
     options.author = authorInput->text();
     options.pdfFont = fontInput->text().trimmed();
@@ -735,6 +766,9 @@ void MainWindow::chooseExport()
     m_settings.setValue(QStringLiteral("export/author"), options.author);
     m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
     m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
+    if (pageInput->isEnabled()) {
+        pageInput->save(m_settings);
+    }
     m_settings.setValue(QStringLiteral("export/directory"), QFileInfo(target).absolutePath());
 }
 

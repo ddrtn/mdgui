@@ -5,6 +5,7 @@
 #include <QTimer>
 #include <memory>
 #include "export_preparation.h"
+#include "page_options.h"
 
 class QTemporaryDir;
 
@@ -15,6 +16,7 @@ struct ExportOptions {
     QString pdfMonoFont = QStringLiteral("DejaVu Sans Mono");
     bool overwrite = false;
     DiagramOptions diagrams;
+    PageOptions page;
 };
 
 class ExportService : public QObject {

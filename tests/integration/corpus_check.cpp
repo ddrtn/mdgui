@@ -26,11 +26,17 @@
 int main(int argc, char* argv[])
 {
     QApplication app(argc, argv);
-    if (app.arguments().size() != 3) {
-        std::fputs("Usage: mdgui_corpus_check FILE_OR_DIRECTORY REPORT.json\n", stderr);
+    if (app.arguments().size() != 3 && (app.arguments().size() != 4
+        || app.arguments().at(3) != QStringLiteral("--a3-landscape"))) {
+        std::fputs("Usage: mdgui_corpus_check FILE_OR_DIRECTORY REPORT.json [--a3-landscape]\n", stderr);
         return 2;
     }
     const QString root = app.arguments().at(1);
+    ExportOptions exportOptions;
+    if (app.arguments().size() == 4) {
+        exportOptions.page.paper = PageOptions::Paper::A3;
+        exportOptions.page.landscape = true;
+    }
     const bool singleFile = QFileInfo(root).isFile();
     if ((!singleFile && !QFileInfo(root).isDir()) || MermaidRenderer::findProgram().isEmpty()) {
         std::fputs("Corpus directory or native Mermaid renderer unavailable\n", stderr);
@@ -191,12 +197,13 @@ int main(int argc, char* argv[])
                 [&](bool ok, const QString& text) { success = ok; message = text; loop.quit(); });
             QObject::connect(&timeout, &QTimer::timeout, &loop, [&] { service.cancel(); });
             const QString target = temporary.filePath("result." + ExportService::extension(format));
-            if (service.start(source, snapshot.fileName(), target, format, {}, &message)) {
+            if (service.start(source, snapshot.fileName(), target, format, exportOptions, &message)) {
                 timeout.start(120000);
                 loop.exec();
             }
             report.append(QJsonObject{{"file", path}, {"export", ExportService::extension(format)},
-                                      {"success", success}, {"message", message}});
+                                      {"success", success}, {"message", message},
+                                      {"warnings", QJsonArray::fromStringList(service.warnings())}});
             const QString artifacts = qEnvironmentVariable("MDGUI_CORPUS_ARTIFACTS");
             if (success && !artifacts.isEmpty()) {
                 const QString copy = QDir(artifacts).filePath(QFileInfo(path).completeBaseName()

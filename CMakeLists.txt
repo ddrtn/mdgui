@@ -23,6 +23,8 @@ add_library(mdgui_core STATIC
     assets/actions.qrc
     src/app/action_icons.cpp
     src/app/action_icons.h
+    src/app/export_page_widget.cpp
+    src/app/export_page_widget.h
     src/app/main_window.cpp
     src/app/main_window.h
     src/document/document_session.cpp
@@ -37,6 +39,8 @@ add_library(mdgui_core STATIC
     src/export/export_service.h
     src/export/export_preparation.cpp
     src/export/export_preparation.h
+    src/export/page_options.cpp
+    src/export/page_options.h
     src/preview/markdown_preview.cpp
     src/preview/markdown_preview.h
     src/preview/preview_worker.cpp
