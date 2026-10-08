@@ -46,5 +46,7 @@ results in the project README.
 ## Commit Convention
 
 Commit completed, verified changes with concise Russian subjects and Russian
-descriptions when needed. Keep commits focused; do not commit unfinished work.
+descriptions when needed. Use the past tense in both, describing what was done:
+`Добавлена панель превью`, `Исправлено отображение пустого файла`.
+Keep commits focused; do not commit unfinished work.
 Do not push unless explicitly requested by the user.
