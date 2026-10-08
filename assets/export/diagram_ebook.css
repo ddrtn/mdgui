@@ -1,0 +1,16 @@
+/* Application-owned diagrams only. No paper size or forced reader font. */
+.mdgui-diagram {
+    break-inside: avoid;
+    page-break-inside: avoid;
+    margin: 1em 0;
+}
+.mdgui-diagram img {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin: 0 auto;
+}
+.mdgui-diagram-caption {
+    text-align: center;
+    margin: 0.5em 0;
+}

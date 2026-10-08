@@ -14,6 +14,6 @@ struct Plan {
 
 // Only known, explicitly sized SVG text is accepted. Every label must be whole
 // in at least one fragment; the original overview remains authoritative.
-Plan prepare(const QByteArray& svg, double widthMm, double heightMm);
+Plan prepare(const QByteArray& svg, double widthMm, double heightMm, double targetPoints = 8.2);
 QString positionDescription(const QRectF& canvas, const QRectF& region);
 } // namespace DiagramPages

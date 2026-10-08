@@ -704,7 +704,8 @@ void MainWindow::chooseExport()
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
         pageInput->setEnabled(pageSupported);
-        diagramInput->setPaginationSupported(pageSupported);
+        const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
+        diagramInput->setPaginationSupported(pageSupported || ebook);
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
             && (!pageSupported || pageInput->options().isValid()));
         dependencyLabel->setText(!available
@@ -716,6 +717,8 @@ void MainWindow::chooseExport()
                   : format == ExportService::Format::Odt
                       ? tr("ODT: страница и крупные фрагменты применяются к результату; "
                            "изображения и подписи связаны стилями. Экспортируется текущий текст.")
+                      : ebook ? tr("EPUB/FB2: обзор и экранные фрагменты; масштаб и переносы зависят "
+                                   "от читалки. Формат бумаги не применяется.")
                       : tr("Экспортируется текущий текст, включая несохранённые изменения. "
                        "Настройки страницы для этого формата пока не поддерживаются."));
         dialog.adjustSize();

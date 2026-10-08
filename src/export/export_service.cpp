@@ -181,10 +181,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Некорректное качество или ширина диаграмм."));
         return false;
     }
-    const bool paginationSupported = format == Format::Odt || (format == Format::Pdf
+    const bool reflowable = format == Format::Epub || format == Format::Fb2;
+    if (reflowable && (options.diagrams.maximumWidthMm != 0 || options.diagrams.maximumHeightMm != 0)) {
+        errorText(error, tr("EPUB/FB2 используют экранный профиль, а не ограничения диаграмм в миллиметрах."));
+        return false;
+    }
+    const bool paginationSupported = reflowable || format == Format::Odt || (format == Format::Pdf
         && QFileInfo(m_pdfEngine).baseName() != QStringLiteral("typst"));
     if (options.diagrams.overflow == DiagramOptions::OverflowPolicy::Paginate && !paginationSupported) {
-        errorText(error, tr("Разбиение диаграмм пока поддерживается только PDF/XeLaTeX и ODT."));
+        errorText(error, tr("Разбиение диаграмм поддерживается только PDF/XeLaTeX, ODT, EPUB и FB2."));
         return false;
     }
     if (!isAvailable(format)) {
@@ -275,6 +280,26 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
+    if (format == Format::Epub) {
+        const QString cssPath = m_temporary->filePath(QStringLiteral("diagram_ebook.html"));
+        QFile resource(QStringLiteral(":/export/diagram_ebook.css"));
+        QSaveFile cssFile(cssPath);
+        if (!resource.open(QIODevice::ReadOnly) || !cssFile.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление EPUB-диаграмм."));
+            m_temporary.reset();
+            return false;
+        }
+        // A second --css file replaces Pandoc's default ebook stylesheet.
+        // Header CSS augments it without changing ordinary text/code/table styles.
+        const QByteArray css = QByteArrayLiteral("<style type=\"text/css\">\n")
+            + resource.readAll() + QByteArrayLiteral("\n</style>\n");
+        if (cssFile.write(css) != css.size() || !cssFile.commit()) {
+            errorText(error, tr("Не удалось записать оформление EPUB-диаграмм."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--include-in-header=") + cssPath);
+    }
     if (!options.title.isEmpty()) {
         arguments.append(QStringLiteral("--metadata=title:") + options.title);
     }
@@ -315,7 +340,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             : qMin(diagrams.maximumHeightMm, area.height() - 20);
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
-        format == Format::Html, MermaidRenderer::findProgram(), diagrams);
+        format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable);
     connect(m_preparation.get(), &QThread::finished, this, [this, paginationSupported] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
@@ -328,7 +353,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             if (!manifest.open(QIODevice::WriteOnly)
                 || manifest.write(prepared.figureManifest) != prepared.figureManifest.size()
                 || !manifest.commit()) {
-                complete(false, tr("Не удалось записать список PDF-диаграмм."));
+                complete(false, tr("Не удалось записать список диаграмм."));
                 return;
             }
         }

@@ -8,12 +8,13 @@ struct DiagramOptions {
     enum class OverflowPolicy { Automatic, Warn, Paginate };
     bool dark = false;
     int dpi = 150;
-    // Zero: use the PDF/ODT page area, or 160 mm for other formats.
+    // PDF/ODT/Typst: zero selects the page area. HTML: zero selects 160 mm.
+    // EPUB/FB2 use an independent screen profile; explicit mm caps are rejected.
     double maximumWidthMm = 0;
-    // Zero means no page-height constraint (reflowable formats).
+    // Zero selects the default height constraint for the output format.
     double maximumHeightMm = 0;
     bool keepSourceOnError = false;
-    // Automatic: PDF/XeLaTeX and ODT use readable fragments; other paths warn.
+    // Automatic: PDF/XeLaTeX, ODT and ebooks use fragments; HTML/Typst warn.
     OverflowPolicy overflow = OverflowPolicy::Automatic;
 };
 
@@ -21,7 +22,8 @@ struct PreparedExport {
     QString markdown;
     QString error;
     QStringList warnings;
-    // Exact generated image URLs and plain captions; data, never executable code.
+    // Exact generated URLs, plain captions and (ebooks only) CSS pixel widths.
+    // Data, never executable code.
     QByteArray figureManifest;
 };
 
@@ -29,7 +31,7 @@ struct PreparedExport {
 class ExportPreparation : public QThread {
 public:
     ExportPreparation(QString source, QString directory, bool vector,
-                      QString program, DiagramOptions options);
+                      QString program, DiagramOptions options, bool reflowable = false);
     PreparedExport result;
 
 protected:
@@ -41,4 +43,5 @@ private:
     bool m_vector;
     QString m_program;
     DiagramOptions m_options;
+    bool m_reflowable;
 };

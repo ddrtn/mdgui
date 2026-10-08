@@ -11,7 +11,6 @@
 
 namespace {
 constexpr int maximumParts = 16;
-constexpr double targetPoints = 8.2; // Reserve for physical-size rounding in PDF.
 
 QList<double> starts(double origin, double length, double window)
 {
@@ -67,7 +66,8 @@ QString DiagramPages::positionDescription(const QRectF& canvas, const QRectF& re
                                                     + continuation.join(QStringLiteral(", ")));
 }
 
-DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, double heightMm)
+DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, double heightMm,
+                                        double targetPoints)
 {
     Plan result;
     const auto fail = [&result](const QString& reason) {
@@ -75,7 +75,8 @@ DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, 
         result.error = QStringLiteral("Mermaid: %1 Отключите разбиение для экспорта с предупреждением.").arg(reason);
         return result;
     };
-    if (!std::isfinite(widthMm) || !std::isfinite(heightMm) || widthMm <= 0 || heightMm <= 0) {
+    if (!std::isfinite(widthMm) || !std::isfinite(heightMm) || widthMm <= 0 || heightMm <= 0
+        || !std::isfinite(targetPoints) || targetPoints <= 0 || targetPoints > 72) {
         return fail(QStringLiteral("некорректная область фрагментов."));
     }
     // Add private probe IDs to a copy, never to the actual exported SVG.

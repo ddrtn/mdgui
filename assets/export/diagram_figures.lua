@@ -1,7 +1,8 @@
 -- Fixed, application-owned filter. No user Lua/TeX is evaluated. Only exact
 -- URLs and captions in this job's manifest can become non-floating figures.
-if FORMAT ~= 'latex' and FORMAT ~= 'odt' then
-    error('MDGUI diagram figures require the LaTeX or ODT writer')
+local ebook = FORMAT == 'epub' or FORMAT == 'epub3' or FORMAT == 'fb2'
+if FORMAT ~= 'latex' and FORMAT ~= 'odt' and not ebook then
+    error('MDGUI diagram figures require the LaTeX, ODT, EPUB or FB2 writer')
 end
 
 local directory = pandoc.path.directory(PANDOC_SCRIPT_FILE)
@@ -11,10 +12,18 @@ file:close()
 assert(not readError, readError)
 manifest = manifest or '' -- An empty job manifest is valid for documents without diagrams.
 assert(#manifest <= 1024 * 1024, 'MDGUI figure manifest is too large')
-local expected, seen, count = {}, {}, 0
+local expected, widths, seen, count = {}, {}, {}, 0
 for line in manifest:gmatch('[^\n]+') do
-    local url, caption = line:match('^([^\t]+)\t([^\t]+)$')
+    local url, caption, width = line:match('^([^\t]+)\t([^\t]+)\t([^\t]+)$')
+    if not url then url, caption = line:match('^([^\t]+)\t([^\t]+)$') end
     assert(url and caption and not expected[url], 'Invalid MDGUI figure manifest')
+    if ebook then
+        width = tonumber(width)
+        assert(width and width > 0 and width <= 640.01, 'Invalid MDGUI screen width')
+        widths[url] = width
+    else
+        assert(not width, 'Unexpected MDGUI screen width')
+    end
     expected[url] = caption
     count = count + 1
     assert(count <= 544, 'Too many MDGUI figures') -- 32 * (overview + 16 parts).
@@ -38,6 +47,20 @@ local function keepFigures(blocks)
                 and pandoc.utils.stringify(caption) == expected[url],
                 'MDGUI figure caption is missing or changed')
             seen[url] = true
+            if ebook then
+                if FORMAT == 'fb2' then
+                    -- FB2 has no portable CSS sizing or keep-with-caption style.
+                    result:insert(image)
+                    result:insert(caption)
+                else
+                    inline.attributes.width = tostring(widths[url]) .. 'px'
+                    result:insert(pandoc.Div({image,
+                        pandoc.Div({caption}, pandoc.Attr('', {'mdgui-diagram-caption'}))},
+                        pandoc.Attr('', {'mdgui-diagram'})))
+                end
+                index = index + 2
+                goto continue
+            end
             if FORMAT == 'odt' then
                 result:insert(pandoc.Div({image}, pandoc.Attr('', {},
                     {['custom-style'] = 'MDGUIDiagramImage'})))

@@ -5,6 +5,7 @@
 #include "preview/svg_text.h"
 
 #include <QDir>
+#include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QSaveFile>
@@ -14,11 +15,16 @@
 #include <cmath>
 
 ExportPreparation::ExportPreparation(QString source, QString directory, bool vector,
-                                     QString program, DiagramOptions options)
+                                     QString program, DiagramOptions options, bool reflowable)
     : m_source(std::move(source)), m_directory(std::move(directory)), m_vector(vector),
-      m_program(std::move(program)), m_options(options)
+      m_program(std::move(program)), m_options(options), m_reflowable(reflowable)
 {
-    if (m_options.maximumWidthMm == 0) {
+    if (m_reflowable) {
+        // Virtual 640x960 CSS-pixel reading area, with 80 pixels for a caption.
+        // These units reuse the crop planner, not a physical ebook page size.
+        m_options.maximumWidthMm = 640.0 / 96 * 25.4;
+        m_options.maximumHeightMm = 880.0 / 96 * 25.4;
+    } else if (m_options.maximumWidthMm == 0) {
         m_options.maximumWidthMm = 160;
     }
 }
@@ -32,6 +38,7 @@ void ExportPreparation::run()
     QList<Replacement> replacements;
     int index = 0;
     qint64 remainingPixels = 32 * 1024 * 1024;
+    QHash<QString, double> screenWidths;
     const auto saveRaster = [&](QSvgRenderer& svg, const QString& path, const QRectF& region,
                                 double scale, QString* error) {
         const double pixelWidth = region.width() * scale;
@@ -69,6 +76,9 @@ void ExportPreparation::run()
         if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
             *error = QStringLiteral("Mermaid: не удалось записать изображение.");
             return false;
+        }
+        if (m_reflowable) {
+            screenWidths.insert(path, region.width() * scale / m_options.dpi * 96);
         }
         return true;
     };
@@ -119,10 +129,16 @@ void ExportPreparation::run()
                     const double fontSize = SvgText::minimumExplicitFontSize(diagram.svg);
                     const double points = fontSize * pixelWidth / natural.width()
                                           / m_options.dpi * 72.0;
-                    const bool paginate = fontSize > 0 && points < 8.0
+                    const double minimumPoints = m_reflowable ? 12.0 : 8.0;
+                    const bool paginate = fontSize > 0 && points < minimumPoints
                         && m_options.overflow == DiagramOptions::OverflowPolicy::Paginate;
-                    if (fontSize > 0 && points < 8.0 && !paginate) {
-                        result.warnings.append(QStringLiteral("Диаграмма %1: подписи не более %2 пт "
+                    if (fontSize > 0 && points < minimumPoints && !paginate) {
+                        result.warnings.append(m_reflowable
+                            ? QStringLiteral("Диаграмма %1: подписи около %2 CSS px в экранном "
+                                "ориентире 640×960 px (цель 16 px). Включите крупные фрагменты "
+                                "или увеличьте изображение в читалке. DPI не увеличивает подписи.")
+                                .arg(index).arg(points / 72 * 96, 0, 'f', 1)
+                            : QStringLiteral("Диаграмма %1: подписи не более %2 пт "
                             "при выбранной области изображения (ориентир 8 пт). "
                             "Требуется компактная компоновка или разбиение схемы на части "
                             "для базовой книжной A4. Повышение DPI не увеличивает кегль.")
@@ -131,7 +147,7 @@ void ExportPreparation::run()
                     saved = saveRaster(svg, path, svg.viewBoxF(), pixelWidth / natural.width(), &diagram.error);
                     if (saved && paginate) {
                         const auto plan = DiagramPages::prepare(diagram.svg, m_options.maximumWidthMm,
-                                                                m_options.maximumHeightMm);
+                            m_options.maximumHeightMm, m_reflowable ? 12.3 : 8.2);
                         diagram.error = plan.error;
                         saved = plan.error.isEmpty();
                         for (const auto& region : plan.regions) {
@@ -178,7 +194,10 @@ void ExportPreparation::run()
             return QUrl::fromLocalFile(filename).path(QUrl::FullyEncoded);
         };
         const auto registerFigure = [&](const QString& filename, const QString& caption) {
-            result.figureManifest += (url(filename) + QLatin1Char('\t') + caption + QLatin1Char('\n')).toUtf8();
+            const QString width = m_reflowable
+                ? QLatin1Char('\t') + QString::number(screenWidths.value(filename), 'f', 3) : QString();
+            result.figureManifest += (url(filename) + QLatin1Char('\t') + caption + width
+                                      + QLatin1Char('\n')).toUtf8();
         };
         registerFigure(path, overviewCaption);
         QString image = block.prefix + QStringLiteral("![Диаграмма Mermaid %1](<%2>)\n")
@@ -196,6 +215,12 @@ void ExportPreparation::run()
                 + QStringLiteral("*%1*\n").arg(caption) + block.continuationPrefix + QLatin1Char('\n');
         }
         replacements.append({block.start, block.end - block.start, image});
+    }
+    if (m_reflowable && !result.figureManifest.isEmpty()) {
+        result.warnings.prepend(QStringLiteral("EPUB/FB2: экранный ориентир 640×960 CSS px, "
+            "при разбиении подписи фрагментов около 16,4 px; это не фиксированная страница. "
+            "Читалка может уменьшить изображения и разнести подпись. "
+            "При мелком тексте откройте изображение с увеличением."));
     }
     result.markdown = m_source;
     for (auto it = replacements.crbegin(); it != replacements.crend(); ++it) {

@@ -22,6 +22,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -110,6 +111,21 @@ QByteArray zipEntry(const QString& path, const char* name)
     return result;
 }
 
+QStringList zipNames(const QString& path)
+{
+    int error = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_RDONLY, &error);
+    if (!archive) { return {}; }
+    const auto close = qScopeGuard([archive] { zip_discard(archive); });
+    QStringList names;
+    const zip_int64_t count = zip_get_num_entries(archive, 0);
+    for (zip_uint64_t index = 0; index < static_cast<zip_uint64_t>(qMax<zip_int64_t>(0, count)); ++index) {
+        const char* name = zip_get_name(archive, index, 0);
+        if (name) { names.append(QString::fromUtf8(name)); }
+    }
+    return names;
+}
+
 const QByteArray odtStyles = QByteArrayLiteral(
     "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
     "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
@@ -185,6 +201,11 @@ private slots:
     void odtFailureCases();
     void realOdtFragments_data();
     void realOdtFragments();
+    void realEbookFragments_data();
+    void realEbookFragments();
+    void ebookFailurePreservesTarget_data();
+    void ebookFailurePreservesTarget();
+    void ebookFigureValidation();
     void odtFinalizationPreservesTarget();
     void paginatedPreparation();
     void paginationFailurePreservesTarget();
@@ -547,6 +568,8 @@ void ExportTests::diagramPageGeometry()
     QVERIFY(!DiagramPages::prepare(svg, 1, 1).error.isEmpty());
     QVERIFY(!DiagramPages::prepare(svg, 0, 227).error.isEmpty());
     QVERIFY(!DiagramPages::prepare(svg, std::numeric_limits<double>::quiet_NaN(), 227).error.isEmpty());
+    QVERIFY(!DiagramPages::prepare(svg, 160, 227, 0).error.isEmpty());
+    QVERIFY(!DiagramPages::prepare(svg, 160, 227, std::numeric_limits<double>::quiet_NaN()).error.isEmpty());
     QByteArray transformed = svg;
     transformed.replace("id=\"first\"", "id=\"first\" transform=\"scale(0.5)\"");
     QVERIFY(!DiagramPages::prepare(transformed, 160, 227).error.isEmpty());
@@ -928,6 +951,239 @@ void ExportTests::realOdtFragments()
     QVERIFY(content.toByteArray().contains("AfterFigures"));
     QCOMPARE(readBytes(sourcePath), source.toUtf8());
     QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::realEbookFragments_data()
+{
+    QTest::addColumn<ExportService::Format>("format");
+    QTest::addColumn<bool>("paginate");
+    QTest::addColumn<int>("dpi");
+    for (const auto format : {ExportService::Format::Epub, ExportService::Format::Fb2}) {
+        for (const bool paginate : {true, false}) {
+            for (const int dpi : {150, 300}) {
+                const QByteArray name = ExportService::extension(format).toUtf8()
+                    + (paginate ? "-fragments-" : "-warning-") + QByteArray::number(dpi);
+                QTest::newRow(name.constData()) << format << paginate << dpi;
+            }
+        }
+    }
+}
+
+void ExportTests::realEbookFragments()
+{
+    QFETCH(ExportService::Format, format);
+    QFETCH(bool, paginate);
+    QFETCH(int, dpi);
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    QTemporaryDir expected;
+    const QString target = dir.filePath(QStringLiteral("Книга ' с пробелами #%."))
+        + ExportService::extension(format);
+    const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
+    QImage ordinary(24, 24, QImage::Format_RGB32);
+    ordinary.fill(Qt::blue);
+    QVERIFY(ordinary.save(dir.filePath(QStringLiteral("ordinary.png"))));
+    const QString source = QStringLiteral("# Body\n\n![Ordinary](ordinary.png)\n\n"
+        "```mermaid\nWIDE\n```\n\n```mermaid\nTALL\n```\n\n"
+        "> ```mermaid\n> A\n> ```\n\n- ```mermaid\n  B\n  ```\n\nAfterFigures\n");
+    QVERIFY(writeBytes(sourcePath, source.toUtf8()));
+    ExportOptions options;
+    options.diagrams.dpi = dpi;
+    options.diagrams.overflow = paginate ? DiagramOptions::OverflowPolicy::Automatic
+                                        : DiagramOptions::OverflowPolicy::Warn;
+    // Paper settings, even invalid ones, must not become ebook page settings.
+    options.page.paper = PageOptions::Paper::A5;
+    options.page.landscape = true;
+    options.page.leftMm = 1000;
+    DiagramOptions preparation = options.diagrams;
+    preparation.overflow = paginate ? DiagramOptions::OverflowPolicy::Paginate
+                                   : DiagramOptions::OverflowPolicy::Warn;
+    ExportPreparation worker(source, expected.path(), false, QStringLiteral(MDGUI_FAKE_MERMAID), preparation, true);
+    QSignalSpy prepared(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(awaitResult(prepared));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    const int figures = paginate ? 12 : 4; // Four wide tiles, four tall tiles, two small diagrams.
+    QCOMPARE(worker.result.figureManifest.count('\n'), figures);
+    QHash<QByteArray, double> widths;
+    for (const auto& line : worker.result.figureManifest.split('\n')) {
+        if (line.isEmpty()) { continue; }
+        const auto fields = line.split('\t');
+        QCOMPARE(fields.size(), 3);
+        const QString path = QUrl::fromPercentEncoding(fields.first());
+        const QByteArray png = readBytes(path);
+        const QImage image = QImage::fromData(png, "PNG");
+        QVERIFY(!image.isNull());
+        QVERIFY(qAbs(image.dotsPerMeterX() - qRound(dpi / 0.0254)) < 2);
+        const double width = fields.last().toDouble();
+        QVERIFY(width > 0 && width <= 640.01);
+        QVERIFY(image.height() / double(dpi) * 96 <= 881);
+        QVERIFY(qAbs(image.width() / double(dpi) * 96 - width) < 1);
+        widths.insert(png, width);
+        if (path.contains(QStringLiteral("-part-"))) {
+            const double originalWidth = path.contains(QStringLiteral("mermaid-1-")) ? 640 / 1.025 : 160;
+            QVERIFY(16 * width / originalWidth >= 16); // 12.3pt = 16.4 CSS px.
+        }
+    }
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(source, sourcePath, target, format, options));
+    QVERIFY(awaitResult(finished, 30000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QCOMPARE(service.warnings().size(), paginate ? 1 : 3);
+    QVERIFY(service.warnings().first().contains(QStringLiteral("Читалка")));
+    QHash<QString, QByteArray> resources;
+    QByteArray content;
+    if (format == ExportService::Format::Epub) {
+        for (const QString& name : zipNames(target)) {
+            if (name.endsWith(QStringLiteral(".png"))) {
+                resources.insert(QFileInfo(name).fileName(), zipEntry(target, name.toUtf8().constData()));
+            } else if (name.startsWith(QStringLiteral("EPUB/text/")) && name.endsWith(QStringLiteral(".xhtml"))) {
+                const QByteArray xml = zipEntry(target, name.toUtf8().constData());
+                QVERIFY(xml.contains(".mdgui-diagram img"));
+                content += xml.mid(xml.indexOf("<body"), xml.indexOf("</body>") - xml.indexOf("<body") + 7);
+            }
+        }
+        QCOMPARE(zipEntry(target, "EPUB/styles/stylesheet1.css"),
+                 runTool(pandoc, {QStringLiteral("--print-default-data-file=epub.css")}));
+        content = QByteArrayLiteral("<root xmlns:epub=\"http://www.idpf.org/2007/ops\">")
+            + content + QByteArrayLiteral("</root>");
+    } else {
+        content = readBytes(target);
+    }
+    QDomDocument document;
+    QVERIFY2(parseDom(document, content), content.constData());
+    if (format == ExportService::Format::Fb2) {
+        const auto binaries = document.elementsByTagName(QStringLiteral("binary"));
+        for (int index = 0; index < binaries.size(); ++index) {
+            const auto binary = binaries.at(index).toElement();
+            QCOMPARE(binary.attribute(QStringLiteral("content-type")), QStringLiteral("image/png"));
+            resources.insert(binary.attribute(QStringLiteral("id")), QByteArray::fromBase64(binary.text().toUtf8()));
+        }
+    }
+    const auto images = document.elementsByTagName(format == ExportService::Format::Epub
+        ? QStringLiteral("img") : QStringLiteral("image"));
+    QCOMPARE(images.size(), figures + 1);
+    int diagrams = 0;
+    for (int index = 0; index < images.size(); ++index) {
+        const auto image = images.at(index).toElement();
+        const QString key = format == ExportService::Format::Epub
+            ? QFileInfo(image.attribute(QStringLiteral("src"))).fileName()
+            : image.attributeNS(QStringLiteral("http://www.w3.org/1999/xlink"), QStringLiteral("href")).mid(1);
+        QVERIFY(resources.contains(key));
+        const QByteArray bytes = resources.value(key);
+        const double width = widths.value(bytes, -1);
+        if (width < 0) {
+            QCOMPARE(bytes, readBytes(dir.filePath(QStringLiteral("ordinary.png"))));
+            QVERIFY(!image.hasAttribute(QStringLiteral("width")));
+            continue;
+        }
+        ++diagrams;
+        if (format == ExportService::Format::Epub) {
+            QVERIFY(qAbs(image.attribute(QStringLiteral("width")).toDouble() - width) <= 1);
+            const auto group = image.parentNode().parentNode().toElement();
+            QCOMPARE(group.attribute(QStringLiteral("class")), QStringLiteral("mdgui-diagram"));
+            QVERIFY(group.lastChild().toElement().text().contains(QStringLiteral("Диаграмма Mermaid")));
+        } else {
+            QVERIFY(!image.hasAttribute(QStringLiteral("width")));
+        }
+    }
+    QCOMPARE(diagrams, figures);
+    QCOMPARE(document.documentElement().text().count(QStringLiteral("Диаграмма Mermaid")), figures);
+    QVERIFY(document.documentElement().text().contains(QStringLiteral("AfterFigures")));
+    QVERIFY(!content.contains(".mdgui-export-"));
+    QVERIFY(!content.contains("paperwidth"));
+    QCOMPARE(readBytes(sourcePath), source.toUtf8());
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::ebookFailurePreservesTarget_data()
+{
+    QTest::addColumn<ExportService::Format>("format");
+    QTest::newRow("epub") << ExportService::Format::Epub;
+    QTest::newRow("fb2") << ExportService::Format::Fb2;
+}
+
+void ExportTests::ebookFailurePreservesTarget()
+{
+    QFETCH(ExportService::Format, format);
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString target = dir.filePath(QStringLiteral("book.")) + ExportService::extension(format);
+    QVERIFY(writeBytes(target, QByteArrayLiteral("previous")));
+    ExportOptions options;
+    options.overwrite = true;
+    ExportService service(nullptr, QString::fromUtf8(MDGUI_FAKE_CONVERTER));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(QStringLiteral("```mermaid\nIMPOSSIBLE\n```\n"), {}, target, format, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY(!finished.first().at(0).toBool());
+    QCOMPARE(readBytes(target), QByteArrayLiteral("previous"));
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+    QString error;
+    options.diagrams.maximumWidthMm = 100;
+    QVERIFY(!service.start(QStringLiteral("# Text"), {}, target, format, options, &error));
+    QVERIFY(error.contains(QStringLiteral("экранный профиль")));
+    options.diagrams.maximumWidthMm = 0;
+    finished.clear();
+    QVERIFY(service.start(QStringLiteral("```mermaid\nSLOW\n```\n"), {}, target, format, options));
+    QTimer::singleShot(100, &service, &ExportService::cancel);
+    QVERIFY(awaitResult(finished));
+    QVERIFY(service.wasCancelled());
+    QCOMPARE(readBytes(target), QByteArrayLiteral("previous"));
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::ebookFigureValidation()
+{
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    ExportService initializeResources;
+    QFile filter(QStringLiteral(":/export/diagram_figures.lua"));
+    QVERIFY(filter.open(QIODevice::ReadOnly));
+    QTemporaryDir dir;
+    const QString script = dir.filePath(QStringLiteral("diagram_figures.lua"));
+    const QString manifest = dir.filePath(QStringLiteral("diagram-figures.tsv"));
+    QVERIFY(writeBytes(script, filter.readAll()));
+    for (const QString& format : {QStringLiteral("epub3"), QStringLiteral("fb2")}) {
+        const auto convert = [&](const QByteArray& input) {
+            QProcess process;
+            process.start(pandoc, {QStringLiteral("--from=gfm"), QStringLiteral("--to=") + format,
+                QStringLiteral("--output=") + dir.filePath(QStringLiteral("book.")) + format,
+                QStringLiteral("--lua-filter=") + script});
+            if (!process.waitForStarted(5000)) { return -1; }
+            process.write(input);
+            process.closeWriteChannel();
+            return process.waitForFinished(15000) ? process.exitCode() : -1;
+        };
+        QVERIFY(writeBytes(manifest, {}));
+        QCOMPARE(convert("# No diagrams\n"), 0);
+        for (const auto& row : {QByteArrayLiteral("image.png\tCaption\t0\n"),
+                               QByteArrayLiteral("image.png\tCaption\t641\n"),
+                               QByteArrayLiteral("image.png\tCaption\tnan\n"),
+                               QByteArrayLiteral("image.png\tCaption\n"),
+                               QByteArrayLiteral("image.png\tCaption\t640\n")}) {
+            QVERIFY(writeBytes(manifest, row));
+            const QByteArray caption = row.endsWith("\t640\n") ? QByteArrayLiteral("Changed caption")
+                                                               : QByteArrayLiteral("Caption");
+            QVERIFY(convert(QByteArrayLiteral("![Diagram](image.png)\n\n*") + caption + "*\n") != 0);
+        }
+    }
 }
 
 void ExportTests::odtFinalizationPreservesTarget()
@@ -1532,11 +1788,17 @@ void ExportTests::optionsDialog()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
                     && page && !page->isEnabled() && tabs && tabs->count() == 3;
         if (inspected) {
+            for (const int ebook : {3, 4}) {
+                formats->setCurrentIndex(ebook);
+                auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
+                inspected &= paginate && paginate->isEnabled() && !page->isEnabled()
+                    && !font->isEnabled() && !monoFont->isEnabled();
+            }
             formats->setCurrentIndex(1); // ODT supports page and diagram settings too.
             auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
             inspected &= page->isEnabled() && paginate && paginate->isEnabled() && !font->isEnabled();
             formats->setCurrentIndex(0);
-            inspected = font->isEnabled() && monoFont->isEnabled();
+            inspected &= font->isEnabled() && monoFont->isEnabled();
             if (QFileInfo(window.exportService()->pdfEngine()).baseName() != QStringLiteral("typst")) {
                 inspected &= page->isEnabled();
                 auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
@@ -1552,7 +1814,7 @@ void ExportTests::optionsDialog()
                 dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
                 inspected &= page->currentIndex() == 0 && left->value() == 25 && right->value() == 25;
                 inspected &= paginate->isChecked();
-                tabs->setCurrentIndex(1);
+                tabs->setCurrentIndex(2);
                 inspected &= dialog->height() <= 600;
             }
         }
