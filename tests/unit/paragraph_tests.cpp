@@ -2,16 +2,22 @@
 #include "app/main_window.h"
 #include "export/export_service.h"
 #include "export/html_styles.h"
+#include "export/latex_styles.h"
 
 #include <QCheckBox>
 #include <QAction>
 #include <QComboBox>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDoubleSpinBox>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
 #include <QImage>
+#include <QMap>
+#include <QProcess>
+#include <QPushButton>
+#include <QRectF>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QScopeGuard>
@@ -22,6 +28,7 @@
 #include <QTest>
 #include <QTabWidget>
 #include <QTimer>
+#include <QXmlStreamReader>
 #include <limits>
 
 namespace {
@@ -36,6 +43,32 @@ bool writeBytes(const QString& path, const QByteArray& bytes)
     QFile file(path);
     return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
 }
+
+QByteArray runTool(const QString& command, const QStringList& arguments)
+{
+    QProcess process;
+    process.start(command, arguments);
+    if (!process.waitForFinished(30000) || process.exitCode() != 0) { return {}; }
+    return process.readAllStandardOutput();
+}
+
+QMap<QString, QRectF> wordBoxes(const QByteArray& bbox)
+{
+    QMap<QString, QRectF> result;
+    QXmlStreamReader xml(bbox);
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
+            const auto a = xml.attributes();
+            const QRectF box(QPointF(a.value(QStringLiteral("xMin")).toDouble(),
+                                     a.value(QStringLiteral("yMin")).toDouble()),
+                             QPointF(a.value(QStringLiteral("xMax")).toDouble(),
+                                     a.value(QStringLiteral("yMax")).toDouble()));
+            result.insert(xml.readElementText(), box);
+        }
+    }
+    return result;
+}
 } // namespace
 
 class ParagraphTests : public QObject {
@@ -47,6 +80,11 @@ private slots:
     void rejectionPreservesTarget();
     void realHtml_data();
     void realHtml();
+    void latexSettings();
+    void pageIndentValidation();
+    void realPdf_data();
+    void realPdf();
+    void realPdfLongParagraph();
 };
 
 void ParagraphTests::validation()
@@ -140,7 +178,7 @@ void ParagraphTests::rejectionPreservesTarget()
     QTemporaryDir dir;
     const QString target = dir.filePath(QStringLiteral("old.html"));
     QVERIFY(writeBytes(target, "previous"));
-    ExportService service(nullptr, QStringLiteral("/missing-pandoc"));
+    ExportService service(nullptr, QStringLiteral("/missing-pandoc"), QStringLiteral("typst"));
     QSignalSpy started(&service, &ExportService::started);
     ExportOptions options;
     options.overwrite = true;
@@ -194,10 +232,30 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
             verified = panel->options() == paragraph && enabled && alignment
                 && enabled->isEnabled() && alignment->isEnabled();
             formats->setCurrentIndex(0);
+            const bool latex = QFileInfo(window.exportService()->pdfEngine()).baseName() == QStringLiteral("xelatex");
+            verified &= enabled->isEnabled() == latex && alignment->isEnabled() == latex
+                && panel->options() == paragraph;
+            formats->setCurrentIndex(1);
             verified &= !enabled->isEnabled() && !alignment->isEnabled() && panel->options() == paragraph;
             formats->setCurrentIndex(2);
             verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
             tabs->setCurrentIndex(2);
+            auto* firstLine = panel->findChild<QDoubleSpinBox*>(QStringLiteral("exportParagraphFirstLine"));
+            auto* paper = dialog->findChild<QComboBox*>(QStringLiteral("exportPaper"));
+            auto* width = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportPageWidth"));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            paper->setCurrentIndex(static_cast<int>(PageOptions::Paper::Custom));
+            width->setValue(70); // With 25 mm margins, only 20 mm of text remains.
+            firstLine->setValue(20);
+            verified &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
+            firstLine->setValue(19.9);
+            verified &= buttons->button(QDialogButtonBox::Ok)->isEnabled()
+                == window.exportService()->isAvailable(ExportService::Format::Html);
+            paper->setCurrentIndex(static_cast<int>(PageOptions::Paper::A4));
+            firstLine->setValue(7.5);
+            if (qEnvironmentVariableIsSet("MDGUI_PARAGRAPH_SCREENSHOT_PDF")) {
+                formats->setCurrentIndex(0);
+            }
             verified &= dialog->height() <= 600;
             const QString screenshot = qEnvironmentVariable("MDGUI_PARAGRAPH_SCREENSHOT");
             if (!screenshot.isEmpty()) { verified &= dialog->grab().save(screenshot); }
@@ -317,6 +375,201 @@ void ParagraphTests::realHtml()
     QVERIFY(!html.contains(QStringLiteral(".mdgui-export-")));
     QCOMPARE(readBytes(sourcePath), QByteArray("OriginalOnDisk"));
     QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+}
+
+void ParagraphTests::latexSettings()
+{
+    ParagraphOptions p;
+    QVERIFY(LatexStyles::paragraphSettings(p).isEmpty());
+    p.enabled = true;
+    p.firstLineMm = 7.5;
+    p.beforePt = 3.5;
+    p.afterPt = 12;
+    p.lineSpacing = 1.6;
+    const QLocale locale = QLocale();
+    const auto restore = qScopeGuard([&] { QLocale::setDefault(locale); });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+    const QStringList alignments = {"left", "justify", "center", "right"};
+    for (int i = 0; i < 4; ++i) {
+        p.alignment = static_cast<ParagraphOptions::Alignment>(i);
+        QCOMPARE(LatexStyles::paragraphSettings(p), alignments[i].toUtf8() + "\t7.500\t3.500\t12.000\t1.600\n");
+    }
+    p.lineSpacing = std::numeric_limits<double>::quiet_NaN();
+    QVERIFY(LatexStyles::paragraphSettings(p).isEmpty());
+}
+
+void ParagraphTests::realPdf_data()
+{
+    QTest::addColumn<int>("alignment");
+    QTest::newRow("pdf-left") << 0;
+    QTest::newRow("pdf-justify") << 1;
+    QTest::newRow("pdf-center") << 2;
+    QTest::newRow("pdf-right") << 3;
+}
+
+void ParagraphTests::pageIndentValidation()
+{
+    QTemporaryDir dir;
+    const QString target = dir.filePath("previous.pdf");
+    QVERIFY(writeBytes(target, "previous"));
+    ExportService service(nullptr, QStringLiteral("/missing-pandoc"), QStringLiteral("xelatex"));
+    QSignalSpy started(&service, &ExportService::started);
+    ExportOptions options;
+    options.overwrite = true;
+    options.paragraph.enabled = true;
+    options.page.paper = PageOptions::Paper::Custom;
+    options.page.widthMm = 70;
+    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Html}) {
+        for (const double indent : {20.0, 30.0}) {
+            options.paragraph.firstLineMm = indent;
+            QString error;
+            QVERIFY(!service.start("Source", {}, target, format, options, &error));
+            QVERIFY(error.contains(QStringLiteral("первой строки")));
+        }
+    }
+    QVERIFY(started.isEmpty() && !service.isBusy());
+    QCOMPARE(readBytes(target), QByteArray("previous"));
+    QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+}
+
+void ParagraphTests::realPdf()
+{
+    QFETCH(int, alignment);
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    const QString xelatex = QStandardPaths::findExecutable("xelatex");
+    const QString textTool = QStandardPaths::findExecutable("pdftotext");
+    const QString infoTool = QStandardPaths::findExecutable("pdfinfo");
+    if (pandoc.isEmpty() || xelatex.isEmpty() || textTool.isEmpty() || infoTool.isEmpty()) {
+        QSKIP("Pandoc, XeLaTeX and Poppler are required");
+    }
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererSet = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (rendererSet) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString sourcePath = dir.filePath("source.md");
+    QVERIFY(writeBytes(sourcePath, "OriginalOnDisk"));
+    QImage ordinary(24, 24, QImage::Format_RGB32);
+    ordinary.fill(Qt::blue);
+    QVERIFY(ordinary.save(dir.filePath("ordinary.png")));
+    const QString source = QStringLiteral("# Заголовок\n\nFirstMarker Первый абзац.\n\n"
+        "SecondMarker Вторая строка.  \nNextLineMarker Продолжение.\n\n"
+        "ThirdMarker Третий абзац.\n\n- ListMarker пункт\n\n> QuoteMarker цитата\n\n"
+        "| TableMarker | Value |\n| --- | --- |\n| A | Б |\n\n"
+        "```cpp\n// CodeMarker Русский комментарий\nint value = 42;\n```\n\n"
+        "```mermaid\nA\n```\n\n![ImageMarker](ordinary.png)\n\nEndMarker Завершение.\n");
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.paragraph.enabled = true;
+    options.paragraph.alignment = static_cast<ParagraphOptions::Alignment>(alignment);
+    options.paragraph.firstLineMm = 7.5;
+    options.paragraph.beforePt = 3.5;
+    options.paragraph.afterPt = 12;
+    options.paragraph.lineSpacing = 1.6;
+    const QString target = dir.filePath("result.pdf");
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Pdf, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(45000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const auto boxes = wordBoxes(runTool(textTool, {"-bbox", target, "-"}));
+    for (const auto& marker : {"FirstMarker", "SecondMarker", "NextLineMarker", "ThirdMarker",
+                               "ListMarker", "QuoteMarker", "TableMarker", "CodeMarker", "EndMarker"}) {
+        QVERIFY2(boxes.contains(marker), marker);
+    }
+    const double left = 25.0 / 25.4 * 72;
+    const double right = 185.0 / 25.4 * 72;
+    if (alignment == 0 || alignment == 1) {
+        QVERIFY(qAbs(boxes["FirstMarker"].left() - left - 7.5 / 25.4 * 72) < 1);
+        QVERIFY(qAbs(boxes["NextLineMarker"].left() - left) < 1);
+    } else {
+        QVERIFY(boxes["FirstMarker"].left() > left + 50);
+        if (alignment == 3) { QVERIFY(boxes["FirstMarker"].left() > (left + right) / 2); }
+    }
+    const double lineGap = boxes["NextLineMarker"].top() - boxes["SecondMarker"].top();
+    QVERIFY2(lineGap > 18 && lineGap < 25, qPrintable(QString::number(lineGap)));
+    QVERIFY(boxes["ThirdMarker"].top() - boxes["NextLineMarker"].top() > lineGap + 10);
+    QVERIFY(boxes["ListMarker"].left() < left + 30);
+    QVERIFY(boxes["QuoteMarker"].left() < left + 40);
+    const QString text = QString::fromUtf8(runTool(textTool, {"-raw", target, "-"}));
+    QVERIFY(text.contains(QStringLiteral("Русский комментарий")) && text.contains(QStringLiteral("Диаграмма Mermaid 1")));
+    const QString info = QString::fromUtf8(runTool(infoTool, {target}));
+    const auto size = QRegularExpression("Page size:\\s+([0-9.]+) x ([0-9.]+) pts").match(info);
+    QVERIFY(size.hasMatch());
+    QVERIFY(qAbs(size.captured(1).toDouble() - 210.0 / 25.4 * 72) < 0.1);
+    QVERIFY(qAbs(size.captured(2).toDouble() - 297.0 / 25.4 * 72) < 0.1);
+    if (alignment == 0) {
+        finished.clear();
+        ExportOptions baselineOptions;
+        baselineOptions.paragraph.enabled = true;
+        baselineOptions.paragraph.lineSpacing = 1;
+        baselineOptions.paragraph.afterPt = 0;
+        const QString baselinePath = dir.filePath("baseline.pdf");
+        QVERIFY(service.start(source, sourcePath, baselinePath, ExportService::Format::Pdf, baselineOptions));
+        QVERIFY(!finished.isEmpty() || finished.wait(45000));
+        QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+        const auto baseline = wordBoxes(runTool(textTool, {"-bbox", baselinePath, "-"}));
+        const double baselineLineGap = baseline["NextLineMarker"].top() - baseline["SecondMarker"].top();
+        QVERIFY(qAbs(lineGap / baselineLineGap - 1.6) < 0.02);
+        const double intervalDelta = (boxes["ThirdMarker"].top() - boxes["NextLineMarker"].top())
+            - (baseline["ThirdMarker"].top() - baseline["NextLineMarker"].top())
+            - (lineGap - baselineLineGap);
+        // LaTeX pt = 1/72.27 inch; PDF coordinates use 1/72 inch.
+        QVERIFY2(qAbs(intervalDelta - 15.5 * 72 / 72.27) < 0.5,
+                 qPrintable(QString::number(intervalDelta)));
+        for (const QString& marker : {QStringLiteral("ListMarker"), QStringLiteral("QuoteMarker"),
+                                      QStringLiteral("TableMarker"), QStringLiteral("CodeMarker"),
+                                      QStringLiteral("Диаграмма")}) {
+            QVERIFY(baseline.contains(marker) && boxes.contains(marker));
+            QVERIFY(qAbs(boxes[marker].left() - baseline[marker].left()) < 0.1);
+            QVERIFY(qAbs(boxes[marker].width() - baseline[marker].width()) < 0.1);
+            QVERIFY(qAbs(boxes[marker].height() - baseline[marker].height()) < 0.1);
+        }
+        QCOMPARE(text.simplified(), QString::fromUtf8(runTool(textTool, {"-raw", baselinePath, "-"})).simplified());
+    }
+    QCOMPARE(readBytes(sourcePath), QByteArray("OriginalOnDisk"));
+    QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    const QString artifacts = qEnvironmentVariable("MDGUI_PARAGRAPH_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        const QString artifact = QDir(artifacts).filePath(QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+        QVERIFY(!QFileInfo::exists(artifact));
+        QVERIFY(QFile::copy(target, artifact));
+    }
+}
+
+void ParagraphTests::realPdfLongParagraph()
+{
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    const QString xelatex = QStandardPaths::findExecutable("xelatex");
+    const QString textTool = QStandardPaths::findExecutable("pdftotext");
+    if (pandoc.isEmpty() || xelatex.isEmpty() || textTool.isEmpty()) {
+        QSKIP("Pandoc, XeLaTeX and Poppler are required");
+    }
+    QTemporaryDir dir;
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.paragraph.enabled = true;
+    options.paragraph.lineSpacing = 1.6;
+    const QString source = QStringLiteral("# Начало\n\nLongStart ")
+        + QStringLiteral("Строка длинного обычного абзаца без принудительных переносов. ").repeated(180)
+        + QStringLiteral(" LongEnd\n\nLiteral \\input{missing-file} не исполняется.\n");
+    const QString target = dir.filePath("long.pdf");
+    QVERIFY(service.start(source, {}, target, ExportService::Format::Pdf, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(45000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const QString text = QString::fromUtf8(runTool(textTool, {"-raw", target, "-"}));
+    QVERIFY(text.contains("LongStart") && text.contains("LongEnd"));
+    QVERIFY(text.contains(QStringLiteral("missing-file")) && text.contains(QStringLiteral("не исполняется")));
+    QVERIFY(text.count(QChar('\f')) >= 2);
+    const QString artifacts = qEnvironmentVariable("MDGUI_PARAGRAPH_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        const QString artifact = QDir(artifacts).filePath("pdf-long.pdf");
+        QVERIFY(!QFileInfo::exists(artifact));
+        QVERIFY(QFile::copy(target, artifact));
+    }
 }
 
 QTEST_MAIN(ParagraphTests)

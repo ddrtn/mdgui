@@ -3,5 +3,6 @@
     <file alias="diagram_figures.lua">export/diagram_figures.lua</file>
     <file alias="diagram_ebook.css">export/diagram_ebook.css</file>
     <file alias="html_paragraphs.lua">export/html_paragraphs.lua</file>
+    <file alias="latex_paragraphs.lua">export/latex_paragraphs.lua</file>
   </qresource>
 </RCC>

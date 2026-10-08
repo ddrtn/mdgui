@@ -704,7 +704,9 @@ void MainWindow::chooseExport()
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
-        paragraphInput->setSupported(html);
+        const bool paragraphSupported = html || (pdf
+            && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
+        paragraphInput->setSupported(paragraphSupported, pdf);
         const bool pageSupported = format == ExportService::Format::Odt || html
             || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
         fontInput->setEnabled(pdf);
@@ -712,10 +714,14 @@ void MainWindow::chooseExport()
         pageInput->setEnabled(pageSupported);
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
         diagramInput->setPaginationSupported((pageSupported && !html) || ebook);
+        const auto paragraph = paragraphInput->options();
+        const bool paragraphFits = !paragraphSupported || !paragraph.enabled
+            || paragraph.firstLineMm < pageInput->options().contentSizeMm().width();
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
-            && (!pageSupported || pageInput->options().isValid()));
+            && (!pageSupported || pageInput->options().isValid()) && paragraphFits);
         dependencyLabel->setText(!available
             ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
+            : !paragraphFits ? tr("Отступ первой строки должен быть меньше ширины области текста.")
             : pdf ? tr("Движок PDF: %1. Оба шрифта должны поддерживать кириллицу. %2")
                         .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
                             ? tr("Настройки страницы применяются к результату.")
@@ -731,6 +737,7 @@ void MainWindow::chooseExport()
     };
     connect(formatInput, &QComboBox::currentIndexChanged, &dialog, updateOptions);
     pageInput->changed = updateOptions;
+    paragraphInput->changed = updateOptions;
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -754,7 +761,8 @@ void MainWindow::chooseExport()
     }
     ExportOptions options;
     options.diagrams = diagramInput->options();
-    if (format == ExportService::Format::Html) {
+    if (format == ExportService::Format::Html || (format == ExportService::Format::Pdf
+        && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"))) {
         options.paragraph = paragraphInput->options();
     }
     if (format == ExportService::Format::Odt || format == ExportService::Format::Html

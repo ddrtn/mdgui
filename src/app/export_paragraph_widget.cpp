@@ -58,7 +58,12 @@ ExportParagraphWidget::ExportParagraphWidget(QSettings& settings, QWidget* paren
     paragraph.afterPt = number(QStringLiteral("afterPt"), paragraph.afterPt);
     paragraph.lineSpacing = number(QStringLiteral("lineSpacing"), paragraph.lineSpacing);
     setOptions(valid && paragraph.isValid() ? paragraph : ParagraphOptions{});
-    connect(m_enabled, &QCheckBox::toggled, this, [this] { updateFields(); });
+    const auto notify = [this] { if (changed) { changed(); } };
+    connect(m_enabled, &QCheckBox::toggled, this, [this, notify] { updateFields(); notify(); });
+    connect(m_alignment, &QComboBox::currentIndexChanged, this, notify);
+    for (auto* spin : {m_firstLine, m_before, m_after, m_spacing}) {
+        connect(spin, &QDoubleSpinBox::valueChanged, this, notify);
+    }
 }
 
 ParagraphOptions ExportParagraphWidget::options() const
@@ -85,9 +90,10 @@ void ExportParagraphWidget::setOptions(const ParagraphOptions& paragraph)
     updateFields();
 }
 
-void ExportParagraphWidget::setSupported(bool supported)
+void ExportParagraphWidget::setSupported(bool supported, bool pdf)
 {
     m_supported = supported;
+    m_pdf = pdf;
     updateFields();
 }
 
@@ -100,11 +106,15 @@ void ExportParagraphWidget::updateFields()
         field->setEnabled(enabled);
     }
     m_note->setText(m_supported
-        ? tr("HTML: обычные абзацы верхнего уровня, при просмотре и печати. "
+        ? (m_pdf ? tr("PDF/XeLaTeX: обычные абзацы верхнего уровня. Профиль локален, "
+                     "длинный абзац может переноситься на следующую страницу. "
+                     "Списки, цитаты, таблицы, код, рисунки и подписи не меняются. "
+                     "Если выключено, сохраняется оформление Pandoc.")
+                 : tr("HTML: обычные абзацы верхнего уровня, при просмотре и печати. "
              "Списки, цитаты, таблицы, код и абзацы с изображениями не меняются. "
-             "Если выключено, сохраняется оформление Pandoc. Просмотрщик может менять стили.")
-        : tr("Параметры абзаца пока поддерживаются только для HTML. Для этого формата "
-             "профиль не применяется; сохранённые значения остаются для следующего HTML-экспорта."));
+             "Если выключено, сохраняется оформление Pandoc. Просмотрщик может менять стили."))
+        : tr("Параметры абзаца пока поддерживаются для HTML и PDF/XeLaTeX. Для этого формата/движка "
+             "профиль не применяется; сохранённые значения остаются для поддерживаемого экспорта."));
 }
 
 void ExportParagraphWidget::save(QSettings& settings) const

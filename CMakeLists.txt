@@ -52,6 +52,8 @@ add_library(mdgui_core STATIC
     src/export/paragraph_options.h
     src/export/html_styles.cpp
     src/export/html_styles.h
+    src/export/latex_styles.cpp
+    src/export/latex_styles.h
     src/export/odt_styles.cpp
     src/export/odt_styles.h
     src/export/diagram_pages.cpp
@@ -192,7 +194,7 @@ if(BUILD_TESTING)
     add_dependencies(mdgui_paragraph_tests mdgui_fake_mermaid)
     add_test(NAME mdgui_paragraph_tests COMMAND mdgui_paragraph_tests)
     set_tests_properties(mdgui_paragraph_tests PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_tests mdgui_workspace_tests mdgui_preview_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 60

@@ -1,5 +1,6 @@
 #include "export_service.h"
 #include "html_styles.h"
+#include "latex_styles.h"
 #include "odt_styles.h"
 #include "preview/mermaid_renderer.h"
 
@@ -154,12 +155,19 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     if (!options.paragraph.isValid(error)) {
         return false;
     }
-    if (options.paragraph.enabled && format != Format::Html) {
-        errorText(error, tr("Параметры абзаца пока поддерживаются только для HTML."));
+    const bool latexParagraphs = format == Format::Pdf
+        && QFileInfo(m_pdfEngine).baseName() == QStringLiteral("xelatex");
+    if (options.paragraph.enabled && format != Format::Html && !latexParagraphs) {
+        errorText(error, tr("Параметры абзаца поддерживаются для HTML и PDF/XeLaTeX, но не этого движка/формата."));
         return false;
     }
     if ((format == Format::Pdf || format == Format::Odt || format == Format::Html)
         && !options.page.isValid(error)) {
+        return false;
+    }
+    if (options.paragraph.enabled && (format == Format::Html || latexParagraphs)
+        && options.paragraph.firstLineMm >= options.page.contentSizeMm().width()) {
+        errorText(error, tr("Отступ первой строки должен быть меньше ширины области текста."));
         return false;
     }
     if (format == Format::Pdf) {
@@ -271,6 +279,29 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
                 .arg(page.leftMm, 0, 'f', 1).arg(page.rightMm, 0, 'f', 1)
                 .arg(page.topMm, 0, 'f', 1).arg(page.bottomMm, 0, 'f', 1));
         }
+    }
+    if (latexParagraphs && options.paragraph.enabled) {
+        const QString settingsPath = m_temporary->filePath(QStringLiteral("paragraph-style.tsv"));
+        const QString filterPath = m_temporary->filePath(QStringLiteral("latex_paragraphs.lua"));
+        QFile resource(QStringLiteral(":/export/latex_paragraphs.lua"));
+        QSaveFile settingsFile(settingsPath);
+        QSaveFile filterFile(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !settingsFile.open(QIODevice::WriteOnly)
+            || !filterFile.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление PDF-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray settings = LatexStyles::paragraphSettings(options.paragraph);
+        const QByteArray script = resource.readAll();
+        if (settingsFile.write(settings) != settings.size() || !settingsFile.commit()
+            || filterFile.write(script) != script.size() || !filterFile.commit()) {
+            errorText(error, tr("Не удалось записать оформление PDF-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        // Classify original paragraphs before diagram_figures inserts TeX blocks.
+        arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
     if (paginationSupported) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("diagram_figures.lua"));
