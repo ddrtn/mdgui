@@ -12,10 +12,11 @@ class QLabel;
 
 class ExportParagraphWidget : public QWidget {
 public:
+    enum class Format { Html, Pdf, Odt };
     explicit ExportParagraphWidget(QSettings& settings, QWidget* parent = nullptr);
     ParagraphOptions options() const;
     void setOptions(const ParagraphOptions& options);
-    void setSupported(bool supported, bool pdf = false);
+    void setSupported(bool supported, Format format = Format::Html);
     void save(QSettings& settings) const;
     std::function<void()> changed;
 
@@ -29,5 +30,5 @@ private:
     QDoubleSpinBox* m_spacing;
     QLabel* m_note;
     bool m_supported = true;
-    bool m_pdf = false;
+    Format m_format = Format::Html;
 };

@@ -157,15 +157,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     const bool latexParagraphs = format == Format::Pdf
         && QFileInfo(m_pdfEngine).baseName() == QStringLiteral("xelatex");
-    if (options.paragraph.enabled && format != Format::Html && !latexParagraphs) {
-        errorText(error, tr("Параметры абзаца поддерживаются для HTML и PDF/XeLaTeX, но не этого движка/формата."));
+    if (options.paragraph.enabled && format != Format::Html && format != Format::Odt && !latexParagraphs) {
+        errorText(error, tr("Параметры абзаца поддерживаются для HTML, ODT и PDF/XeLaTeX, но не этого движка/формата."));
         return false;
     }
     if ((format == Format::Pdf || format == Format::Odt || format == Format::Html)
         && !options.page.isValid(error)) {
         return false;
     }
-    if (options.paragraph.enabled && (format == Format::Html || latexParagraphs)
+    if (options.paragraph.enabled && (format == Format::Html || format == Format::Odt || latexParagraphs)
         && options.paragraph.firstLineMm >= options.page.contentSizeMm().width()) {
         errorText(error, tr("Отступ первой строки должен быть меньше ширины области текста."));
         return false;
@@ -303,6 +303,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         // Classify original paragraphs before diagram_figures inserts TeX blocks.
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
+    if (format == Format::Odt && options.paragraph.enabled) {
+        const QString filterPath = m_temporary->filePath(QStringLiteral("odt_paragraphs.lua"));
+        QFile resource(QStringLiteral(":/export/odt_paragraphs.lua"));
+        QSaveFile filterFile(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !filterFile.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление ODT-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (filterFile.write(script) != script.size() || !filterFile.commit()) {
+            errorText(error, tr("Не удалось записать оформление ODT-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
     if (paginationSupported) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("diagram_figures.lua"));
         QFile resource(QStringLiteral(":/export/diagram_figures.lua"));
@@ -399,6 +416,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     m_isOdt = format == Format::Odt;
     m_page = options.page;
+    m_paragraph = options.paragraph;
     m_figures = 0;
     if (format == Format::Pdf || format == Format::Odt) {
         const QSizeF area = options.page.contentSizeMm();
@@ -518,7 +536,7 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
     } else if (status != QProcess::NormalExit || exitCode != 0) {
         complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
     } else if (m_isOdt) {
-        m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures);
+        m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures, m_paragraph);
         connect(m_odtStyles.get(), &QThread::finished, this, [this] {
             if (m_cancelled || !m_odtStyles->error.isEmpty()) {
                 complete(false, m_cancelled ? tr("Экспорт отменён.") : m_odtStyles->error);

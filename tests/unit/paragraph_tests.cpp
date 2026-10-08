@@ -3,6 +3,8 @@
 #include "export/export_service.h"
 #include "export/html_styles.h"
 #include "export/latex_styles.h"
+#include "export/odt_styles.h"
+#include "document/document_session.h"
 
 #include <QCheckBox>
 #include <QAction>
@@ -10,9 +12,12 @@
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDoubleSpinBox>
+#include <QDomDocument>
+#include <QElapsedTimer>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QImage>
 #include <QMap>
 #include <QProcess>
@@ -26,10 +31,12 @@
 #include <QStandardPaths>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTextDocument>
 #include <QTabWidget>
 #include <QTimer>
 #include <QXmlStreamReader>
 #include <limits>
+#include <zip.h>
 
 namespace {
 QByteArray readBytes(const QString& path)
@@ -69,6 +76,48 @@ QMap<QString, QRectF> wordBoxes(const QByteArray& bbox)
     }
     return result;
 }
+
+QMap<QString, QByteArray> zipEntries(const QString& path)
+{
+    int error = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_RDONLY, &error);
+    if (!archive) { return {}; }
+    const auto close = qScopeGuard([archive] { zip_discard(archive); });
+    QMap<QString, QByteArray> result;
+    const auto count = zip_get_num_entries(archive, 0);
+    for (zip_uint64_t index = 0; index < static_cast<zip_uint64_t>(qMax<zip_int64_t>(0, count)); ++index) {
+        zip_stat_t info;
+        if (zip_stat_index(archive, index, 0, &info) != 0 || info.size > 20 * 1024 * 1024) { return {}; }
+        zip_file_t* file = zip_fopen_index(archive, index, 0);
+        if (!file) { return {}; }
+        const auto closeFile = qScopeGuard([file] { zip_fclose(file); });
+        QByteArray bytes(static_cast<qsizetype>(info.size), '\0');
+        if (zip_fread(file, bytes.data(), info.size) != static_cast<zip_int64_t>(info.size)) { return {}; }
+        result.insert(QString::fromUtf8(info.name), bytes);
+    }
+    return result;
+}
+
+bool parseDom(QDomDocument& document, const QByteArray& bytes)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return static_cast<bool>(document.setContent(bytes, QDomDocument::ParseOption::UseNamespaceProcessing));
+#else
+    return document.setContent(bytes, true);
+#endif
+}
+
+QByteArray nodeBytes(const QDomNode& node)
+{
+    QDomDocument copy;
+    copy.appendChild(copy.importNode(node, true));
+    return copy.toByteArray(-1);
+}
+
+const QString styleNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+const QString textNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:text:1.0");
+const QString foNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
+const QString officeNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:office:1.0");
 } // namespace
 
 class ParagraphTests : public QObject {
@@ -85,6 +134,10 @@ private slots:
     void realPdf_data();
     void realPdf();
     void realPdfLongParagraph();
+    void realOdt_data();
+    void realOdt();
+    void realOdtLongParagraph();
+    void odtFromDialog();
 };
 
 void ParagraphTests::validation()
@@ -183,8 +236,7 @@ void ParagraphTests::rejectionPreservesTarget()
     ExportOptions options;
     options.overwrite = true;
     options.paragraph.enabled = true;
-    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Odt,
-                              ExportService::Format::Epub, ExportService::Format::Fb2}) {
+    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Epub, ExportService::Format::Fb2}) {
         QString error;
         QVERIFY(!service.start("# Source", {}, target, format, options, &error));
         QVERIFY(error.contains(QStringLiteral("абзаца")));
@@ -236,6 +288,8 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
             verified &= enabled->isEnabled() == latex && alignment->isEnabled() == latex
                 && panel->options() == paragraph;
             formats->setCurrentIndex(1);
+            verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
+            formats->setCurrentIndex(3);
             verified &= !enabled->isEnabled() && !alignment->isEnabled() && panel->options() == paragraph;
             formats->setCurrentIndex(2);
             verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
@@ -246,15 +300,22 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
             auto* buttons = dialog->findChild<QDialogButtonBox*>();
             paper->setCurrentIndex(static_cast<int>(PageOptions::Paper::Custom));
             width->setValue(70); // With 25 mm margins, only 20 mm of text remains.
-            firstLine->setValue(20);
-            verified &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
-            firstLine->setValue(19.9);
-            verified &= buttons->button(QDialogButtonBox::Ok)->isEnabled()
-                == window.exportService()->isAvailable(ExportService::Format::Html);
+            for (const int format : {2, 1}) {
+                formats->setCurrentIndex(format);
+                firstLine->setValue(20);
+                verified &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
+                firstLine->setValue(19.9);
+                verified &= buttons->button(QDialogButtonBox::Ok)->isEnabled()
+                    == window.exportService()->isAvailable(static_cast<ExportService::Format>(format));
+            }
+            formats->setCurrentIndex(2);
             paper->setCurrentIndex(static_cast<int>(PageOptions::Paper::A4));
             firstLine->setValue(7.5);
             if (qEnvironmentVariableIsSet("MDGUI_PARAGRAPH_SCREENSHOT_PDF")) {
                 formats->setCurrentIndex(0);
+            }
+            if (qEnvironmentVariableIsSet("MDGUI_PARAGRAPH_SCREENSHOT_ODT")) {
+                formats->setCurrentIndex(1);
             }
             verified &= dialog->height() <= 600;
             const QString screenshot = qEnvironmentVariable("MDGUI_PARAGRAPH_SCREENSHOT");
@@ -419,7 +480,7 @@ void ParagraphTests::pageIndentValidation()
     options.paragraph.enabled = true;
     options.page.paper = PageOptions::Paper::Custom;
     options.page.widthMm = 70;
-    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Html}) {
+    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Html, ExportService::Format::Odt}) {
         for (const double indent : {20.0, 30.0}) {
             options.paragraph.firstLineMm = indent;
             QString error;
@@ -570,6 +631,220 @@ void ParagraphTests::realPdfLongParagraph()
         QVERIFY(!QFileInfo::exists(artifact));
         QVERIFY(QFile::copy(target, artifact));
     }
+}
+
+void ParagraphTests::realOdt_data()
+{
+    QTest::addColumn<int>("alignment");
+    QTest::addColumn<bool>("enabled");
+    QTest::newRow("odt-disabled") << 0 << false;
+    QTest::newRow("odt-left") << 0 << true;
+    QTest::newRow("odt-justify") << 1 << true;
+    QTest::newRow("odt-center") << 2 << true;
+    QTest::newRow("odt-right") << 3 << true;
+}
+
+void ParagraphTests::realOdt()
+{
+    QFETCH(int, alignment);
+    QFETCH(bool, enabled);
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QLocale locale;
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererSet = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        QLocale::setDefault(locale);
+        if (rendererSet) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString sourcePath = dir.filePath("source.md");
+    QVERIFY(writeBytes(sourcePath, "OriginalOnDisk"));
+    QImage image(24, 24, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(dir.filePath("ordinary.png")));
+    const QString source = QStringLiteral("# Заголовок\n\nFirstMarker **жирный** and `inline`.\n\n"
+        "SecondMarker Вторая строка.  \nNextLineMarker Продолжение.\n\nThirdMarker Третий абзац.\n\n"
+        "- ListMarker пункт\n\n  ListContinuation продолжение\n\n> QuoteMarker цитата\n\n"
+        "| TableMarker | Value |\n| --- | --- |\n| A | Б |\n\n"
+        "```cpp\n// CodeMarker Русский комментарий\nint value = 42;\n```\n\n"
+        "![Ordinary](ordinary.png)\n\n[![Linked](ordinary.png)](https://example.org/)\n\n"
+        "```mermaid\nA\n```\n\nEndMarker Завершение.\n");
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    const QString baselinePath = dir.filePath("baseline.odt");
+    QVERIFY(service.start(source, sourcePath, baselinePath, ExportService::Format::Odt));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    finished.clear();
+    ExportOptions options;
+    options.paragraph.enabled = enabled;
+    options.paragraph.alignment = static_cast<ParagraphOptions::Alignment>(alignment);
+    options.paragraph.firstLineMm = 7.5;
+    options.paragraph.beforePt = 3.5;
+    options.paragraph.afterPt = 12;
+    options.paragraph.lineSpacing = 1.6;
+    const QString target = dir.filePath(QStringLiteral("Абзац ' #%.odt"));
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Odt, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const auto baselineEntries = zipEntries(baselinePath);
+    const auto entries = zipEntries(target);
+    QVERIFY(!entries.isEmpty());
+    QCOMPARE(entries.keys(), baselineEntries.keys());
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        if (it.key() != "content.xml" && it.key() != "styles.xml" && it.key() != "meta.xml") {
+            QCOMPARE(it.value(), baselineEntries[it.key()]);
+        }
+    }
+    QDomDocument content, baselineContent, styles, baselineStyles;
+    QVERIFY(parseDom(content, entries["content.xml"]) && parseDom(baselineContent, baselineEntries["content.xml"]));
+    QVERIFY(parseDom(styles, entries["styles.xml"]) && parseDom(baselineStyles, baselineEntries["styles.xml"]));
+    const auto paragraphs = content.elementsByTagNameNS(textNs, QStringLiteral("p"));
+    const auto baselineParagraphs = baselineContent.elementsByTagNameNS(textNs, QStringLiteral("p"));
+    QCOMPARE(paragraphs.size(), baselineParagraphs.size());
+    int marked = 0;
+    for (int index = 0; index < paragraphs.size(); ++index) {
+        auto paragraph = paragraphs.at(index).toElement();
+        const auto baseline = baselineParagraphs.at(index).toElement();
+        if (paragraph.attributeNS(textNs, QStringLiteral("style-name")) == QStringLiteral("MDGUIBodyParagraph")) {
+            ++marked;
+            QVERIFY(paragraph.parentNode().toElement().namespaceURI() == officeNs
+                && paragraph.parentNode().toElement().localName() == QStringLiteral("text"));
+            QVERIFY(paragraph.text().startsWith("FirstMarker") || paragraph.text().startsWith("SecondMarker")
+                || paragraph.text().startsWith("ThirdMarker") || paragraph.text().startsWith("EndMarker"));
+            paragraph.setAttributeNS(textNs, QStringLiteral("text:style-name"),
+                baseline.attributeNS(textNs, QStringLiteral("style-name")));
+        }
+        QCOMPARE(nodeBytes(paragraph), nodeBytes(baseline));
+    }
+    QCOMPARE(marked, enabled ? 4 : 0);
+    QCOMPARE(nodeBytes(content.elementsByTagNameNS(officeNs, QStringLiteral("body")).at(0)),
+             nodeBytes(baselineContent.elementsByTagNameNS(officeNs, QStringLiteral("body")).at(0)));
+    QDomElement bodyStyle;
+    const auto named = styles.elementsByTagNameNS(styleNs, QStringLiteral("style"));
+    for (int index = 0; index < named.size(); ++index) {
+        const auto element = named.at(index).toElement();
+        if (element.attributeNS(styleNs, QStringLiteral("name")) == QStringLiteral("MDGUIBodyParagraph")) {
+            QVERIFY(bodyStyle.isNull());
+            bodyStyle = element;
+        }
+    }
+    QCOMPARE(!bodyStyle.isNull(), enabled);
+    if (enabled) {
+        const auto properties = bodyStyle.elementsByTagNameNS(styleNs, QStringLiteral("paragraph-properties")).at(0).toElement();
+        const QStringList alignments = {"left", "justify", "center", "right"};
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("text-align")), alignments[alignment]);
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("text-indent")), QStringLiteral("7.500mm"));
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("margin-top")), QStringLiteral("3.500pt"));
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("margin-bottom")), QStringLiteral("12.000pt"));
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("line-height")), QStringLiteral("160.000%"));
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("keep-together")), QStringLiteral("auto"));
+        QCOMPARE(properties.attributeNS(foNs, QStringLiteral("keep-with-next")), QStringLiteral("auto"));
+        bodyStyle.parentNode().removeChild(bodyStyle);
+    }
+    QCOMPARE(styles.toByteArray(-1), baselineStyles.toByteArray(-1));
+    QVERIFY(OdtStyles::apply(target, options.page, 1, [] { return false; }, options.paragraph).isEmpty());
+    QCOMPARE(zipEntries(target), entries); // Idempotent; content/resources stay byte-identical.
+    QCOMPARE(readBytes(sourcePath), QByteArray("OriginalOnDisk"));
+    QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    const QString artifacts = qEnvironmentVariable("MDGUI_PARAGRAPH_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        QVERIFY(QFile::copy(target, QDir(artifacts).filePath(QString::fromLatin1(QTest::currentDataTag()) + ".odt")));
+        if (enabled && alignment == 0) {
+            QVERIFY(QFile::copy(baselinePath, QDir(artifacts).filePath("odt-baseline.odt")));
+        }
+    }
+}
+
+void ParagraphTests::realOdtLongParagraph()
+{
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    QTemporaryDir dir;
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.paragraph.enabled = true;
+    options.paragraph.lineSpacing = 1.6;
+    const QString source = QStringLiteral("# Начало\n\nLongStart ")
+        + QStringLiteral("Строка длинного обычного абзаца без принудительных переносов. ").repeated(180)
+        + QStringLiteral(" LongEnd\n\nEndMarker Завершение.\n");
+    const QString target = dir.filePath("long.odt");
+    QVERIFY(service.start(source, {}, target, ExportService::Format::Odt, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QDomDocument content;
+    QVERIFY(parseDom(content, zipEntries(target)["content.xml"]));
+    const auto paragraphs = content.elementsByTagNameNS(textNs, QStringLiteral("p"));
+    QCOMPARE(paragraphs.size(), 2);
+    QVERIFY(paragraphs.at(0).toElement().text().startsWith("LongStart"));
+    QVERIFY(paragraphs.at(0).toElement().text().endsWith("LongEnd"));
+    const QString artifacts = qEnvironmentVariable("MDGUI_PARAGRAPH_ARTIFACTS");
+    if (!artifacts.isEmpty()) { QVERIFY(QFile::copy(target, QDir(artifacts).filePath("odt-long.odt"))); }
+}
+
+void ParagraphTests::odtFromDialog()
+{
+    const bool nativeDialogs = qApp->testAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] { qApp->setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogs); });
+    qApp->setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
+    MainWindow window(settings);
+    if (!window.exportService()->isAvailable(ExportService::Format::Odt)) { QSKIP("Pandoc is required"); }
+    window.show();
+    window.session()->document()->setPlainText(QStringLiteral("# Заголовок\n\nUnsavedMarker Несохранённый текст.\n"));
+    window.session()->document()->setModified(true);
+    settings.setValue(QStringLiteral("export/format"), static_cast<int>(ExportService::Format::Odt));
+    settings.setValue(QStringLiteral("export/directory"), dir.path());
+    const QString target = dir.filePath("dialog.odt");
+    QSignalSpy finished(window.exportService(), &ExportService::finished);
+    QElapsedTimer elapsed;
+    elapsed.start();
+    bool inspected = false, timedOut = false;
+    QTimer responder;
+    responder.setInterval(20);
+    connect(&responder, &QTimer::timeout, this, [&] {
+        auto* modal = qApp->activeModalWidget();
+        if (elapsed.elapsed() > 15000) {
+            timedOut = true;
+            if (auto* dialog = qobject_cast<QDialog*>(modal)) { dialog->reject(); }
+            window.exportService()->cancel();
+        } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+            file->selectFile(target);
+            QMetaObject::invokeMethod(file, "accept", Qt::QueuedConnection);
+        } else if (auto* dialog = window.findChild<QDialog*>(QStringLiteral("exportOptions"))) {
+            auto* tabs = dialog->findChild<QTabWidget*>(QStringLiteral("exportTabs"));
+            if (!tabs || tabs->count() != 4) { dialog->reject(); return; }
+            auto* panel = static_cast<ExportParagraphWidget*>(tabs->widget(2));
+            ParagraphOptions paragraph;
+            paragraph.enabled = true;
+            paragraph.alignment = ParagraphOptions::Alignment::Right;
+            paragraph.firstLineMm = 7.5;
+            paragraph.lineSpacing = 1.6;
+            panel->setOptions(paragraph);
+            inspected = panel->findChild<QCheckBox*>(QStringLiteral("exportParagraphEnabled"))->isEnabled();
+            dialog->accept();
+        }
+    });
+    responder.start();
+    window.findChild<QAction*>(QStringLiteral("exportAction"))->trigger();
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    responder.stop();
+    QVERIFY(!timedOut && inspected);
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const auto entries = zipEntries(target);
+    QVERIFY(entries["content.xml"].contains("UnsavedMarker") && entries["content.xml"].contains("MDGUIBodyParagraph"));
+    QVERIFY(entries["styles.xml"].contains("7.500mm") && entries["styles.xml"].contains("160.000%"));
+    QVERIFY(entries["styles.xml"].contains("fo:text-align=\"right\""));
+    QVERIFY(settings.value(QStringLiteral("export/paragraph/enabled")).toBool());
+    QCOMPARE(settings.value(QStringLiteral("export/paragraph/firstLineMm")).toDouble(), 7.5);
+    QVERIFY(window.session()->isModified());
+    QVERIFY(window.session()->sourceText().contains("UnsavedMarker"));
 }
 
 QTEST_MAIN(ParagraphTests)

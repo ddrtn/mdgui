@@ -704,9 +704,11 @@ void MainWindow::chooseExport()
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
-        const bool paragraphSupported = html || (pdf
+        const bool odt = format == ExportService::Format::Odt;
+        const bool paragraphSupported = html || odt || (pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
-        paragraphInput->setSupported(paragraphSupported, pdf);
+        paragraphInput->setSupported(paragraphSupported, odt ? ExportParagraphWidget::Format::Odt
+            : pdf ? ExportParagraphWidget::Format::Pdf : ExportParagraphWidget::Format::Html);
         const bool pageSupported = format == ExportService::Format::Odt || html
             || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
         fontInput->setEnabled(pdf);
@@ -761,7 +763,8 @@ void MainWindow::chooseExport()
     }
     ExportOptions options;
     options.diagrams = diagramInput->options();
-    if (format == ExportService::Format::Html || (format == ExportService::Format::Pdf
+    if (format == ExportService::Format::Html || format == ExportService::Format::Odt
+        || (format == ExportService::Format::Pdf
         && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"))) {
         options.paragraph = paragraphInput->options();
     }

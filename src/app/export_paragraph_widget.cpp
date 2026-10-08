@@ -90,10 +90,10 @@ void ExportParagraphWidget::setOptions(const ParagraphOptions& paragraph)
     updateFields();
 }
 
-void ExportParagraphWidget::setSupported(bool supported, bool pdf)
+void ExportParagraphWidget::setSupported(bool supported, Format format)
 {
     m_supported = supported;
-    m_pdf = pdf;
+    m_format = format;
     updateFields();
 }
 
@@ -106,14 +106,18 @@ void ExportParagraphWidget::updateFields()
         field->setEnabled(enabled);
     }
     m_note->setText(m_supported
-        ? (m_pdf ? tr("PDF/XeLaTeX: обычные абзацы верхнего уровня. Профиль локален, "
+        ? (m_format == Format::Odt ? tr("ODT: отдельный стиль обычных абзацев верхнего уровня. "
+                     "Списки, цитаты, таблицы, код, рисунки и подписи не меняются. "
+                     "Интервалы и переносы зависят от просмотрщика. "
+                     "Если выключено, сохраняется оформление Pandoc.")
+                 : m_format == Format::Pdf ? tr("PDF/XeLaTeX: обычные абзацы верхнего уровня. Профиль локален, "
                      "длинный абзац может переноситься на следующую страницу. "
                      "Списки, цитаты, таблицы, код, рисунки и подписи не меняются. "
                      "Если выключено, сохраняется оформление Pandoc.")
                  : tr("HTML: обычные абзацы верхнего уровня, при просмотре и печати. "
              "Списки, цитаты, таблицы, код и абзацы с изображениями не меняются. "
              "Если выключено, сохраняется оформление Pandoc. Просмотрщик может менять стили."))
-        : tr("Параметры абзаца пока поддерживаются для HTML и PDF/XeLaTeX. Для этого формата/движка "
+        : tr("Параметры абзаца пока поддерживаются для HTML, ODT и PDF/XeLaTeX. Для этого формата/движка "
              "профиль не применяется; сохранённые значения остаются для поддерживаемого экспорта."));
 }
 

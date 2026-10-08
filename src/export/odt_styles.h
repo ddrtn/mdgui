@@ -1,6 +1,7 @@
 #pragma once
 
 #include "page_options.h"
+#include "paragraph_options.h"
 #include <QThread>
 #include <functional>
 
@@ -8,12 +9,12 @@ namespace OdtStyles {
 // Rewrite only styles.xml in a job-owned Pandoc ODT. No extraction, user styles,
 // or source files are accepted. An error leaves the original ZIP unchanged.
 QString apply(const QString& path, const PageOptions& page, int figures,
-              const std::function<bool()>& cancelled);
+              const std::function<bool()>& cancelled, const ParagraphOptions& paragraph = {});
 }
 
 class OdtStyleWorker : public QThread {
 public:
-    OdtStyleWorker(QString path, PageOptions page, int figures);
+    OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph = {});
     QString error;
 
 protected:
@@ -22,5 +23,6 @@ protected:
 private:
     QString m_path;
     PageOptions m_page;
+    ParagraphOptions m_paragraph;
     int m_figures;
 };

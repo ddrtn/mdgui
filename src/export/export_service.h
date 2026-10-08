@@ -61,6 +61,7 @@ private:
     std::unique_ptr<ExportPreparation> m_preparation;
     std::unique_ptr<OdtStyleWorker> m_odtStyles;
     PageOptions m_page;
+    ParagraphOptions m_paragraph;
     int m_figures = 0;
     bool m_isOdt = false;
     QStringList m_arguments;

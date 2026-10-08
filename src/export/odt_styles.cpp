@@ -44,7 +44,7 @@ bool readEntry(zip_t* archive, const char* name, qsizetype limit, QByteArray* by
 }
 
 bool validateXml(const QByteArray& bytes, int figures,
-                 const std::function<bool()>& cancelled)
+                 const std::function<bool()>& cancelled, int* bodyParagraphs = nullptr)
 {
     QXmlStreamReader xml(bytes);
     int depth = 0;
@@ -54,6 +54,8 @@ bool validateXml(const QByteArray& bytes, int figures,
     bool imageParagraph = false;
     int paragraphDepth = 0;
     int paragraphFrames = 0;
+    bool bodyText = false;
+    int ordinary = 0;
     while (!xml.atEnd()) {
         xml.readNext();
         if (++tokens > 400000 || (tokens % 1024 == 0 && cancelled())
@@ -69,8 +71,15 @@ bool validateXml(const QByteArray& bytes, int figures,
                                               : QStringLiteral("document-content")))) {
                 return false;
             }
+            if (depth == 3) {
+                bodyText = xml.namespaceUri() == Office && xml.name() == QStringLiteral("text");
+            }
             if (xml.namespaceUri() == Text && xml.name() == QStringLiteral("p")) {
                 const auto style = xml.attributes().value(Text, QStringLiteral("style-name"));
+                if (style == QStringLiteral("MDGUIBodyParagraph")) {
+                    if (depth != 4 || !bodyText) { return false; }
+                    ++ordinary;
+                }
                 imageParagraph = style == QStringLiteral("MDGUIDiagramImage");
                 paragraphDepth = depth;
                 paragraphFrames = 0;
@@ -91,6 +100,7 @@ bool validateXml(const QByteArray& bytes, int figures,
             --depth;
         }
     }
+    if (bodyParagraphs) { *bodyParagraphs = ordinary; }
     return !xml.hasError() && (figures < 0 || (images == figures && captions == figures));
 }
 
@@ -114,11 +124,14 @@ int cancelZip(zip_t*, void* state)
 } // namespace
 
 QString OdtStyles::apply(const QString& path, const PageOptions& page, int figures,
-                        const std::function<bool()>& cancelled)
+                        const std::function<bool()>& cancelled, const ParagraphOptions& paragraph)
 {
     QString error;
-    if (!page.isValid(&error)) {
+    if (!page.isValid(&error) || !paragraph.isValid(&error)) {
         return error;
+    }
+    if (paragraph.enabled && paragraph.firstLineMm >= page.contentSizeMm().width()) {
+        return QStringLiteral("ODT: отступ первой строки должен быть меньше ширины области текста.");
     }
     const auto unsupported = [] {
         return QStringLiteral("ODT: неподдерживаемый или повреждённый ZIP/XML-профиль; результат не опубликован.");
@@ -149,11 +162,14 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         names.insert(QByteArray(name));
     }
     QByteArray mime, styles, content;
+    int bodyParagraphs = 0;
     if (!readEntry(archive, "mimetype", 128, &mime)
         || mime != QByteArrayLiteral("application/vnd.oasis.opendocument.text")
         || !readEntry(archive, "styles.xml", maximumStyles, &styles)
         || !readEntry(archive, "content.xml", maximumContent, &content)
-        || !validateXml(styles, -1, cancelled) || !validateXml(content, figures, cancelled)) {
+        || !validateXml(styles, -1, cancelled)
+        || !validateXml(content, figures, cancelled, &bodyParagraphs)
+        || (!paragraph.enabled && bodyParagraphs != 0)) {
         return unsupported();
     }
     QDomDocument document;
@@ -222,19 +238,57 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         }
         imageStyles += image ? 1 : 0;
         captionStyles += caption ? 1 : 0;
-        auto paragraph = properties(document, style, QStringLiteral("paragraph-properties"));
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("always"));
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"),
+        auto diagramParagraph = properties(document, style, QStringLiteral("paragraph-properties"));
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("always"));
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"),
                                  image ? QStringLiteral("always") : QStringLiteral("auto"));
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:text-align"), QStringLiteral("center"));
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), image ? "0mm" : "1mm");
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), image ? "0mm" : "2mm");
-        paragraph.setAttributeNS(Fo, QStringLiteral("fo:line-height"), QStringLiteral("100%"));
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:text-align"), QStringLiteral("center"));
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), image ? "0mm" : "1mm");
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), image ? "0mm" : "2mm");
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:line-height"), QStringLiteral("100%"));
         auto text = properties(document, style, QStringLiteral("text-properties"));
         text.setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));
     }
     if (figures > 0 && (imageStyles != 1 || captionStyles != 1)) {
         return unsupported();
+    }
+    if (paragraph.enabled) {
+        const auto containers = document.elementsByTagNameNS(Office, QStringLiteral("styles"));
+        if (containers.size() != 1) { return unsupported(); }
+        QDomElement bodyStyle;
+        const auto existing = document.elementsByTagNameNS(Style, QStringLiteral("style"));
+        for (int index = 0; index < existing.size(); ++index) {
+            auto element = existing.at(index).toElement();
+            if (element.attributeNS(Style, QStringLiteral("name")) == QStringLiteral("MDGUIBodyParagraph")) {
+                if (!bodyStyle.isNull() || element.parentNode() != containers.at(0)
+                    || element.attributeNS(Style, QStringLiteral("family")) != QStringLiteral("paragraph")) {
+                    return unsupported();
+                }
+                bodyStyle = element;
+            }
+        }
+        if (bodyStyle.isNull()) {
+            bodyStyle = document.createElementNS(Style, QStringLiteral("style:style"));
+            bodyStyle.setAttributeNS(Style, QStringLiteral("style:name"), QStringLiteral("MDGUIBodyParagraph"));
+            bodyStyle.setAttributeNS(Style, QStringLiteral("style:family"), QStringLiteral("paragraph"));
+            containers.at(0).appendChild(bodyStyle);
+        }
+        bodyStyle.setAttributeNS(Style, QStringLiteral("style:parent-style-name"), QStringLiteral("Standard"));
+        auto propertiesElement = properties(document, bodyStyle, QStringLiteral("paragraph-properties"));
+        const QStringList alignments = {QStringLiteral("left"), QStringLiteral("justify"),
+                                       QStringLiteral("center"), QStringLiteral("right")};
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:text-align"),
+            alignments.at(static_cast<int>(paragraph.alignment)));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:text-indent"), mm(paragraph.firstLineMm));
+        propertiesElement.setAttributeNS(Style, QStringLiteral("style:auto-text-indent"), QStringLiteral("false"));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:margin-top"),
+            QString::number(paragraph.beforePt, 'f', 3) + QStringLiteral("pt"));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"),
+            QString::number(paragraph.afterPt, 'f', 3) + QStringLiteral("pt"));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:line-height"),
+            QString::number(paragraph.lineSpacing * 100, 'f', 3) + QStringLiteral("%"));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("auto"));
+        propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"), QStringLiteral("auto"));
     }
     const QByteArray replacement = document.toByteArray(-1);
     if (replacement.size() > maximumStyles || !validateXml(replacement, -1, cancelled) || cancelled()) {
@@ -259,12 +313,12 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
     return {};
 }
 
-OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures)
-    : m_path(std::move(path)), m_page(page), m_figures(figures)
+OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph)
+    : m_path(std::move(path)), m_page(page), m_paragraph(paragraph), m_figures(figures)
 {
 }
 
 void OdtStyleWorker::run()
 {
-    error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); });
+    error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); }, m_paragraph);
 }

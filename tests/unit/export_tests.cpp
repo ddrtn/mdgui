@@ -1068,7 +1068,9 @@ void ExportTests::odtFailureCases_data()
     QTest::addColumn<int>("failure");
     const QStringList names = {"not-ZIP", "oversized-styles", "DTD", "malformed-XML",
         "missing-page-style", "multiple-page-styles", "missing-figure-paragraphs",
-        "cancelled", "invalid-page", "excessive-depth", "cancelled-during-XML", "wrong-root"};
+        "cancelled", "invalid-page", "excessive-depth", "cancelled-during-XML", "wrong-root",
+        "invalid-paragraph", "disabled-reserved-style", "nested-reserved-style", "duplicate-body-style",
+        "wrong-body-family", "cancelled-paragraph", "indent-exceeds-page", "missing-style-container"};
     for (int index = 0; index < names.size(); ++index) {
         QTest::newRow(qPrintable(names.at(index))) << index;
     }
@@ -1081,6 +1083,8 @@ void ExportTests::odtFailureCases()
     const QString path = dir.filePath(QStringLiteral("broken.odt"));
     QByteArray styles = odtStyles, content = odtContent;
     PageOptions page;
+    ParagraphOptions paragraph;
+    paragraph.enabled = failure >= 12 && failure != 13;
     int figures = 0;
     switch (failure) {
     case 1: styles = QByteArray(1024 * 1024 + 1, ' '); break;
@@ -1095,15 +1099,24 @@ void ExportTests::odtFailureCases()
         + QByteArray("</a>").repeated(130)); break;
     case 10: content.replace("Original body", QByteArray("<n/>").repeated(4000)); break;
     case 11: content = "<root/>"; break;
+    case 12: paragraph.lineSpacing = std::numeric_limits<double>::quiet_NaN(); break;
+    case 13: content.replace("<text:p>", "<text:p text:style-name=\"MDGUIBodyParagraph\">"); break;
+    case 14: content.replace("<text:p>", "<text:list><text:list-item><text:p text:style-name=\"MDGUIBodyParagraph\">");
+        content.replace("</text:p>", "</text:p></text:list-item></text:list>"); break;
+    case 15: styles.replace("</office:styles>", QByteArray("<style:style style:name=\"MDGUIBodyParagraph\" style:family=\"paragraph\"/>").repeated(2)
+        + "</office:styles>"); break;
+    case 16: styles.replace("</office:styles>", "<style:style style:name=\"MDGUIBodyParagraph\" style:family=\"text\"/></office:styles>"); break;
+    case 18: page.paper = PageOptions::Paper::Custom; page.widthMm = 70; paragraph.firstLineMm = 20; break;
+    case 19: styles.replace("office:styles", "office:unknown"); break;
     }
     if (failure == 0) { QVERIFY(writeBytes(path, "not a ZIP")); }
     else { QVERIFY(createOdt(path, styles, content)); }
     const QByteArray original = readBytes(path);
     int cancellationChecks = 0;
     const auto cancel = [&] {
-        return failure == 7 || (failure == 10 && ++cancellationChecks >= 8);
+        return failure == 7 || failure == 17 || (failure == 10 && ++cancellationChecks >= 8);
     };
-    QVERIFY(!OdtStyles::apply(path, page, figures, cancel).isEmpty());
+    QVERIFY(!OdtStyles::apply(path, page, figures, cancel, paragraph).isEmpty());
     QCOMPARE(readBytes(path), original);
 }
 
@@ -1441,6 +1454,7 @@ void ExportTests::odtFinalizationPreservesTarget()
     QVERIFY(writeBytes(target, previous));
     ExportOptions options;
     options.overwrite = true;
+    options.paragraph.enabled = true;
     ExportService service(nullptr, QString::fromUtf8(MDGUI_FAKE_CONVERTER));
     QSignalSpy finished(&service, &ExportService::finished);
     QVERIFY(service.start("# Bad converter output", {}, target, ExportService::Format::Odt, options));
