@@ -8,6 +8,7 @@
 #include "page_options.h"
 #include "paragraph_options.h"
 #include "pdf_text_options.h"
+#include "odt_text_options.h"
 
 class QTemporaryDir;
 class OdtStyleWorker;
@@ -22,6 +23,7 @@ struct ExportOptions {
     PageOptions page;
     ParagraphOptions paragraph;
     PdfTextOptions pdfText;
+    OdtTextOptions odtText;
 };
 
 class ExportService : public QObject {
@@ -64,6 +66,7 @@ private:
     std::unique_ptr<OdtStyleWorker> m_odtStyles;
     PageOptions m_page;
     ParagraphOptions m_paragraph;
+    OdtTextOptions m_odtText;
     int m_figures = 0;
     bool m_isOdt = false;
     QStringList m_arguments;

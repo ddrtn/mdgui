@@ -2053,7 +2053,7 @@ void ExportTests::optionsDialog()
         inspected = formats && formats->count() == 5 && font && !font->isEnabled()
                     && monoFont && !monoFont->isEnabled()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
-                    && page && page->isEnabled() && tabs && tabs->count() == 4;
+                    && page && page->isEnabled() && tabs && tabs->count() == 5;
         if (inspected) {
             auto* paginateHtml = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
             auto* keepSource = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"));

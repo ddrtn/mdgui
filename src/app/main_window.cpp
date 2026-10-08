@@ -3,6 +3,7 @@
 #include "export_page_widget.h"
 #include "export_paragraph_widget.h"
 #include "export_diagram_widget.h"
+#include "export_odt_text_widget.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -651,10 +652,12 @@ void MainWindow::chooseExport()
     auto* pageInput = new ExportPageWidget(m_settings, tabs);
     auto* diagramInput = new ExportDiagramWidget(m_settings, tabs);
     auto* paragraphInput = new ExportParagraphWidget(m_settings, tabs);
+    auto* odtTextInput = new ExportOdtTextWidget(m_settings, tabs);
     tabs->addTab(basic, tr("Основное"));
     tabs->addTab(pageInput, tr("Страница"));
     tabs->addTab(paragraphInput, tr("Абзац"));
     tabs->addTab(diagramInput, tr("Диаграммы"));
+    tabs->addTab(odtTextInput, tr("Шрифт ODT"));
     layout->addWidget(tabs);
     auto* formatInput = new QComboBox(&dialog);
     formatInput->setObjectName(QStringLiteral("exportFormat"));
@@ -700,23 +703,26 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setObjectName(QStringLiteral("exportReset"));
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
-        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput] {
+        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
             fontInput->setText(QStringLiteral("DejaVu Serif"));
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
             sizeInput->setCurrentIndex(0);
+            odtTextInput->setOptions({});
         });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
-                                paragraphInput, diagramInput, buttons, dependencyLabel] {
+                                paragraphInput, diagramInput, odtTextInput, buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
         const bool odt = format == ExportService::Format::Odt;
+        odtTextInput->setSupported(odt);
+        const bool fontValid = !odt || !odtTextInput->options().enabled || odtTextInput->options().isValid();
         const bool epub = format == ExportService::Format::Epub;
         const bool paragraphSupported = html || odt || epub || (pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
@@ -736,9 +742,10 @@ void MainWindow::chooseExport()
         const bool paragraphFits = !pageSupported || !paragraphSupported || !paragraph.enabled
             || paragraph.firstLineMm < pageInput->options().contentSizeMm().width();
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
-            && (!pageSupported || pageInput->options().isValid()) && paragraphFits);
+            && (!pageSupported || pageInput->options().isValid()) && paragraphFits && fontValid);
         dependencyLabel->setText(!available
             ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
+            : !fontValid ? tr("ODT: укажите допустимое имя шрифта и кегль 8–36 пт.")
             : !paragraphFits ? tr("Отступ первой строки должен быть меньше ширины области текста.")
             : pdf ? tr("Движок PDF: %1. Оба шрифта должны поддерживать кириллицу. %2")
                         .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
@@ -756,6 +763,7 @@ void MainWindow::chooseExport()
     connect(formatInput, &QComboBox::currentIndexChanged, &dialog, updateOptions);
     pageInput->changed = updateOptions;
     paragraphInput->changed = updateOptions;
+    odtTextInput->changed = updateOptions;
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -778,6 +786,9 @@ void MainWindow::chooseExport()
         target += QLatin1Char('.') + suffix;
     }
     ExportOptions options;
+    if (format == ExportService::Format::Odt) {
+        options.odtText = odtTextInput->options().enabled ? odtTextInput->options() : OdtTextOptions{};
+    }
     if (sizeInput->isEnabled()) {
         options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
     }
@@ -823,6 +834,7 @@ void MainWindow::chooseExport()
     // Preserve the PDF profile when exporting a format which cannot apply it.
     PdfTextOptions{static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt())}.save(m_settings);
     diagramInput->save(m_settings);
+    odtTextInput->save(m_settings);
     paragraphInput->save(m_settings);
     if (pageInput->isEnabled()) {
         pageInput->save(m_settings);

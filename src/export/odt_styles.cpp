@@ -14,6 +14,7 @@ const QString Text = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:text:
 const QString Draw = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:drawing:1.0");
 const QString Fo = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
 const QString Office = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:office:1.0");
+const QString Svg = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0");
 constexpr qsizetype maximumStyles = 1024 * 1024;
 constexpr qsizetype maximumContent = 16 * 1024 * 1024;
 
@@ -44,7 +45,8 @@ bool readEntry(zip_t* archive, const char* name, qsizetype limit, QByteArray* by
 }
 
 bool validateXml(const QByteArray& bytes, int figures,
-                 const std::function<bool()>& cancelled, int* bodyParagraphs = nullptr)
+                 const std::function<bool()>& cancelled, int* bodyParagraphs = nullptr,
+                 int* textSpans = nullptr)
 {
     QXmlStreamReader xml(bytes);
     int depth = 0;
@@ -52,10 +54,12 @@ bool validateXml(const QByteArray& bytes, int figures,
     int images = 0;
     int captions = 0;
     bool imageParagraph = false;
+    bool captionParagraph = false;
     int paragraphDepth = 0;
     int paragraphFrames = 0;
     bool bodyText = false;
     int ordinary = 0;
+    int fonts = 0;
     while (!xml.atEnd()) {
         xml.readNext();
         if (++tokens > 400000 || (tokens % 1024 == 0 && cancelled())
@@ -81,9 +85,16 @@ bool validateXml(const QByteArray& bytes, int figures,
                     ++ordinary;
                 }
                 imageParagraph = style == QStringLiteral("MDGUIDiagramImage");
+                captionParagraph = style == QStringLiteral("MDGUIDiagramCaption");
                 paragraphDepth = depth;
                 paragraphFrames = 0;
                 captions += style == QStringLiteral("MDGUIDiagramCaption") ? 1 : 0;
+            }
+            if (xml.namespaceUri() == Text && xml.name() == QStringLiteral("span")
+                && xml.attributes().value(Text, QStringLiteral("style-name")) == QStringLiteral("MDGUIBodyText")) {
+                if (!bodyText || depth != 5 || paragraphDepth != 4
+                    || imageParagraph || captionParagraph) { return false; }
+                ++fonts;
             }
             if (imageParagraph && xml.namespaceUri() == Draw
                 && xml.name() == QStringLiteral("frame")) {
@@ -101,6 +112,7 @@ bool validateXml(const QByteArray& bytes, int figures,
         }
     }
     if (bodyParagraphs) { *bodyParagraphs = ordinary; }
+    if (textSpans) { *textSpans = fonts; }
     return !xml.hasError() && (figures < 0 || (images == figures && captions == figures));
 }
 
@@ -124,10 +136,11 @@ int cancelZip(zip_t*, void* state)
 } // namespace
 
 QString OdtStyles::apply(const QString& path, const PageOptions& page, int figures,
-                        const std::function<bool()>& cancelled, const ParagraphOptions& paragraph)
+                        const std::function<bool()>& cancelled, const ParagraphOptions& paragraph,
+                        const OdtTextOptions& text, int expectedTextSpans)
 {
     QString error;
-    if (!page.isValid(&error) || !paragraph.isValid(&error)) {
+    if (!page.isValid(&error) || !paragraph.isValid(&error) || !text.isValid(&error)) {
         return error;
     }
     if (paragraph.enabled && paragraph.firstLineMm >= page.contentSizeMm().width()) {
@@ -162,14 +175,17 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         names.insert(QByteArray(name));
     }
     QByteArray mime, styles, content;
-    int bodyParagraphs = 0;
+    int bodyParagraphs = 0, fontSpans = 0;
     if (!readEntry(archive, "mimetype", 128, &mime)
         || mime != QByteArrayLiteral("application/vnd.oasis.opendocument.text")
         || !readEntry(archive, "styles.xml", maximumStyles, &styles)
         || !readEntry(archive, "content.xml", maximumContent, &content)
         || !validateXml(styles, -1, cancelled)
-        || !validateXml(content, figures, cancelled, &bodyParagraphs)
-        || (!paragraph.enabled && bodyParagraphs != 0)) {
+        || !validateXml(content, figures, cancelled, &bodyParagraphs, &fontSpans)
+        || (!paragraph.enabled && bodyParagraphs != 0)
+        || (!text.enabled && fontSpans != 0)
+        || (text.enabled && expectedTextSpans >= 0 && fontSpans != expectedTextSpans)
+        || expectedTextSpans < -1 || expectedTextSpans > 100000) {
         return unsupported();
     }
     QDomDocument document;
@@ -246,8 +262,8 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), image ? "0mm" : "1mm");
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), image ? "0mm" : "2mm");
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:line-height"), QStringLiteral("100%"));
-        auto text = properties(document, style, QStringLiteral("text-properties"));
-        text.setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));
+        auto diagramText = properties(document, style, QStringLiteral("text-properties"));
+        diagramText.setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));
     }
     if (figures > 0 && (imageStyles != 1 || captionStyles != 1)) {
         return unsupported();
@@ -290,6 +306,53 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("auto"));
         propertiesElement.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"), QStringLiteral("auto"));
     }
+    if (text.enabled) {
+        const auto containers = document.elementsByTagNameNS(Office, QStringLiteral("styles"));
+        const auto declarations = document.elementsByTagNameNS(Office, QStringLiteral("font-face-decls"));
+        if (containers.size() != 1 || declarations.size() != 1
+            || declarations.at(0).parentNode() != document.documentElement()) { return unsupported(); }
+        QDomElement textStyle, face;
+        const auto stylesList = document.elementsByTagNameNS(Style, QStringLiteral("style"));
+        for (int index = 0; index < stylesList.size(); ++index) {
+            auto element = stylesList.at(index).toElement();
+            if (element.attributeNS(Style, QStringLiteral("name")) != QStringLiteral("MDGUIBodyText")) { continue; }
+            if (!textStyle.isNull() || element.parentNode() != containers.at(0)
+                || element.attributeNS(Style, QStringLiteral("family")) != QStringLiteral("text")) { return unsupported(); }
+            int propertiesCount = 0;
+            for (auto child = element.firstChildElement(); !child.isNull(); child = child.nextSiblingElement()) {
+                if (child.namespaceURI() != Style || child.localName() != QStringLiteral("text-properties")
+                    || ++propertiesCount > 1) { return unsupported(); }
+            }
+            textStyle = element;
+        }
+        const auto faces = document.elementsByTagNameNS(Style, QStringLiteral("font-face"));
+        for (int index = 0; index < faces.size(); ++index) {
+            auto element = faces.at(index).toElement();
+            if (element.attributeNS(Style, QStringLiteral("name")) != QStringLiteral("MDGUIBodyFont")) { continue; }
+            if (!face.isNull() || element.parentNode() != declarations.at(0)) { return unsupported(); }
+            face = element;
+        }
+        if (face.isNull()) {
+            face = document.createElementNS(Style, QStringLiteral("style:font-face"));
+            face.setAttributeNS(Style, QStringLiteral("style:name"), QStringLiteral("MDGUIBodyFont"));
+            declarations.at(0).appendChild(face);
+        }
+        face.setAttributeNS(Svg, QStringLiteral("svg:font-family"), QLatin1Char('\'') + text.family + QLatin1Char('\''));
+        if (textStyle.isNull()) {
+            textStyle = document.createElementNS(Style, QStringLiteral("style:style"));
+            textStyle.setAttributeNS(Style, QStringLiteral("style:name"), QStringLiteral("MDGUIBodyText"));
+            textStyle.setAttributeNS(Style, QStringLiteral("style:family"), QStringLiteral("text"));
+            containers.at(0).appendChild(textStyle);
+        }
+        auto font = properties(document, textStyle, QStringLiteral("text-properties"));
+        font.setAttributeNS(Style, QStringLiteral("style:font-name"), QStringLiteral("MDGUIBodyFont"));
+        font.setAttributeNS(Style, QStringLiteral("style:font-name-asian"), QStringLiteral("MDGUIBodyFont"));
+        font.setAttributeNS(Style, QStringLiteral("style:font-name-complex"), QStringLiteral("MDGUIBodyFont"));
+        const QString size = QString::number(text.sizePt, 'f', 3) + QStringLiteral("pt");
+        font.setAttributeNS(Fo, QStringLiteral("fo:font-size"), size);
+        font.setAttributeNS(Style, QStringLiteral("style:font-size-asian"), size);
+        font.setAttributeNS(Style, QStringLiteral("style:font-size-complex"), size);
+    }
     const QByteArray replacement = document.toByteArray(-1);
     if (replacement.size() > maximumStyles || !validateXml(replacement, -1, cancelled) || cancelled()) {
         return unsupported();
@@ -313,12 +376,15 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
     return {};
 }
 
-OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph)
-    : m_path(std::move(path)), m_page(page), m_paragraph(paragraph), m_figures(figures)
+OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph,
+                             OdtTextOptions text, int expectedTextSpans)
+    : m_path(std::move(path)), m_page(page), m_paragraph(paragraph), m_text(std::move(text)),
+      m_expectedTextSpans(expectedTextSpans), m_figures(figures)
 {
 }
 
 void OdtStyleWorker::run()
 {
-    error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); }, m_paragraph);
+    error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); },
+                             m_paragraph, m_text, m_expectedTextSpans);
 }

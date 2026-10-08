@@ -166,6 +166,11 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         return false;
     }
     const bool epubParagraphs = format == Format::Epub && options.paragraph.enabled;
+    if (!options.odtText.isValid(error)) { return false; }
+    if (options.odtText.enabled && format != Format::Odt) {
+        errorText(error, tr("Профиль шрифта обычных абзацев поддерживается только ODT."));
+        return false;
+    }
     if (options.paragraph.enabled && format != Format::Html && format != Format::Odt
         && format != Format::Epub && !latexParagraphs) {
         errorText(error, tr("Параметры абзаца поддерживаются для HTML, ODT, EPUB и PDF/XeLaTeX, но не этого движка/формата."));
@@ -317,6 +322,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         // Classify original paragraphs before diagram_figures inserts TeX blocks.
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
+    if (format == Format::Odt && options.odtText.enabled) {
+        const QString path = m_temporary->filePath(QStringLiteral("odt_text.lua"));
+        QFile resource(QStringLiteral(":/export/odt_text.lua"));
+        QSaveFile file(path);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить шрифт ODT."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать фильтр шрифта ODT."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + path);
+    }
     if (format == Format::Odt && options.paragraph.enabled) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("odt_paragraphs.lua"));
         QFile resource(QStringLiteral(":/export/odt_paragraphs.lua"));
@@ -449,6 +471,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_isOdt = format == Format::Odt;
     m_page = options.page;
     m_paragraph = options.paragraph;
+    m_odtText = options.odtText;
     m_figures = 0;
     if (format == Format::Pdf || format == Format::Odt) {
         const QSizeF area = options.page.contentSizeMm();
@@ -572,7 +595,20 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
     } else if (status != QProcess::NormalExit || exitCode != 0) {
         complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
     } else if (m_isOdt) {
-        m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures, m_paragraph);
+        int spans = -1;
+        if (m_odtText.enabled) {
+            QFile count(m_temporary->filePath(QStringLiteral("odt-text-count.txt")));
+            const QByteArray bytes = count.open(QIODevice::ReadOnly) ? count.read(32) : QByteArray();
+            static const QRegularExpression integer(QStringLiteral("\\A(?:0|[1-9][0-9]{0,5})\\z"));
+            if (!integer.match(QString::fromLatin1(bytes)).hasMatch()
+                || bytes.toInt() > 100000 || !count.atEnd()) {
+                complete(false, tr("ODT: конвертер не подтвердил применение шрифтового профиля."));
+                return;
+            }
+            spans = bytes.toInt();
+        }
+        m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures, m_paragraph,
+                                                     m_odtText, spans);
         connect(m_odtStyles.get(), &QThread::finished, this, [this] {
             if (m_cancelled || !m_odtStyles->error.isEmpty()) {
                 complete(false, m_cancelled ? tr("Экспорт отменён.") : m_odtStyles->error);

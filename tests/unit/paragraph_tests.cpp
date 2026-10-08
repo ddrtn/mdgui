@@ -287,7 +287,7 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
         auto* formats = dialog->findChild<QComboBox*>(QStringLiteral("exportFormat"));
         // QWidget subclasses without Q_OBJECT cannot be used with findChild<T*>.
         // Locate the panel through its tab, whose order is part of this UI contract.
-        if (tabs && tabs->count() == 4 && formats) {
+        if (tabs && tabs->count() == 5 && formats) {
             auto* panel = static_cast<ExportParagraphWidget*>(tabs->widget(2));
             auto* enabled = panel->findChild<QCheckBox*>(QStringLiteral("exportParagraphEnabled"));
             auto* alignment = panel->findChild<QComboBox*>(QStringLiteral("exportParagraphAlignment"));
@@ -850,7 +850,7 @@ void ParagraphTests::profileFromDialog()
             QMetaObject::invokeMethod(file, "accept", Qt::QueuedConnection);
         } else if (auto* dialog = window.findChild<QDialog*>(QStringLiteral("exportOptions"))) {
             auto* tabs = dialog->findChild<QTabWidget*>(QStringLiteral("exportTabs"));
-            if (!tabs || tabs->count() != 4) { dialog->reject(); return; }
+            if (!tabs || tabs->count() != 5) { dialog->reject(); return; }
             auto* panel = static_cast<ExportParagraphWidget*>(tabs->widget(2));
             ParagraphOptions paragraph;
             paragraph.enabled = true;
