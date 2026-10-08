@@ -5,6 +5,7 @@
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
 #include "export/diagram_pages.h"
+#include "export/odt_styles.h"
 #include "document/markdown_fences.h"
 #include "preview/mermaid_renderer.h"
 
@@ -40,6 +41,10 @@
 #include <QTabWidget>
 #include <QXmlStreamReader>
 #include <QSvgRenderer>
+#include <QUrl>
+#include <QDomDocument>
+#include <zip.h>
+#include <algorithm>
 #include <limits>
 
 namespace {
@@ -88,6 +93,72 @@ QByteArray runTool(const QString& command, const QStringList& arguments)
     }
     return process.readAllStandardOutput();
 }
+
+QByteArray zipEntry(const QString& path, const char* name)
+{
+    int error = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_RDONLY, &error);
+    if (!archive) { return {}; }
+    const auto closeArchive = qScopeGuard([archive] { zip_discard(archive); });
+    zip_stat_t info;
+    if (zip_stat(archive, name, 0, &info) != 0 || info.size > 20 * 1024 * 1024) { return {}; }
+    zip_file_t* file = zip_fopen(archive, name, 0);
+    if (!file) { return {}; }
+    const auto closeFile = qScopeGuard([file] { zip_fclose(file); });
+    QByteArray result(static_cast<qsizetype>(info.size), '\0');
+    if (zip_fread(file, result.data(), info.size) != static_cast<zip_int64_t>(info.size)) { return {}; }
+    return result;
+}
+
+const QByteArray odtStyles = QByteArrayLiteral(
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
+    "<office:document-styles xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+    "xmlns:style=\"urn:oasis:names:tc:opendocument:xmlns:style:1.0\" "
+    "xmlns:fo=\"urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0\">"
+    "<office:styles><style:style style:name=\"Standard\" style:family=\"paragraph\">"
+    "<style:text-properties fo:font-size=\"14pt\"/></style:style></office:styles>"
+    "<office:automatic-styles><style:page-layout style:name=\"Mpm1\">"
+    "<style:page-layout-properties fo:page-width=\"8.5in\" fo:page-height=\"11in\"/>"
+    "</style:page-layout></office:automatic-styles></office:document-styles>");
+const QByteArray odtContent = QByteArrayLiteral(
+    "<office:document-content xmlns:office=\"urn:oasis:names:tc:opendocument:xmlns:office:1.0\" "
+    "xmlns:text=\"urn:oasis:names:tc:opendocument:xmlns:text:1.0\">"
+    "<office:body><office:text><text:p>Original body</text:p></office:text>"
+    "</office:body></office:document-content>");
+
+bool parseDom(QDomDocument& document, const QByteArray& bytes)
+{
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    return static_cast<bool>(document.setContent(bytes, QDomDocument::ParseOption::UseNamespaceProcessing));
+#else
+    return document.setContent(bytes, true);
+#endif
+}
+
+bool createOdt(const QString& path, const QByteArray& styles, const QByteArray& content)
+{
+    int error = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_CREATE | ZIP_EXCL, &error);
+    if (!archive) { return false; }
+    const auto close = qScopeGuard([&] { if (archive) { zip_discard(archive); } });
+    const QByteArray mime = QByteArrayLiteral("application/vnd.oasis.opendocument.text");
+    const QByteArray sentinel = QByteArrayLiteral("Untouched resource bytes");
+    for (const auto& entry : {qMakePair("mimetype", mime), qMakePair("styles.xml", styles),
+                             qMakePair("content.xml", content), qMakePair("Pictures/test.bin", sentinel)}) {
+        zip_source_t* source = zip_source_buffer(archive, entry.second.constData(),
+                                                static_cast<zip_uint64_t>(entry.second.size()), 0);
+        if (!source) { return false; }
+        if (zip_file_add(archive, entry.first, source, 0) < 0) {
+            zip_source_free(source);
+            return false;
+        }
+    }
+    if (zip_set_file_compression(archive, 0, ZIP_CM_STORE, 0) != 0 || zip_close(archive) != 0) {
+        return false;
+    }
+    archive = nullptr;
+    return true;
+}
 } // namespace
 
 class ExportTests : public QObject {
@@ -104,6 +175,17 @@ private slots:
     void realPdfDiagramSize();
     void diagramHeightConstraint();
     void diagramPageGeometry();
+    void fragmentPositions();
+    void diagramFigureFilter();
+    void realPdfFigureCaptions();
+    void figureHeightGuard();
+    void odtPageStyles_data();
+    void odtPageStyles();
+    void odtFailureCases_data();
+    void odtFailureCases();
+    void realOdtFragments_data();
+    void realOdtFragments();
+    void odtFinalizationPreservesTarget();
     void paginatedPreparation();
     void paginationFailurePreservesTarget();
     void realA4Fragments();
@@ -194,6 +276,11 @@ void ExportTests::pdfArguments()
     QVERIFY(args.contains(typst ? QStringLiteral("--variable=codefont:DejaVu Sans Mono")
                                : QStringLiteral("--variable=monofont:DejaVu Sans Mono")));
     QVERIFY(!args.contains(QStringLiteral("--to=pdf")));
+    const auto filters = std::count_if(args.cbegin(), args.cend(), [](const QJsonValue& value) {
+        return value.toString().startsWith(QStringLiteral("--lua-filter="));
+    });
+    QCOMPARE(filters, typst ? 0 : 1);
+    QVERIFY(args.contains(QStringLiteral("--from=gfm"))); // No raw TeX reader extension.
 }
 
 void ExportTests::pdfFontValidation()
@@ -297,6 +384,8 @@ void ExportTests::pageValidation()
         QVERIFY(!service.isBusy());
         QVERIFY(started.isEmpty());
         QVERIFY(temporaryExports(dir.path()).isEmpty());
+        QVERIFY(!service.start("source", {}, dir.filePath("invalid.odt"),
+                               ExportService::Format::Odt, options, &error));
     }
     QVERIFY(QFile::link(helper, dir.filePath(QStringLiteral("typst"))));
     ExportService typst(nullptr, helper, dir.filePath(QStringLiteral("typst")));
@@ -466,6 +555,409 @@ void ExportTests::diagramPageGeometry()
     QVERIFY(!DiagramPages::prepare(tiny, 160, 227).error.isEmpty());
 }
 
+void ExportTests::fragmentPositions()
+{
+    const QRectF canvas(10, -30, 200, 100);
+    QCOMPARE(DiagramPages::positionDescription(canvas, canvas), QStringLiteral("X 0–100%, Y 0–100%"));
+    QCOMPARE(DiagramPages::positionDescription(canvas, QRectF(10, -30, 100, 100)),
+             QStringLiteral("X 0–50%, Y 0–100%; продолжение: справа"));
+    QCOMPARE(DiagramPages::positionDescription(canvas, QRectF(110, -30, 100, 100)),
+             QStringLiteral("X 50–100%, Y 0–100%; продолжение: слева"));
+    QCOMPARE(DiagramPages::positionDescription(canvas, QRectF(60, -5, 100, 50)),
+             QStringLiteral("X 25–75%, Y 25–75%; продолжение: слева, справа, сверху, снизу"));
+    QVERIFY(DiagramPages::positionDescription(canvas, QRectF(0, 0, 100, 50)).isEmpty());
+    QVERIFY(DiagramPages::positionDescription({}, canvas).isEmpty());
+    QVERIFY(DiagramPages::positionDescription(canvas,
+        QRectF(std::numeric_limits<double>::quiet_NaN(), 0, 100, 50)).isEmpty());
+}
+
+void ExportTests::diagramFigureFilter()
+{
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    if (pandoc.isEmpty()) {
+        QSKIP("Pandoc is required");
+    }
+    ExportService initializeResources;
+    QFile resource(QStringLiteral(":/export/diagram_figures.lua"));
+    QVERIFY(resource.open(QIODevice::ReadOnly));
+    QTemporaryDir root;
+    const QString directory = root.filePath(QStringLiteral("Задание ' с пробелами"));
+    QVERIFY(QDir().mkpath(directory));
+    const QString filter = QDir(directory).filePath(QStringLiteral("diagram_figures.lua"));
+    const QString manifest = QDir(directory).filePath(QStringLiteral("diagram-figures.tsv"));
+    QVERIFY(writeBytes(filter, resource.readAll()));
+    const QString source = QStringLiteral("```mermaid\nA\n```\n\n"
+        "> ```mermaid\n> B\n> ```\n\n- ```mermaid\n  C\n  ```\n\n"
+        "![Ordinary](ordinary.png)\n\n*Ordinary caption*\n\n\\input{UNTRUSTED}\n");
+    ExportPreparation worker(source, directory, false, QStringLiteral(MDGUI_FAKE_MERMAID), {});
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(awaitResult(finished));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QVERIFY(writeBytes(manifest, worker.result.figureManifest));
+    QCOMPARE(worker.result.figureManifest.count('\n'), 3);
+    const auto convert = [&](const QString& markdown = QString()) {
+        QProcess process;
+        process.start(pandoc, {QStringLiteral("--from=gfm"), QStringLiteral("--to=latex"),
+                              QStringLiteral("--lua-filter=") + filter});
+        if (!process.waitForStarted(5000)) {
+            return QPair<int, QByteArray>(-1, process.errorString().toUtf8());
+        }
+        process.write((markdown.isNull() ? worker.result.markdown : markdown).toUtf8());
+        process.closeWriteChannel();
+        if (!process.waitForFinished(15000)) {
+            return QPair<int, QByteArray>(-1, process.errorString().toUtf8());
+        }
+        return QPair<int, QByteArray>(process.exitCode(), process.readAllStandardOutput()
+                                                            + process.readAllStandardError());
+    };
+    const auto latex = convert();
+    QVERIFY2(latex.first == 0, latex.second.constData());
+    QCOMPARE(latex.second.count("\\begin{minipage}{\\linewidth}"), 3);
+    QCOMPARE(latex.second.count("\\end{minipage}"), 3);
+    QCOMPARE(latex.second.count("\\PackageError{mdgui}"), 3);
+    QVERIFY(latex.second.contains("ordinary.png"));
+    QVERIFY(latex.second.contains("Ordinary caption"));
+    QVERIFY(!latex.second.contains("\\input{UNTRUSTED}"));
+    QVERIFY(latex.second.contains("UNTRUSTED")); // Escaped ordinary text, never raw TeX.
+    QVERIFY(writeBytes(manifest, {}));
+    const auto noDiagrams = convert(QStringLiteral("# No diagrams\n"));
+    QVERIFY2(noDiagrams.first == 0, noDiagrams.second.constData());
+    QCOMPARE(noDiagrams.second.count("\\begin{minipage}{\\linewidth}"), 0);
+    QByteArray corrupt = worker.result.figureManifest;
+    corrupt.replace(QStringLiteral("Диаграмма Mermaid 1").toUtf8(), QByteArrayLiteral("Wrong caption"));
+    QVERIFY(writeBytes(manifest, corrupt));
+    const auto failed = convert();
+    QVERIFY(failed.first != 0);
+    QVERIFY(failed.second.contains("caption is missing or changed"));
+    QVERIFY(writeBytes(manifest, worker.result.figureManifest + worker.result.figureManifest));
+    QVERIFY(convert().first != 0);
+}
+
+void ExportTests::realPdfFigureCaptions()
+{
+    const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    const QString pdfimages = QStandardPaths::findExecutable(QStringLiteral("pdfimages"));
+    const QString pdftotext = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));
+    if (xelatex.isEmpty() || pandoc.isEmpty() || pdfimages.isEmpty() || pdftotext.isEmpty()) {
+        QSKIP("XeLaTeX, Pandoc and Poppler are required");
+    }
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", original); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir root;
+    const QString directory = root.filePath(QStringLiteral("Русский каталог с пробелами"));
+    QVERIFY(QDir().mkpath(directory));
+    const QString target = QDir(directory).filePath(QStringLiteral("Подписи.pdf"));
+    const QString sourcePath = QDir(directory).filePath(QStringLiteral("Исходник.md"));
+    const QString source = QStringLiteral("Boundary marker paragraph.\n\n").repeated(28)
+        + QStringLiteral("```mermaid\nWIDE\n```\n\n")
+        + QStringLiteral("Another boundary marker.\n\n").repeated(25)
+        + QStringLiteral("```mermaid\nTALL\n```\n\nAfterFigures\n");
+    QVERIFY(writeBytes(sourcePath, source.toUtf8()));
+    ExportService service(nullptr, pandoc, xelatex);
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Pdf));
+    QVERIFY(awaitResult(finished, 120000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const QString artifact = qEnvironmentVariable("MDGUI_CAPTION_PDF");
+    if (!artifact.isEmpty()) {
+        QVERIFY(QFile::copy(target, artifact));
+    }
+    const QString listing = QString::fromUtf8(runTool(pdfimages, {QStringLiteral("-list"), target}));
+    const QRegularExpression row(QStringLiteral("^\\s*(\\d+)\\s+\\d+\\s+image\\s"),
+                                 QRegularExpression::MultilineOption);
+    auto images = row.globalMatch(listing);
+    QList<int> imagePages;
+    while (images.hasNext()) {
+        imagePages.append(images.next().captured(1).toInt());
+    }
+    QVERIFY2(imagePages.size() == 7, qPrintable(listing));
+    QList<int> captionPages;
+    int page = 0;
+    QXmlStreamReader xml(runTool(pdftotext, {QStringLiteral("-bbox"), target, QStringLiteral("-")}));
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == QStringLiteral("page")) {
+            ++page;
+        } else if (xml.isStartElement() && xml.name() == QStringLiteral("word")
+                   && xml.readElementText() == QStringLiteral("Диаграмма")) {
+            captionPages.append(page);
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QCOMPARE(captionPages, imagePages);
+    QVERIFY(imagePages.last() > imagePages.first()); // Exercise real page boundaries.
+    QCOMPARE(readBytes(sourcePath), source.toUtf8());
+    const QByteArray text = runTool(pdftotext, {target, QStringLiteral("-")});
+    QVERIFY(text.contains(QStringLiteral("продолжение").toUtf8()));
+    QVERIFY(text.contains("AfterFigures"));
+    QVERIFY(!text.contains(".mdgui-export-"));
+    QVERIFY(temporaryExports(directory).isEmpty());
+}
+
+void ExportTests::figureHeightGuard()
+{
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    const QString xelatex = QStandardPaths::findExecutable(QStringLiteral("xelatex"));
+    if (pandoc.isEmpty() || xelatex.isEmpty()) {
+        QSKIP("Pandoc and XeLaTeX are required");
+    }
+    ExportService initializeResources;
+    QFile resource(QStringLiteral(":/export/diagram_figures.lua"));
+    QVERIFY(resource.open(QIODevice::ReadOnly));
+    QTemporaryDir dir;
+    const QString filter = dir.filePath(QStringLiteral("diagram_figures.lua"));
+    QVERIFY(writeBytes(filter, resource.readAll()));
+    const QString imagePath = dir.filePath(QStringLiteral("image.png"));
+    QImage image(100, 50, QImage::Format_RGB32);
+    image.fill(Qt::green);
+    QVERIFY(image.save(imagePath));
+    const QString caption = QStringLiteral("Very long caption ").repeated(300).trimmed();
+    const QString url = QString::fromUtf8(QUrl::fromLocalFile(imagePath).toEncoded());
+    QVERIFY(writeBytes(dir.filePath(QStringLiteral("diagram-figures.tsv")),
+                       (url + QLatin1Char('\t') + caption + QLatin1Char('\n')).toUtf8()));
+    QProcess process;
+    process.setProcessChannelMode(QProcess::MergedChannels);
+    process.start(pandoc, {QStringLiteral("--from=gfm"), QStringLiteral("--standalone"),
+        QStringLiteral("--verbose"),
+        QStringLiteral("--lua-filter=") + filter, QStringLiteral("--pdf-engine=") + xelatex,
+        QStringLiteral("--pdf-engine-opt=-halt-on-error"),
+        QStringLiteral("--output=") + dir.filePath(QStringLiteral("too-tall.pdf")),
+        QStringLiteral("--variable=geometry:paperwidth=100mm,paperheight=100mm,margin=10mm")});
+    QVERIFY(process.waitForStarted(5000));
+    process.write(QStringLiteral("![Image](<%1>)\n\n*%2*\n").arg(url, caption).toUtf8());
+    process.closeWriteChannel();
+    const bool complete = process.waitForFinished(60000);
+    const QByteArray log = process.readAll();
+    QVERIFY2(complete, log.left(12000).constData());
+    QVERIFY2(process.exitCode() != 0, log.constData());
+    QVERIFY2(log.contains("Diagram with caption exceeds"), log.constData());
+}
+
+void ExportTests::odtPageStyles_data()
+{
+    QTest::addColumn<int>("profile");
+    QTest::newRow("A4-portrait-default") << 0;
+    QTest::newRow("A5-asymmetric-margins") << 1;
+    QTest::newRow("custom-landscape") << 2;
+}
+
+void ExportTests::odtPageStyles()
+{
+    QFETCH(int, profile);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("Стили ' с пробелами.odt"));
+    QVERIFY(createOdt(path, odtStyles, odtContent));
+    PageOptions page;
+    if (profile == 1) {
+        page.paper = PageOptions::Paper::A5;
+        page.leftMm = 12;
+        page.rightMm = 18;
+        page.topMm = 20;
+        page.bottomMm = 23;
+    } else if (profile == 2) {
+        page.paper = PageOptions::Paper::Custom;
+        page.widthMm = 180;
+        page.heightMm = 260;
+        page.landscape = true;
+    }
+    const auto unchanged = zipEntry(path, "Pictures/test.bin");
+    QVERIFY(OdtStyles::apply(path, page, 0, [] { return false; }).isEmpty());
+    const QByteArray styles = zipEntry(path, "styles.xml");
+    QDomDocument xml;
+    QVERIFY(parseDom(xml, styles));
+    const QString style = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+    const QString fo = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
+    const auto layout = xml.elementsByTagNameNS(style, QStringLiteral("page-layout-properties")).at(0).toElement();
+    const auto mm = [](double value) { return QString::number(value, 'f', 3) + QStringLiteral("mm"); };
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("page-width")), mm(page.sizeMm().width()));
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("page-height")), mm(page.sizeMm().height()));
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("margin-left")), mm(page.leftMm));
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("margin-right")), mm(page.rightMm));
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("margin-top")), mm(page.topMm));
+    QCOMPARE(layout.attributeNS(fo, QStringLiteral("margin-bottom")), mm(page.bottomMm));
+    QCOMPARE(layout.attributeNS(style, QStringLiteral("print-orientation")),
+             page.landscape ? QStringLiteral("landscape") : QStringLiteral("portrait"));
+    QVERIFY(styles.contains("14pt")); // Ordinary text styles remain untouched.
+    QCOMPARE(zipEntry(path, "content.xml"), odtContent);
+    QCOMPARE(zipEntry(path, "Pictures/test.bin"), unchanged);
+    QCOMPARE(zipEntry(path, "mimetype"), QByteArrayLiteral("application/vnd.oasis.opendocument.text"));
+    QVERIFY(OdtStyles::apply(path, page, 0, [] { return false; }).isEmpty());
+    QCOMPARE(zipEntry(path, "styles.xml"), styles); // Idempotent namespace-aware rewrite.
+}
+
+void ExportTests::odtFailureCases_data()
+{
+    QTest::addColumn<int>("failure");
+    const QStringList names = {"not-ZIP", "oversized-styles", "DTD", "malformed-XML",
+        "missing-page-style", "multiple-page-styles", "missing-figure-paragraphs",
+        "cancelled", "invalid-page", "excessive-depth", "cancelled-during-XML", "wrong-root"};
+    for (int index = 0; index < names.size(); ++index) {
+        QTest::newRow(qPrintable(names.at(index))) << index;
+    }
+}
+
+void ExportTests::odtFailureCases()
+{
+    QFETCH(int, failure);
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("broken.odt"));
+    QByteArray styles = odtStyles, content = odtContent;
+    PageOptions page;
+    int figures = 0;
+    switch (failure) {
+    case 1: styles = QByteArray(1024 * 1024 + 1, ' '); break;
+    case 2: styles.prepend("<!DOCTYPE office:document-styles [<!ENTITY unsafe 'no'>]>"); break;
+    case 3: content = "<broken>"; break;
+    case 4: styles.replace("style:page-layout-properties", "style:unknown"); break;
+    case 5: styles.replace("</style:page-layout>",
+        "<style:page-layout-properties/></style:page-layout>"); break;
+    case 6: figures = 1; break;
+    case 8: page.leftMm = 100; page.rightMm = 100; break;
+    case 9: content.replace("Original body", QByteArray("<a>").repeated(130)
+        + QByteArray("</a>").repeated(130)); break;
+    case 10: content.replace("Original body", QByteArray("<n/>").repeated(4000)); break;
+    case 11: content = "<root/>"; break;
+    }
+    if (failure == 0) { QVERIFY(writeBytes(path, "not a ZIP")); }
+    else { QVERIFY(createOdt(path, styles, content)); }
+    const QByteArray original = readBytes(path);
+    int cancellationChecks = 0;
+    const auto cancel = [&] {
+        return failure == 7 || (failure == 10 && ++cancellationChecks >= 8);
+    };
+    QVERIFY(!OdtStyles::apply(path, page, figures, cancel).isEmpty());
+    QCOMPARE(readBytes(path), original);
+}
+
+void ExportTests::realOdtFragments_data()
+{
+    QTest::addColumn<bool>("paginate");
+    QTest::newRow("readable-fragments") << true;
+    QTest::newRow("explicit-warning-no-fragments") << false;
+}
+
+void ExportTests::realOdtFragments()
+{
+    QFETCH(bool, paginate);
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererPresent = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (rendererPresent) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString target = dir.filePath(QStringLiteral("Схемы ' с пробелами #%.odt"));
+    const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
+    QImage ordinary(24, 24, QImage::Format_RGB32);
+    ordinary.fill(Qt::blue);
+    QVERIFY(ordinary.save(dir.filePath(QStringLiteral("ordinary.png"))));
+    const QString source = QStringLiteral("# Body\n\n![Ordinary](ordinary.png)\n\n"
+        "```mermaid\nWIDE\n```\n\n```mermaid\nTALL\n```\n\n"
+        "> ```mermaid\n> A\n> ```\n\n- ```mermaid\n  B\n  ```\n\nAfterFigures\n");
+    QVERIFY(writeBytes(sourcePath, source.toUtf8()));
+    ExportOptions options;
+    options.diagrams.overflow = paginate ? DiagramOptions::OverflowPolicy::Automatic
+                                        : DiagramOptions::OverflowPolicy::Warn;
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Odt, options));
+    QVERIFY(awaitResult(finished, 30000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QCOMPARE(service.warnings().size(), paginate ? 0 : 2);
+    QDomDocument content, styles;
+    QVERIFY(parseDom(content, zipEntry(target, "content.xml")));
+    QVERIFY(parseDom(styles, zipEntry(target, "styles.xml")));
+    const QString textNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:text:1.0");
+    const QString drawNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:drawing:1.0");
+    const QString svgNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0");
+    const QString xlinkNs = QStringLiteral("http://www.w3.org/1999/xlink");
+    const QString styleNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+    const QString foNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
+    const int expected = paginate ? 9 : 4;
+    QCOMPARE(content.elementsByTagNameNS(drawNs, QStringLiteral("frame")).size(), expected + 1);
+    int figures = 0, captions = 0;
+    const auto paragraphs = content.elementsByTagNameNS(textNs, QStringLiteral("p"));
+    for (int index = 0; index < paragraphs.size(); ++index) {
+        const auto paragraph = paragraphs.at(index).toElement();
+        const QString name = paragraph.attributeNS(textNs, QStringLiteral("style-name"));
+        if (name == QStringLiteral("MDGUIDiagramCaption")) { ++captions; }
+        if (name != QStringLiteral("MDGUIDiagramImage")) { continue; }
+        ++figures;
+        const auto frame = paragraph.elementsByTagNameNS(drawNs, QStringLiteral("frame")).at(0).toElement();
+        QString width = frame.attributeNS(svgNs, QStringLiteral("width"));
+        QVERIFY(width.endsWith(QStringLiteral("pt")));
+        width.chop(2);
+        const double widthPt = width.toDouble();
+        QVERIFY(widthPt > 0 && widthPt / 72 * 25.4 <= 160.1);
+        const auto image = frame.elementsByTagNameNS(drawNs, QStringLiteral("image")).at(0).toElement();
+        const QByteArray nameBytes = image.attributeNS(xlinkNs, QStringLiteral("href")).toUtf8();
+        const auto raster = QImage::fromData(zipEntry(target, nameBytes.constData()));
+        QVERIFY(!raster.isNull());
+        QVERIFY(qAbs(raster.width() / widthPt * 72 - 150) < 0.1); // No additional shrink.
+    }
+    QCOMPARE(figures, expected);
+    QCOMPARE(captions, expected);
+    const auto namedStyles = styles.elementsByTagNameNS(styleNs, QStringLiteral("style"));
+    int boundStyles = 0;
+    for (int index = 0; index < namedStyles.size(); ++index) {
+        const auto style = namedStyles.at(index).toElement();
+        const QString name = style.attributeNS(styleNs, QStringLiteral("name"));
+        if (name == QStringLiteral("MDGUIDiagramImage") || name == QStringLiteral("MDGUIDiagramCaption")) {
+            ++boundStyles;
+            const auto paragraph = style.elementsByTagNameNS(styleNs, QStringLiteral("paragraph-properties")).at(0).toElement();
+            QCOMPARE(paragraph.attributeNS(foNs, QStringLiteral("keep-together")), QStringLiteral("always"));
+            QCOMPARE(paragraph.attributeNS(foNs, QStringLiteral("keep-with-next")),
+                     name.endsWith(QStringLiteral("Image")) ? QStringLiteral("always") : QStringLiteral("auto"));
+        }
+    }
+    QCOMPARE(boundStyles, 2);
+    const auto page = styles.elementsByTagNameNS(styleNs, QStringLiteral("page-layout-properties")).at(0).toElement();
+    QCOMPARE(page.attributeNS(foNs, QStringLiteral("page-width")), QStringLiteral("210.000mm"));
+    QCOMPARE(page.attributeNS(foNs, QStringLiteral("page-height")), QStringLiteral("297.000mm"));
+    QVERIFY(content.toByteArray().contains("AfterFigures"));
+    QCOMPARE(readBytes(sourcePath), source.toUtf8());
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::odtFinalizationPreservesTarget()
+{
+    QTemporaryDir dir;
+    const QString target = dir.filePath(QStringLiteral("result.odt"));
+    const QByteArray previous("previous result");
+    QVERIFY(writeBytes(target, previous));
+    ExportOptions options;
+    options.overwrite = true;
+    ExportService service(nullptr, QString::fromUtf8(MDGUI_FAKE_CONVERTER));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start("# Bad converter output", {}, target, ExportService::Format::Odt, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY(!finished.first().at(0).toBool());
+    QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("ZIP/XML")));
+    QCOMPARE(readBytes(target), previous);
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+    finished.clear();
+    connect(&service, &ExportService::progress, &service, [&service](const QString& stage) {
+        if (stage == QStringLiteral("Оформление ODT…")) { service.cancel(); }
+    });
+    QVERIFY(service.start("# Cancel formatting", {}, target, ExportService::Format::Odt, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY(!finished.first().at(0).toBool());
+    QVERIFY(service.wasCancelled());
+    QCOMPARE(readBytes(target), previous);
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
 void ExportTests::paginatedPreparation()
 {
     QTemporaryDir dir;
@@ -485,6 +977,9 @@ void ExportTests::paginatedPreparation()
     QVERIFY(worker.result.markdown.endsWith(QStringLiteral("After\n")));
     QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 3/3")));
     QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 2/2")));
+    QVERIFY(worker.result.markdown.contains(QStringLiteral("X 0–63%, Y 0–100%; продолжение: справа")));
+    QVERIFY(worker.result.markdown.contains(QStringLiteral("X 0–100%, Y 0–70%; продолжение: снизу")));
+    QCOMPARE(worker.result.figureManifest.count('\n'), 7);
     QCOMPARE(QDir(dir.path()).entryList({QStringLiteral("*.png")}, QDir::Files).size(), 7);
     const QImage wide(dir.filePath(QStringLiteral("mermaid-1-part-1.png")));
     const QImage tallFirst(dir.filePath(QStringLiteral("mermaid-2-part-1.png")));
@@ -712,8 +1207,10 @@ void ExportTests::successfulExportWarningVisible()
     responder.start();
     QSignalSpy finished(window.exportService(), &ExportService::finished);
     const QString target = directory.filePath(QStringLiteral("wide.odt"));
+    ExportOptions options;
+    options.diagrams.overflow = DiagramOptions::OverflowPolicy::Warn;
     QVERIFY(window.exportService()->start(QStringLiteral("```mermaid\nWIDE\n```\n"),
-        {}, target, ExportService::Format::Odt));
+        {}, target, ExportService::Format::Odt, options));
     QVERIFY(awaitResult(finished));
     QVERIFY(finished.first().at(0).toBool());
     QVERIFY(inspected);
@@ -1035,6 +1532,9 @@ void ExportTests::optionsDialog()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
                     && page && !page->isEnabled() && tabs && tabs->count() == 3;
         if (inspected) {
+            formats->setCurrentIndex(1); // ODT supports page and diagram settings too.
+            auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
+            inspected &= page->isEnabled() && paginate && paginate->isEnabled() && !font->isEnabled();
             formats->setCurrentIndex(0);
             inspected = font->isEnabled() && monoFont->isEnabled();
             if (QFileInfo(window.exportService()->pdfEngine()).baseName() != QStringLiteral("typst")) {
@@ -1192,10 +1692,12 @@ void ExportTests::realFormats()
     QVERIFY(dir.isValid());
     QImage image(24, 24, QImage::Format_RGB32);
     image.fill(Qt::blue);
-    QVERIFY(image.save(dir.filePath(QStringLiteral("image.png"))));
-    const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
+    const QString directory = dir.filePath(QStringLiteral("Экспорт ' с пробелами #%"));
+    QVERIFY(QDir().mkpath(directory));
+    QVERIFY(image.save(QDir(directory).filePath(QStringLiteral("image.png"))));
+    const QString sourcePath = QDir(directory).filePath(QStringLiteral("source.md"));
     QVERIFY(writeBytes(sourcePath, "# Original on disk\n"));
-    const QString target = dir.filePath(QStringLiteral("result.") + ExportService::extension(format));
+    const QString target = QDir(directory).filePath(QStringLiteral("result.") + ExportService::extension(format));
     const QString source = QStringLiteral("# Русский документ\n\nSnapshotMarker Несохранённый текст.\n\n"
         "**Жирный** и *курсив*.\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n"
         "- [x] Задача\n\n![Изображение](image.png)\n\n```cpp\n"
@@ -1216,6 +1718,7 @@ void ExportTests::realFormats()
     QVERIFY(bytes.size() > 100);
     QCOMPARE(readBytes(sourcePath), QByteArray("# Original on disk\n"));
     QVERIFY(temporaryExports(dir.path()).isEmpty());
+    QVERIFY(temporaryExports(directory).isEmpty());
     if (format == ExportService::Format::Pdf) {
         QVERIFY(bytes.startsWith("%PDF-"));
         const QString tool = QStandardPaths::findExecutable(QStringLiteral("pdftotext"));

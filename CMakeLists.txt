@@ -13,7 +13,9 @@ set(CMAKE_AUTORCC ON)
 # AUTOMOC has its own process pool; keep it serial on the Atom host too.
 set(CMAKE_AUTOGEN_PARALLEL 1)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Xml)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.6)
 include(CTest)
 include(GNUInstallDirs)
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
@@ -21,6 +23,7 @@ set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
 
 add_library(mdgui_core STATIC
     assets/actions.qrc
+    assets/export_filters.qrc
     src/app/action_icons.cpp
     src/app/action_icons.h
     src/app/export_page_widget.cpp
@@ -43,6 +46,8 @@ add_library(mdgui_core STATIC
     src/export/export_preparation.h
     src/export/page_options.cpp
     src/export/page_options.h
+    src/export/odt_styles.cpp
+    src/export/odt_styles.h
     src/export/diagram_pages.cpp
     src/export/diagram_pages.h
     src/preview/markdown_preview.cpp
@@ -67,7 +72,8 @@ add_library(mdgui_core STATIC
     src/workspace/workspace_controller.h
 )
 target_include_directories(mdgui_core PUBLIC src)
-target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg)
+target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
+    PkgConfig::LIBZIP)
 file(RELATIVE_PATH mdgui_mermaid_relative "${CMAKE_INSTALL_FULL_BINDIR}"
     "${CMAKE_INSTALL_FULL_LIBEXECDIR}/mdgui/mmdr")
 set_source_files_properties(src/preview/mermaid_renderer.cpp PROPERTIES
@@ -89,7 +95,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
     CONTENT "${mdgui_installed_readme}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
-install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md
+install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -179,7 +185,7 @@ if(BUILD_TESTING)
         RUN_SERIAL TRUE)
     set_tests_properties(mdgui_export_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
-        TIMEOUT 180
+        TIMEOUT 240
         RUN_SERIAL TRUE)
     set_tests_properties(mdgui_preview_tests PROPERTIES TIMEOUT 120)
     set_tests_properties(mdgui_launch_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)

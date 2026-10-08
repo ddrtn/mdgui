@@ -94,6 +94,7 @@ void ExportPreparation::run()
         }
         QString path;
         QStringList parts;
+        QStringList positions;
         if (diagram.error.isEmpty() && !diagram.svg.isEmpty()) {
             QSvgRenderer svg(diagram.svg);
             const QSizeF natural = svg.viewBoxF().size();
@@ -145,6 +146,7 @@ void ExportPreparation::run()
                                 break;
                             }
                             parts.append(part);
+                            positions.append(DiagramPages::positionDescription(svg.viewBoxF(), region));
                         }
                     }
                 }
@@ -167,18 +169,29 @@ void ExportPreparation::run()
             result.warnings.append(error);
             continue;
         }
+        const QString overviewCaption = parts.isEmpty() ? QStringLiteral("Диаграмма Mermaid %1").arg(index)
+            : QStringLiteral("Диаграмма Mermaid %1 — обзор. Далее крупные фрагменты с перекрытием; "
+                             "X/Y — проценты ширины/высоты обзора. Компоновка и связи не изменены.").arg(index);
+        const auto url = [](const QString& filename) {
+            // Pandoc decodes escaped filesystem paths, but not escaped file://
+            // URLs. The latter silently lose images in Unicode/spaced folders.
+            return QUrl::fromLocalFile(filename).path(QUrl::FullyEncoded);
+        };
+        const auto registerFigure = [&](const QString& filename, const QString& caption) {
+            result.figureManifest += (url(filename) + QLatin1Char('\t') + caption + QLatin1Char('\n')).toUtf8();
+        };
+        registerFigure(path, overviewCaption);
         QString image = block.prefix + QStringLiteral("![Диаграмма Mermaid %1](<%2>)\n")
-            .arg(index).arg(QString::fromUtf8(QUrl::fromLocalFile(path).toEncoded()))
+            .arg(index).arg(url(path))
             + block.continuationPrefix + QLatin1Char('\n') + block.continuationPrefix
-            + (parts.isEmpty() ? QStringLiteral("*Диаграмма Mermaid %1*\n").arg(index)
-                : QStringLiteral("*Диаграмма Mermaid %1 — обзор. Далее крупные фрагменты с перекрытием; "
-                                 "компоновка и связи не изменены.*\n").arg(index))
+            + QStringLiteral("*%1*\n").arg(overviewCaption)
             + block.continuationPrefix + QLatin1Char('\n');
         for (qsizetype part = 0; part < parts.size(); ++part) {
             const QString caption = QStringLiteral("Диаграмма Mermaid %1 — фрагмент %2/%3 (перекрытие)")
-                .arg(index).arg(part + 1).arg(parts.size());
+                .arg(index).arg(part + 1).arg(parts.size()) + QStringLiteral(". ") + positions.at(part);
+            registerFigure(parts.at(part), caption);
             image += block.continuationPrefix + QStringLiteral("![%1](<%2>)\n").arg(caption,
-                QString::fromUtf8(QUrl::fromLocalFile(parts.at(part)).toEncoded()))
+                url(parts.at(part)))
                 + block.continuationPrefix + QLatin1Char('\n') + block.continuationPrefix
                 + QStringLiteral("*%1*\n").arg(caption) + block.continuationPrefix + QLatin1Char('\n');
         }

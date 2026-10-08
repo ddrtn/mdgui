@@ -699,7 +699,8 @@ void MainWindow::chooseExport()
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
-        const bool pageSupported = pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst");
+        const bool pageSupported = format == ExportService::Format::Odt
+            || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
         pageInput->setEnabled(pageSupported);
@@ -712,7 +713,10 @@ void MainWindow::chooseExport()
                         .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
                             ? tr("Настройки страницы применяются к результату.")
                             : tr("Для Typst пока используется A4 с полями 25 мм; другой размер требует XeLaTeX."))
-                  : tr("Экспортируется текущий текст, включая несохранённые изменения. "
+                  : format == ExportService::Format::Odt
+                      ? tr("ODT: страница и крупные фрагменты применяются к результату; "
+                           "изображения и подписи связаны стилями. Экспортируется текущий текст.")
+                      : tr("Экспортируется текущий текст, включая несохранённые изменения. "
                        "Настройки страницы для этого формата пока не поддерживаются."));
         dialog.adjustSize();
     };
@@ -741,8 +745,8 @@ void MainWindow::chooseExport()
     }
     ExportOptions options;
     options.diagrams = diagramInput->options();
-    if (format == ExportService::Format::Pdf
-        && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst")) {
+    if (format == ExportService::Format::Odt || (format == ExportService::Format::Pdf
+        && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"))) {
         options.page = pageInput->options();
     }
     options.title = titleInput->text();

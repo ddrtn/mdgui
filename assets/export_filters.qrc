@@ -1,0 +1,5 @@
+<RCC>
+  <qresource prefix="/export">
+    <file alias="diagram_figures.lua">export/diagram_figures.lua</file>
+  </qresource>
+</RCC>

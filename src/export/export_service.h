@@ -8,6 +8,7 @@
 #include "page_options.h"
 
 class QTemporaryDir;
+class OdtStyleWorker;
 
 struct ExportOptions {
     QString title;
@@ -47,6 +48,7 @@ private:
     void processFinished(int exitCode, QProcess::ExitStatus status);
     void complete(bool success, const QString& message);
     void killProcessGroup(int signal);
+    void publishResult();
     bool publish(QString* error);
     QString m_pandoc;
     QString m_pdfEngine;
@@ -55,6 +57,10 @@ private:
     std::unique_ptr<QTemporaryDir> m_temporary;
     QByteArray m_source;
     std::unique_ptr<ExportPreparation> m_preparation;
+    std::unique_ptr<OdtStyleWorker> m_odtStyles;
+    PageOptions m_page;
+    int m_figures = 0;
+    bool m_isOdt = false;
     QStringList m_arguments;
     QStringList m_warnings;
     QByteArray m_log;

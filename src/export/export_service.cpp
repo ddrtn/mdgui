@@ -1,4 +1,5 @@
 #include "export_service.h"
+#include "odt_styles.h"
 #include "preview/mermaid_renderer.h"
 
 #include <QCryptographicHash>
@@ -13,6 +14,12 @@
 #include <QTemporaryDir>
 #include <csignal>
 #include <unistd.h>
+
+// Keep the embedded filter linked even though mdgui_core is a static library.
+static void initializeExportFilters()
+{
+    Q_INIT_RESOURCE(export_filters);
+}
 
 namespace {
 void errorText(QString* error, const QString& text)
@@ -40,6 +47,8 @@ bool fileHash(const QString& path, QByteArray* result)
 ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
     : QObject(parent), m_pandoc(std::move(pandoc)), m_pdfEngine(std::move(pdfEngine))
 {
+    static const bool filtersInitialized = [] { initializeExportFilters(); return true; }();
+    Q_UNUSED(filtersInitialized);
     if (m_pandoc.isEmpty()) {
         m_pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
     }
@@ -89,6 +98,11 @@ ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
 
 ExportService::~ExportService()
 {
+    if (m_odtStyles) {
+        m_odtStyles->disconnect(this);
+        m_odtStyles->requestInterruption();
+        m_odtStyles->wait();
+    }
     if (m_preparation) {
         m_preparation->disconnect(this);
         m_preparation->requestInterruption();
@@ -136,6 +150,9 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Предыдущий экспорт ещё выполняется."));
         return false;
     }
+    if ((format == Format::Pdf || format == Format::Odt) && !options.page.isValid(error)) {
+        return false;
+    }
     if (format == Format::Pdf) {
         if (!options.page.isValid(error)) {
             return false;
@@ -164,10 +181,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Некорректное качество или ширина диаграмм."));
         return false;
     }
-    const bool paginationSupported = format == Format::Pdf
-        && QFileInfo(m_pdfEngine).baseName() != QStringLiteral("typst");
+    const bool paginationSupported = format == Format::Odt || (format == Format::Pdf
+        && QFileInfo(m_pdfEngine).baseName() != QStringLiteral("typst"));
     if (options.diagrams.overflow == DiagramOptions::OverflowPolicy::Paginate && !paginationSupported) {
-        errorText(error, tr("Разбиение диаграмм пока поддерживается только PDF/XeLaTeX."));
+        errorText(error, tr("Разбиение диаграмм пока поддерживается только PDF/XeLaTeX и ODT."));
         return false;
     }
     if (!isAvailable(format)) {
@@ -231,6 +248,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             }
             arguments.append(QStringLiteral("--metadata-file=") + path);
         } else {
+            arguments.append(QStringLiteral("--pdf-engine-opt=-halt-on-error"));
             const auto& page = options.page;
             const QSizeF size = page.sizeMm();
             arguments.append(QStringLiteral("--variable=geometry:paperwidth=%1mm,paperheight=%2mm,"
@@ -239,6 +257,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
                 .arg(page.leftMm, 0, 'f', 1).arg(page.rightMm, 0, 'f', 1)
                 .arg(page.topMm, 0, 'f', 1).arg(page.bottomMm, 0, 'f', 1));
         }
+    }
+    if (paginationSupported) {
+        const QString filterPath = m_temporary->filePath(QStringLiteral("diagram_figures.lua"));
+        QFile resource(QStringLiteral(":/export/diagram_figures.lua"));
+        QSaveFile filterFile(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !filterFile.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление диаграмм."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (filterFile.write(script) != script.size() || !filterFile.commit()) {
+            errorText(error, tr("Не удалось записать оформление диаграмм."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
     if (!options.title.isEmpty()) {
         arguments.append(QStringLiteral("--metadata=title:") + options.title);
@@ -269,7 +304,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         diagrams.overflow = paginationSupported ? DiagramOptions::OverflowPolicy::Paginate
                                                 : DiagramOptions::OverflowPolicy::Warn;
     }
-    if (format == Format::Pdf) {
+    m_isOdt = format == Format::Odt;
+    m_page = options.page;
+    m_figures = 0;
+    if (format == Format::Pdf || format == Format::Odt) {
         const QSizeF area = options.page.contentSizeMm();
         diagrams.maximumWidthMm = diagrams.maximumWidthMm == 0 ? area.width()
             : qMin(diagrams.maximumWidthMm, area.width());
@@ -278,11 +316,21 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams);
-    connect(m_preparation.get(), &QThread::finished, this, [this] {
+    connect(m_preparation.get(), &QThread::finished, this, [this, paginationSupported] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
             return;
+        }
+        m_figures = static_cast<int>(prepared.figureManifest.count('\n'));
+        if (paginationSupported) {
+            QSaveFile manifest(m_temporary->filePath(QStringLiteral("diagram-figures.tsv")));
+            if (!manifest.open(QIODevice::WriteOnly)
+                || manifest.write(prepared.figureManifest) != prepared.figureManifest.size()
+                || !manifest.commit()) {
+                complete(false, tr("Не удалось записать список PDF-диаграмм."));
+                return;
+            }
         }
         m_warnings = prepared.warnings;
         m_source = prepared.markdown.toUtf8();
@@ -313,6 +361,9 @@ void ExportService::cancel()
     m_cancelled = true;
     if (m_preparation) {
         m_preparation->requestInterruption();
+    }
+    if (m_odtStyles) {
+        m_odtStyles->requestInterruption();
     }
     // Do not signal a forked child before exec: it may still inherit the parent's
     // handlers. The started callback retries cancellation after startup completes.
@@ -369,16 +420,36 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
         complete(false, tr("Экспорт отменён."));
     } else if (status != QProcess::NormalExit || exitCode != 0) {
         complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
-    } else {
-        emit progress(tr("Запись результата…"));
-        QString error;
-        const bool success = publish(&error);
-        QString message = success ? tr("Экспорт завершён: %1").arg(m_target) : error;
-        if (success && !m_warnings.isEmpty()) {
-            message += tr("\nПредупреждения:\n") + m_warnings.join(QLatin1Char('\n'));
+    } else if (m_isOdt) {
+        m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures);
+        connect(m_odtStyles.get(), &QThread::finished, this, [this] {
+            if (m_cancelled || !m_odtStyles->error.isEmpty()) {
+                complete(false, m_cancelled ? tr("Экспорт отменён.") : m_odtStyles->error);
+            } else {
+                publishResult();
+            }
+        });
+        emit progress(tr("Оформление ODT…"));
+        m_odtStyles->start();
+        if (m_cancelled) {
+            m_odtStyles->requestInterruption();
         }
-        complete(success, message);
+    } else {
+        publishResult();
     }
+}
+
+void ExportService::publishResult()
+{
+    emit progress(tr("Запись результата…"));
+    QString error;
+    const bool success = !m_cancelled && publish(&error);
+    QString message = m_cancelled ? tr("Экспорт отменён.")
+        : success ? tr("Экспорт завершён: %1").arg(m_target) : error;
+    if (success && !m_warnings.isEmpty()) {
+        message += tr("\nПредупреждения:\n") + m_warnings.join(QLatin1Char('\n'));
+    }
+    complete(success, message);
 }
 
 void ExportService::complete(bool success, const QString& message)
@@ -387,6 +458,10 @@ void ExportService::complete(bool success, const QString& message)
     m_busy = false;
     m_processGroup = 0;
     m_source.clear();
+    if (m_odtStyles) {
+        m_odtStyles->wait();
+        m_odtStyles.reset();
+    }
     if (m_preparation) {
         m_preparation->wait();
         m_preparation.reset();

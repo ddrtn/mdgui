@@ -32,13 +32,13 @@ ExportDiagramWidget::ExportDiagramWidget(QSettings& settings, QWidget* parent) :
     m_dark = new QCheckBox(tr("Тёмная тема изображений"), this);
     m_dark->setObjectName(QStringLiteral("exportDiagramDark"));
     m_dark->setChecked(settingBool(settings, QStringLiteral("export/diagrams/dark"), false));
-    m_paginate = new QCheckBox(tr("Обзор и крупные фрагменты для PDF"), this);
+    m_paginate = new QCheckBox(tr("Обзор и крупные фрагменты для PDF/ODT"), this);
     m_paginate->setObjectName(QStringLiteral("exportDiagramPaginate"));
     m_paginate->setChecked(settingBool(settings, QStringLiteral("export/diagrams/paginate"), true));
-    auto* note = new QLabel(tr("PDF/XeLaTeX: подписи меньше 8 пт дополняются перекрывающимися "
+    auto* note = new QLabel(tr("PDF/XeLaTeX и ODT: подписи меньше 8 пт дополняются перекрывающимися "
         "фрагментами от 8 пт. Исходная схема и направление стрелок сохраняются. "
         "При невозможности разбиения экспорт останавливается. Без разбиения — предупреждение. "
-        "Typst и другие форматы пока без разбиения. DPI применяется только к PNG; HTML использует SVG."), this);
+        "Typst, EPUB и FB2 пока без разбиения. DPI применяется только к PNG; HTML использует SVG."), this);
     note->setWordWrap(true);
     form->addRow(tr("Качество PNG:"), m_dpi);
     form->addRow(m_dark);

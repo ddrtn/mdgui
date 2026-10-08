@@ -1,5 +1,6 @@
 #include "diagram_pages.h"
 
+#include <QStringList>
 #include <QSvgRenderer>
 #include <QTransform>
 #include <QXmlStreamReader>
@@ -29,6 +30,42 @@ bool contains(const QRectF& outer, const QRectF& inner)
     return outer.adjusted(-0.01, -0.01, 0.01, 0.01).contains(inner);
 }
 } // namespace
+
+QString DiagramPages::positionDescription(const QRectF& canvas, const QRectF& region)
+{
+    for (double value : {canvas.x(), canvas.y(), canvas.width(), canvas.height(),
+                         region.x(), region.y(), region.width(), region.height()}) {
+        if (!std::isfinite(value)) {
+            return {};
+        }
+    }
+    if (canvas.isEmpty() || region.isEmpty() || !contains(canvas, region)) {
+        return {};
+    }
+    const auto percentage = [](double position, double origin, double length) {
+        return qBound(0, qRound((position - origin) / length * 100), 100);
+    };
+    QStringList continuation;
+    if (region.left() > canvas.left() + 0.01) {
+        continuation.append(QStringLiteral("слева"));
+    }
+    if (region.right() < canvas.right() - 0.01) {
+        continuation.append(QStringLiteral("справа"));
+    }
+    if (region.top() > canvas.top() + 0.01) {
+        continuation.append(QStringLiteral("сверху"));
+    }
+    if (region.bottom() < canvas.bottom() - 0.01) {
+        continuation.append(QStringLiteral("снизу"));
+    }
+    return QStringLiteral("X %1–%2%, Y %3–%4%")
+        .arg(percentage(region.left(), canvas.left(), canvas.width()))
+        .arg(percentage(region.right(), canvas.left(), canvas.width()))
+        .arg(percentage(region.top(), canvas.top(), canvas.height()))
+        .arg(percentage(region.bottom(), canvas.top(), canvas.height()))
+        + (continuation.isEmpty() ? QString() : QStringLiteral("; продолжение: ")
+                                                    + continuation.join(QStringLiteral(", ")));
+}
 
 DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, double heightMm)
 {

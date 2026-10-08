@@ -103,7 +103,7 @@ void ExportPageWidget::updateArea()
     const QSizeF area = page.contentSizeMm();
     m_area->setText(page.isValid(&error)
         ? tr("Область текста: %1 × %2 мм. Под рисунок резервируется ещё 20 мм по высоте "
-             "для подписи и интервалов. Настройки страницы пока применяются только к PDF/XeLaTeX.")
+             "для подписи и интервалов. Настройки страницы применяются к PDF/XeLaTeX и ODT.")
               .arg(area.width(), 0, 'f', 1).arg(area.height(), 0, 'f', 1)
         : error);
     if (changed) {

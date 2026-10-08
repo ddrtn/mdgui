@@ -1,0 +1,270 @@
+#include "odt_styles.h"
+
+#include <QDomDocument>
+#include <QFile>
+#include <QFileInfo>
+#include <QScopeGuard>
+#include <QSet>
+#include <QXmlStreamReader>
+#include <zip.h>
+
+namespace {
+const QString Style = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:style:1.0");
+const QString Text = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:text:1.0");
+const QString Draw = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:drawing:1.0");
+const QString Fo = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
+const QString Office = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:office:1.0");
+constexpr qsizetype maximumStyles = 1024 * 1024;
+constexpr qsizetype maximumContent = 16 * 1024 * 1024;
+
+bool readEntry(zip_t* archive, const char* name, qsizetype limit, QByteArray* bytes)
+{
+    zip_stat_t info;
+    if (zip_stat(archive, name, 0, &info) != 0 || info.size > static_cast<zip_uint64_t>(limit)
+        || info.encryption_method != ZIP_EM_NONE) {
+        return false;
+    }
+    zip_file_t* file = zip_fopen(archive, name, 0);
+    if (!file) {
+        return false;
+    }
+    const auto close = qScopeGuard([file] { zip_fclose(file); });
+    bytes->resize(static_cast<qsizetype>(info.size));
+    qsizetype offset = 0;
+    while (offset < bytes->size()) {
+        const auto read = zip_fread(file, bytes->data() + offset,
+                                   static_cast<zip_uint64_t>(bytes->size() - offset));
+        if (read <= 0) {
+            return false;
+        }
+        offset += static_cast<qsizetype>(read);
+    }
+    char extra;
+    return zip_fread(file, &extra, 1) == 0; // Also checks the entry's CRC at EOF.
+}
+
+bool validateXml(const QByteArray& bytes, int figures,
+                 const std::function<bool()>& cancelled)
+{
+    QXmlStreamReader xml(bytes);
+    int depth = 0;
+    int tokens = 0;
+    int images = 0;
+    int captions = 0;
+    bool imageParagraph = false;
+    int paragraphDepth = 0;
+    int paragraphFrames = 0;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (++tokens > 400000 || (tokens % 1024 == 0 && cancelled())
+            || xml.isDTD() || xml.isEntityReference()) {
+            return false;
+        }
+        if (xml.isStartElement()) {
+            if (++depth > 128) {
+                return false;
+            }
+            if (depth == 1 && (xml.namespaceUri() != Office
+                || xml.name() != (figures < 0 ? QStringLiteral("document-styles")
+                                              : QStringLiteral("document-content")))) {
+                return false;
+            }
+            if (xml.namespaceUri() == Text && xml.name() == QStringLiteral("p")) {
+                const auto style = xml.attributes().value(Text, QStringLiteral("style-name"));
+                imageParagraph = style == QStringLiteral("MDGUIDiagramImage");
+                paragraphDepth = depth;
+                paragraphFrames = 0;
+                captions += style == QStringLiteral("MDGUIDiagramCaption") ? 1 : 0;
+            }
+            if (imageParagraph && xml.namespaceUri() == Draw
+                && xml.name() == QStringLiteral("frame")) {
+                ++images;
+                ++paragraphFrames;
+            }
+        } else if (xml.isEndElement()) {
+            if (depth == paragraphDepth) {
+                if (imageParagraph && paragraphFrames != 1) {
+                    return false;
+                }
+                imageParagraph = false;
+            }
+            --depth;
+        }
+    }
+    return !xml.hasError() && (figures < 0 || (images == figures && captions == figures));
+}
+
+QDomElement properties(QDomDocument& document, QDomElement style, const QString& name)
+{
+    for (auto node = style.firstChild(); !node.isNull(); node = node.nextSibling()) {
+        const auto element = node.toElement();
+        if (element.namespaceURI() == Style && element.localName() == name) {
+            return element;
+        }
+    }
+    auto element = document.createElementNS(Style, QStringLiteral("style:") + name);
+    style.appendChild(element);
+    return element;
+}
+
+int cancelZip(zip_t*, void* state)
+{
+    return (*static_cast<const std::function<bool()>*>(state))() ? 1 : 0;
+}
+} // namespace
+
+QString OdtStyles::apply(const QString& path, const PageOptions& page, int figures,
+                        const std::function<bool()>& cancelled)
+{
+    QString error;
+    if (!page.isValid(&error)) {
+        return error;
+    }
+    const auto unsupported = [] {
+        return QStringLiteral("ODT: неподдерживаемый или повреждённый ZIP/XML-профиль; результат не опубликован.");
+    };
+    if (figures < 0 || figures > 544 || cancelled()) {
+        return QStringLiteral("ODT: оформление отменено или превышен лимит рисунков.");
+    }
+    const QFileInfo info(path);
+    if (!info.isFile() || info.isSymLink() || info.size() > 128 * 1024 * 1024) {
+        return unsupported();
+    }
+    int zipError = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_CHECKCONS, &zipError);
+    if (!archive) {
+        return unsupported();
+    }
+    const auto discard = qScopeGuard([&] { if (archive) { zip_discard(archive); } });
+    const auto entries = zip_get_num_entries(archive, 0);
+    if (entries < 3 || entries > 2048) {
+        return unsupported();
+    }
+    QSet<QByteArray> names;
+    for (zip_int64_t index = 0; index < entries; ++index) {
+        const char* name = zip_get_name(archive, static_cast<zip_uint64_t>(index), 0);
+        if (!name || names.contains(QByteArray(name)) || cancelled()) {
+            return unsupported();
+        }
+        names.insert(QByteArray(name));
+    }
+    QByteArray mime, styles, content;
+    if (!readEntry(archive, "mimetype", 128, &mime)
+        || mime != QByteArrayLiteral("application/vnd.oasis.opendocument.text")
+        || !readEntry(archive, "styles.xml", maximumStyles, &styles)
+        || !readEntry(archive, "content.xml", maximumContent, &content)
+        || !validateXml(styles, -1, cancelled) || !validateXml(content, figures, cancelled)) {
+        return unsupported();
+    }
+    QDomDocument document;
+#if QT_VERSION >= QT_VERSION_CHECK(6, 5, 0)
+    const bool parsed = static_cast<bool>(document.setContent(styles,
+        QDomDocument::ParseOption::UseNamespaceProcessing));
+#else
+    const bool parsed = document.setContent(styles, true);
+#endif
+    if (!parsed) {
+        return unsupported();
+    }
+    if (document.documentElement().namespaceURI() != Office
+        || document.documentElement().localName() != QStringLiteral("document-styles")) {
+        return unsupported();
+    }
+    const auto layouts = document.elementsByTagNameNS(Style, QStringLiteral("page-layout-properties"));
+    if (layouts.size() != 1) {
+        return unsupported(); // Only the known single-page-style Pandoc profile.
+    }
+    auto layout = layouts.at(0).toElement();
+    const auto mm = [](double value) { return QString::number(value, 'f', 3) + QStringLiteral("mm"); };
+    layout.setAttributeNS(Fo, QStringLiteral("fo:page-width"), mm(page.sizeMm().width()));
+    layout.setAttributeNS(Fo, QStringLiteral("fo:page-height"), mm(page.sizeMm().height()));
+    layout.setAttributeNS(Fo, QStringLiteral("fo:margin-left"), mm(page.leftMm));
+    layout.setAttributeNS(Fo, QStringLiteral("fo:margin-right"), mm(page.rightMm));
+    layout.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), mm(page.topMm));
+    layout.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), mm(page.bottomMm));
+    layout.setAttributeNS(Style, QStringLiteral("style:print-orientation"),
+                          page.landscape ? QStringLiteral("landscape") : QStringLiteral("portrait"));
+    if (figures > 0) {
+        const auto containers = document.elementsByTagNameNS(Office, QStringLiteral("styles"));
+        if (containers.size() != 1) {
+            return unsupported();
+        }
+        // Pandoc 3.11 references custom styles but does not create their
+        // definitions in the default ODT. Add only our two reserved styles.
+        for (const QString& name : {QStringLiteral("MDGUIDiagramImage"),
+                                    QStringLiteral("MDGUIDiagramCaption")}) {
+            bool found = false;
+            const auto existing = document.elementsByTagNameNS(Style, QStringLiteral("style"));
+            for (int index = 0; index < existing.size(); ++index) {
+                found |= existing.at(index).toElement().attributeNS(Style, QStringLiteral("name")) == name;
+            }
+            if (!found) {
+                auto element = document.createElementNS(Style, QStringLiteral("style:style"));
+                element.setAttributeNS(Style, QStringLiteral("style:name"), name);
+                element.setAttributeNS(Style, QStringLiteral("style:family"), QStringLiteral("paragraph"));
+                element.setAttributeNS(Style, QStringLiteral("style:parent-style-name"), QStringLiteral("Standard"));
+                containers.at(0).appendChild(element);
+            }
+        }
+    }
+    int imageStyles = 0, captionStyles = 0;
+    const auto namedStyles = document.elementsByTagNameNS(Style, QStringLiteral("style"));
+    for (int index = 0; index < namedStyles.size(); ++index) {
+        auto style = namedStyles.at(index).toElement();
+        const QString name = style.attributeNS(Style, QStringLiteral("name"));
+        const bool image = name == QStringLiteral("MDGUIDiagramImage");
+        const bool caption = name == QStringLiteral("MDGUIDiagramCaption");
+        if (!image && !caption) {
+            continue;
+        }
+        if (style.attributeNS(Style, QStringLiteral("family")) != QStringLiteral("paragraph")) {
+            return unsupported();
+        }
+        imageStyles += image ? 1 : 0;
+        captionStyles += caption ? 1 : 0;
+        auto paragraph = properties(document, style, QStringLiteral("paragraph-properties"));
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("always"));
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"),
+                                 image ? QStringLiteral("always") : QStringLiteral("auto"));
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:text-align"), QStringLiteral("center"));
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), image ? "0mm" : "1mm");
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), image ? "0mm" : "2mm");
+        paragraph.setAttributeNS(Fo, QStringLiteral("fo:line-height"), QStringLiteral("100%"));
+        auto text = properties(document, style, QStringLiteral("text-properties"));
+        text.setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));
+    }
+    if (figures > 0 && (imageStyles != 1 || captionStyles != 1)) {
+        return unsupported();
+    }
+    const QByteArray replacement = document.toByteArray(-1);
+    if (replacement.size() > maximumStyles || !validateXml(replacement, -1, cancelled) || cancelled()) {
+        return unsupported();
+    }
+    zip_source_t* source = zip_source_buffer(archive, replacement.constData(),
+                                            static_cast<zip_uint64_t>(replacement.size()), 0);
+    const auto styleIndex = zip_name_locate(archive, "styles.xml", 0);
+    if (!source) {
+        return unsupported();
+    }
+    if (zip_file_replace(archive, static_cast<zip_uint64_t>(styleIndex), source, 0) != 0) {
+        zip_source_free(source);
+        return unsupported();
+    }
+    if (zip_register_cancel_callback_with_state(archive, cancelZip, nullptr,
+                                                const_cast<std::function<bool()>*>(&cancelled)) != 0
+        || cancelled() || zip_close(archive) != 0) {
+        return QStringLiteral("ODT: не удалось сохранить стили или оформление отменено.");
+    }
+    archive = nullptr; // zip_close consumed the archive; buffers stayed alive until now.
+    return {};
+}
+
+OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures)
+    : m_path(std::move(path)), m_page(page), m_figures(figures)
+{
+}
+
+void OdtStyleWorker::run()
+{
+    error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); });
+}
