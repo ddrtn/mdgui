@@ -42,3 +42,9 @@ Run GUI tests with the offscreen Qt platform in environments without a display.
 Add regression tests for behavior changes, and record completed plan tasks only
 after checking their acceptance criteria. Document limitations and verification
 results in the project README.
+
+## Commit Convention
+
+Commit completed, verified changes with concise Russian subjects and Russian
+descriptions when needed. Keep commits focused; do not commit unfinished work.
+Do not push unless explicitly requested by the user.
