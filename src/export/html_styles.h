@@ -1,9 +1,13 @@
 #pragma once
 
 #include "page_options.h"
+#include "paragraph_options.h"
 #include <QByteArray>
 
 namespace HtmlStyles {
 // Self-contained, print-only header. Invalid page values produce no CSS.
 QByteArray printHeader(const PageOptions& page);
+// Targets only wrappers created by the trusted HTML paragraph filter.
+// Disabled or invalid profiles produce no extra styling.
+QByteArray paragraphHeader(const ParagraphOptions& paragraph);
 } // namespace HtmlStyles

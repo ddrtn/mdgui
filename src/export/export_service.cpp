@@ -151,6 +151,13 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Предыдущий экспорт ещё выполняется."));
         return false;
     }
+    if (!options.paragraph.isValid(error)) {
+        return false;
+    }
+    if (options.paragraph.enabled && format != Format::Html) {
+        errorText(error, tr("Параметры абзаца пока поддерживаются только для HTML."));
+        return false;
+    }
     if ((format == Format::Pdf || format == Format::Odt || format == Format::Html)
         && !options.page.isValid(error)) {
         return false;
@@ -318,7 +325,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     arguments.append(QStringLiteral("--resource-path=") + resourceDirectory);
     if (format == Format::Html) {
         const QString headerPath = m_temporary->filePath(QStringLiteral("print-page.html"));
-        const QByteArray header = HtmlStyles::printHeader(options.page);
+        const QByteArray header = HtmlStyles::printHeader(options.page)
+            + HtmlStyles::paragraphHeader(options.paragraph);
         QSaveFile headerFile(headerPath);
         if (!headerFile.open(QIODevice::WriteOnly) || headerFile.write(header) != header.size()
             || !headerFile.commit()) {
@@ -327,6 +335,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             return false;
         }
         arguments.append(QStringLiteral("--include-in-header=") + headerPath);
+        if (options.paragraph.enabled) {
+            const QString filterPath = m_temporary->filePath(QStringLiteral("html_paragraphs.lua"));
+            QFile resource(QStringLiteral(":/export/html_paragraphs.lua"));
+            QSaveFile filterFile(filterPath);
+            if (!resource.open(QIODevice::ReadOnly) || !filterFile.open(QIODevice::WriteOnly)) {
+                errorText(error, tr("Не удалось подготовить оформление HTML-абзацев."));
+                m_temporary.reset();
+                return false;
+            }
+            const QByteArray script = resource.readAll();
+            if (filterFile.write(script) != script.size() || !filterFile.commit()) {
+                errorText(error, tr("Не удалось записать оформление HTML-абзацев."));
+                m_temporary.reset();
+                return false;
+            }
+            arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+        }
         arguments.append(QStringLiteral("--embed-resources"));
     }
     m_process.setWorkingDirectory(resourceDirectory);
@@ -353,14 +378,18 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable);
-    connect(m_preparation.get(), &QThread::finished, this, [this, paginationSupported] {
+    // HTML paragraph styling also needs exact image/caption pairs, even though
+    // HTML never splits diagrams into physical-page fragments.
+    const bool writeFigureManifest = paginationSupported
+        || (format == Format::Html && options.paragraph.enabled);
+    connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
             return;
         }
         m_figures = static_cast<int>(prepared.figureManifest.count('\n'));
-        if (paginationSupported) {
+        if (writeFigureManifest) {
             QSaveFile manifest(m_temporary->filePath(QStringLiteral("diagram-figures.tsv")));
             if (!manifest.open(QIODevice::WriteOnly)
                 || manifest.write(prepared.figureManifest) != prepared.figureManifest.size()

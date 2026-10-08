@@ -28,6 +28,8 @@ add_library(mdgui_core STATIC
     src/app/action_icons.h
     src/app/export_page_widget.cpp
     src/app/export_page_widget.h
+    src/app/export_paragraph_widget.cpp
+    src/app/export_paragraph_widget.h
     src/app/export_diagram_widget.cpp
     src/app/export_diagram_widget.h
     src/app/main_window.cpp
@@ -46,6 +48,8 @@ add_library(mdgui_core STATIC
     src/export/export_preparation.h
     src/export/page_options.cpp
     src/export/page_options.h
+    src/export/paragraph_options.cpp
+    src/export/paragraph_options.h
     src/export/html_styles.cpp
     src/export/html_styles.h
     src/export/odt_styles.cpp
@@ -181,6 +185,14 @@ if(BUILD_TESTING)
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_export_tests mdgui_fake_mermaid)
     add_test(NAME mdgui_export_tests COMMAND mdgui_export_tests)
+    add_executable(mdgui_paragraph_tests tests/unit/paragraph_tests.cpp)
+    target_link_libraries(mdgui_paragraph_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_paragraph_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_paragraph_tests mdgui_fake_mermaid)
+    add_test(NAME mdgui_paragraph_tests COMMAND mdgui_paragraph_tests)
+    set_tests_properties(mdgui_paragraph_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_tests mdgui_workspace_tests mdgui_preview_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
         TIMEOUT 60

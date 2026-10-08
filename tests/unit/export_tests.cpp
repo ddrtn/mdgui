@@ -526,6 +526,9 @@ void ExportTests::windowMermaidErrorPolicy()
             auto* field = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"));
             if (!field) { dialog->reject(); return; }
             field->setChecked(keepSource);
+            dialog->findChild<QCheckBox*>(QStringLiteral("exportParagraphEnabled"))->setChecked(true);
+            dialog->findChild<QComboBox*>(QStringLiteral("exportParagraphAlignment"))->setCurrentIndex(2);
+            dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportParagraphFirstLine"))->setValue(7.5);
             stage = 1;
             dialog->accept();
         } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
@@ -550,9 +553,12 @@ void ExportTests::windowMermaidErrorPolicy()
     QVERIFY(!timedOut && sawOverwrite && sawWarning && stage == 2);
     QCOMPARE(finished.first().at(0).toBool(), keepSource);
     QCOMPARE(settings.value(QStringLiteral("export/diagrams/keepSourceOnError")).toBool(), keepSource);
+    QVERIFY(settings.value(QStringLiteral("export/paragraph/enabled")).toBool());
+    QCOMPARE(settings.value(QStringLiteral("export/paragraph/firstLineMm")).toDouble(), 7.5);
     if (keepSource) {
         const QByteArray html = readBytes(target);
         QVERIFY(html.contains("FAIL") && html.contains("UnsavedMarker"));
+        QVERIFY(html.contains("text-align: center;") && html.contains("text-indent: 7.500mm;"));
         QVERIFY(!html.contains("data:image/svg+xml"));
         QCOMPARE(window.exportService()->warnings().size(), 1);
     } else {
@@ -2033,10 +2039,16 @@ void ExportTests::optionsDialog()
         inspected = formats && formats->count() == 5 && font && !font->isEnabled()
                     && monoFont && !monoFont->isEnabled()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
-                    && page && page->isEnabled() && tabs && tabs->count() == 3;
+                    && page && page->isEnabled() && tabs && tabs->count() == 4;
         if (inspected) {
             auto* paginateHtml = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
             auto* keepSource = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"));
+            auto* paragraph = dialog->findChild<QCheckBox*>(QStringLiteral("exportParagraphEnabled"));
+            auto* alignment = dialog->findChild<QComboBox*>(QStringLiteral("exportParagraphAlignment"));
+            inspected &= paragraph && paragraph->isEnabled() && !paragraph->isChecked()
+                && alignment && !alignment->isEnabled();
+            paragraph->setChecked(true);
+            inspected &= alignment->isEnabled();
             inspected &= paginateHtml && !paginateHtml->isEnabled()
                 && keepSource && !keepSource->isChecked();
             auto* left = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginLeft"));
@@ -2052,8 +2064,12 @@ void ExportTests::optionsDialog()
                 inspected &= paginate && paginate->isEnabled() && !page->isEnabled()
                     && !font->isEnabled() && !monoFont->isEnabled();
                 inspected &= buttons->button(QDialogButtonBox::Ok)->isEnabled();
+                inspected &= !paragraph->isEnabled() && !alignment->isEnabled() && paragraph->isChecked();
             }
+            formats->setCurrentIndex(2);
+            inspected &= paragraph->isEnabled() && alignment->isEnabled();
             dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
+            inspected &= !paragraph->isChecked() && !alignment->isEnabled();
             formats->setCurrentIndex(1); // ODT supports page and diagram settings too.
             auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
             inspected &= page->isEnabled() && paginate && paginate->isEnabled() && !font->isEnabled();
@@ -2076,7 +2092,7 @@ void ExportTests::optionsDialog()
                 inspected &= page->currentIndex() == 0 && left->value() == 25 && right->value() == 25;
                 inspected &= paginate->isChecked();
                 inspected &= !keepSource->isChecked();
-                tabs->setCurrentIndex(2);
+                tabs->setCurrentIndex(3);
                 inspected &= dialog->height() <= 600;
             }
         }
