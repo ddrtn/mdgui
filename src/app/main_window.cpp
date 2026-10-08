@@ -675,6 +675,16 @@ void MainWindow::chooseExport()
     auto* monoFontInput = new QLineEdit(m_settings.value(QStringLiteral("export/pdfMonoFont"),
         QStringLiteral("DejaVu Sans Mono")).toString(), &dialog);
     monoFontInput->setObjectName(QStringLiteral("exportPdfMonoFont"));
+    auto* sizeInput = new QComboBox(&dialog);
+    sizeInput->setObjectName(QStringLiteral("exportPdfSize"));
+    sizeInput->addItem(tr("По умолчанию"), 0);
+    for (const int size : {10, 11, 12}) {
+        sizeInput->addItem(tr("%1 пт").arg(size), size);
+    }
+    sizeInput->setCurrentIndex(sizeInput->findData(
+        static_cast<int>(PdfTextOptions::load(m_settings).size)));
+    sizeInput->setToolTip(tr("Кегль базового текста PDF/XeLaTeX. Стандартный шаблон "
+                            "поддерживает 10, 11 и 12 пт; заголовки и код используют его стили."));
     auto* dependencyLabel = new QLabel(&dialog);
     dependencyLabel->setWordWrap(true);
     basicLayout->addRow(tr("Формат:"), formatInput);
@@ -682,6 +692,7 @@ void MainWindow::chooseExport()
     basicLayout->addRow(tr("Автор:"), authorInput);
     basicLayout->addRow(tr("Шрифт PDF:"), fontInput);
     basicLayout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
+    basicLayout->addRow(tr("Кегль PDF/XeLaTeX:"), sizeInput);
     layout->addWidget(dependencyLabel);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
                                         | QDialogButtonBox::RestoreDefaults, &dialog);
@@ -689,16 +700,17 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setObjectName(QStringLiteral("exportReset"));
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
-        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput] {
+        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
             fontInput->setText(QStringLiteral("DejaVu Serif"));
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
+            sizeInput->setCurrentIndex(0);
         });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-    const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, pageInput,
+    const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
                                 paragraphInput, diagramInput, buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
@@ -715,6 +727,8 @@ void MainWindow::chooseExport()
             || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
+        sizeInput->setEnabled(pdf
+            && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
         pageInput->setEnabled(pageSupported);
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
         diagramInput->setPaginationSupported((pageSupported && !html) || ebook);
@@ -764,6 +778,9 @@ void MainWindow::chooseExport()
         target += QLatin1Char('.') + suffix;
     }
     ExportOptions options;
+    if (sizeInput->isEnabled()) {
+        options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
+    }
     options.diagrams = diagramInput->options();
     if (format == ExportService::Format::Html || format == ExportService::Format::Odt
         || format == ExportService::Format::Epub
@@ -803,6 +820,8 @@ void MainWindow::chooseExport()
     m_settings.setValue(QStringLiteral("export/author"), options.author);
     m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
     m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
+    // Preserve the PDF profile when exporting a format which cannot apply it.
+    PdfTextOptions{static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt())}.save(m_settings);
     diagramInput->save(m_settings);
     paragraphInput->save(m_settings);
     if (pageInput->isEnabled()) {

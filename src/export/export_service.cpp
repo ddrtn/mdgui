@@ -157,6 +157,14 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     const bool latexParagraphs = format == Format::Pdf
         && QFileInfo(m_pdfEngine).baseName() == QStringLiteral("xelatex");
+    if (!options.pdfText.isValid(error)) {
+        return false;
+    }
+    if (options.pdfText.size != PdfTextOptions::Size::Default && !latexParagraphs) {
+        errorText(error, tr("Кегль поддерживается только PDF/XeLaTeX. "
+                           "Для других форматов/движков используйте стандартный размер."));
+        return false;
+    }
     const bool epubParagraphs = format == Format::Epub && options.paragraph.enabled;
     if (options.paragraph.enabled && format != Format::Html && format != Format::Odt
         && format != Format::Epub && !latexParagraphs) {
@@ -252,6 +260,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     } else {
         arguments.append(QStringLiteral("--pdf-engine=") + m_pdfEngine);
         arguments.append(QStringLiteral("--variable=mainfont:") + options.pdfFont);
+        if (options.pdfText.size != PdfTextOptions::Size::Default) {
+            arguments.append(QStringLiteral("--variable=fontsize:%1pt")
+                .arg(static_cast<int>(options.pdfText.size)));
+        }
         // Pandoc's native templates use different names for the code font.
         const bool typst = QFileInfo(m_pdfEngine).baseName() == QStringLiteral("typst");
         arguments.append((typst ? QStringLiteral("--variable=codefont:")
