@@ -699,13 +699,14 @@ void MainWindow::chooseExport()
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
-        const bool pageSupported = format == ExportService::Format::Odt
+        const bool html = format == ExportService::Format::Html;
+        const bool pageSupported = format == ExportService::Format::Odt || html
             || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
         pageInput->setEnabled(pageSupported);
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
-        diagramInput->setPaginationSupported(pageSupported || ebook);
+        diagramInput->setPaginationSupported((pageSupported && !html) || ebook);
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
             && (!pageSupported || pageInput->options().isValid()));
         dependencyLabel->setText(!available
@@ -719,8 +720,8 @@ void MainWindow::chooseExport()
                            "изображения и подписи связаны стилями. Экспортируется текущий текст.")
                       : ebook ? tr("EPUB/FB2: обзор и экранные фрагменты; масштаб и переносы зависят "
                                    "от читалки. Формат бумаги не применяется.")
-                      : tr("Экспортируется текущий текст, включая несохранённые изменения. "
-                       "Настройки страницы для этого формата пока не поддерживаются."));
+                      : tr("HTML: размер и поля применяются только при печати; экранный вид не "
+                           "фиксируется по страницам. Диалог печати может переопределить профиль."));
         dialog.adjustSize();
     };
     connect(formatInput, &QComboBox::currentIndexChanged, &dialog, updateOptions);
@@ -748,7 +749,8 @@ void MainWindow::chooseExport()
     }
     ExportOptions options;
     options.diagrams = diagramInput->options();
-    if (format == ExportService::Format::Odt || (format == ExportService::Format::Pdf
+    if (format == ExportService::Format::Odt || format == ExportService::Format::Html
+        || (format == ExportService::Format::Pdf
         && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"))) {
         options.page = pageInput->options();
     }

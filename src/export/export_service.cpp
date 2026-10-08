@@ -1,4 +1,5 @@
 #include "export_service.h"
+#include "html_styles.h"
 #include "odt_styles.h"
 #include "preview/mermaid_renderer.h"
 
@@ -150,7 +151,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Предыдущий экспорт ещё выполняется."));
         return false;
     }
-    if ((format == Format::Pdf || format == Format::Odt) && !options.page.isValid(error)) {
+    if ((format == Format::Pdf || format == Format::Odt || format == Format::Html)
+        && !options.page.isValid(error)) {
         return false;
     }
     if (format == Format::Pdf) {
@@ -315,6 +317,16 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     arguments.append(QStringLiteral("--resource-path=") + resourceDirectory);
     if (format == Format::Html) {
+        const QString headerPath = m_temporary->filePath(QStringLiteral("print-page.html"));
+        const QByteArray header = HtmlStyles::printHeader(options.page);
+        QSaveFile headerFile(headerPath);
+        if (!headerFile.open(QIODevice::WriteOnly) || headerFile.write(header) != header.size()
+            || !headerFile.commit()) {
+            errorText(error, tr("Не удалось записать печатный профиль HTML."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--include-in-header=") + headerPath);
         arguments.append(QStringLiteral("--embed-resources"));
     }
     m_process.setWorkingDirectory(resourceDirectory);

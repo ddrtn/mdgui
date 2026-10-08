@@ -19,4 +19,5 @@ private:
     QComboBox* m_dpi;
     QCheckBox* m_dark;
     QCheckBox* m_paginate;
+    QCheckBox* m_keepSource;
 };

@@ -5,6 +5,7 @@
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
 #include "export/diagram_pages.h"
+#include "export/html_styles.h"
 #include "export/odt_styles.h"
 #include "document/markdown_fences.h"
 #include "preview/mermaid_renderer.h"
@@ -21,12 +22,14 @@
 #include <QElapsedTimer>
 #include <QFile>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QImage>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QLineEdit>
+#include <QLocale>
 #include <QMessageBox>
 #include <QProcess>
 #include <QProgressDialog>
@@ -188,6 +191,13 @@ private slots:
     void pageSettings();
     void pdfPageArguments();
     void realPdfPage();
+    void htmlPrintStyles_data();
+    void htmlPrintStyles();
+    void realHtmlPrint_data();
+    void realHtmlPrint();
+    void htmlInvalidPagePreservesTarget();
+    void windowMermaidErrorPolicy_data();
+    void windowMermaidErrorPolicy();
     void realPdfDiagramSize();
     void diagramHeightConstraint();
     void diagramPageGeometry();
@@ -321,6 +331,237 @@ void ExportTests::pdfFontValidation()
         QVERIFY(!service.isBusy());
         QVERIFY(temporaryExports(dir.path()).isEmpty());
     }
+}
+
+void ExportTests::htmlPrintStyles_data()
+{
+    QTest::addColumn<PageOptions>("page");
+    QTest::addColumn<QByteArray>("dimensions");
+    QTest::newRow("default-A4-portrait") << PageOptions{} << QByteArrayLiteral("210.000mm 297.000mm");
+    PageOptions page;
+    page.paper = PageOptions::Paper::A5;
+    page.leftMm = 10.5;
+    page.rightMm = 11.25;
+    page.topMm = 12.75;
+    page.bottomMm = 14.5;
+    QTest::newRow("A5-asymmetric-margins") << page << QByteArrayLiteral("148.000mm 210.000mm");
+    page.paper = PageOptions::Paper::Letter;
+    QTest::newRow("Letter-fractional-dimensions") << page << QByteArrayLiteral("215.900mm 279.400mm");
+    page.paper = PageOptions::Paper::Custom;
+    page.widthMm = 190.5;
+    page.heightMm = 310.25;
+    page.landscape = true;
+    QTest::newRow("custom-landscape") << page << QByteArrayLiteral("310.250mm 190.500mm");
+}
+
+void ExportTests::htmlPrintStyles()
+{
+    QFETCH(PageOptions, page);
+    QFETCH(QByteArray, dimensions);
+    const QLocale locale = QLocale();
+    const auto restore = qScopeGuard([&] { QLocale::setDefault(locale); });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+    const QByteArray css = HtmlStyles::printHeader(page);
+    QVERIFY(css.startsWith("<style id=\"mdgui-print-page\" type=\"text/css\" media=\"print\">"));
+    QVERIFY(css.contains("size: " + dimensions + ";"));
+    for (const auto& margin : {qMakePair("top", page.topMm), qMakePair("right", page.rightMm),
+                               qMakePair("bottom", page.bottomMm), qMakePair("left", page.leftMm)}) {
+        QVERIFY(css.contains(QByteArray("margin-") + margin.first + ": "
+            + QByteArray::number(margin.second, 'f', 3) + "mm;"));
+    }
+    QVERIFY(css.contains("margin: 0; padding: 0; max-width: none; width: auto;"));
+    QVERIFY(!css.contains("@import") && !css.contains("url(") && !css.contains("screen"));
+    page.leftMm = std::numeric_limits<double>::quiet_NaN();
+    QVERIFY(HtmlStyles::printHeader(page).isEmpty());
+}
+
+void ExportTests::realHtmlPrint_data() { htmlPrintStyles_data(); }
+
+void ExportTests::realHtmlPrint()
+{
+    QFETCH(PageOptions, page);
+    QFETCH(QByteArray, dimensions);
+    const QString pandoc = QStandardPaths::findExecutable(QStringLiteral("pandoc"));
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    QTemporaryDir expected;
+    const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
+    QVERIFY(writeBytes(sourcePath, QByteArrayLiteral("OriginalOnDisk")));
+    QImage image(24, 24, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(dir.filePath(QStringLiteral("ordinary.png"))));
+    const QString source = QStringLiteral("# Несохранённый заголовок\n\nBeforeMarker\n\n"
+        "| Key | Value |\n| --- | --- |\n| A | Б |\n\n"
+        "```cpp\n// Русский комментарий\nint value = 42;\n```\n\n"
+        "![Ordinary](ordinary.png)\n\n```mermaid\nA\n```\n\nAfterMarker\n");
+    ExportPreparation worker(source, expected.path(), true, QStringLiteral(MDGUI_FAKE_MERMAID), {});
+    QSignalSpy prepared(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(awaitResult(prepared));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QProcess baseline;
+    baseline.setWorkingDirectory(dir.path());
+    baseline.start(pandoc, {QStringLiteral("--from=gfm"), QStringLiteral("--standalone"),
+        QStringLiteral("--to=html"), QStringLiteral("--embed-resources"),
+        QStringLiteral("--resource-path=") + dir.path()});
+    QVERIFY(baseline.waitForStarted(5000));
+    baseline.write(worker.result.markdown.toUtf8());
+    baseline.closeWriteChannel();
+    QVERIFY(baseline.waitForFinished(15000));
+    QCOMPARE(baseline.exitCode(), 0);
+    const QString ordinaryHtml = QString::fromUtf8(baseline.readAllStandardOutput());
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.page = page;
+    const QString target = dir.filePath(QStringLiteral("Печать ' #%.html"));
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Html, options));
+    QVERIFY(awaitResult(finished));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const QString html = QString::fromUtf8(readBytes(target));
+    const QRegularExpression printStyle(QStringLiteral("<style\\b[^>]*id=\"mdgui-print-page\"[^>]*>[\\s\\S]*?</style>"));
+    const auto style = printStyle.match(html);
+    QVERIFY(style.hasMatch());
+    QVERIFY(style.captured().contains(QStringLiteral("media=\"print\"")));
+    QVERIFY(style.captured().contains(QString::fromUtf8("size: " + dimensions + ";")));
+    const QRegularExpression body(QStringLiteral("<body>[\\s\\S]*?</body>"));
+    QCOMPARE(body.match(html).captured(), body.match(ordinaryHtml).captured());
+    const QRegularExpression defaultStyle(QStringLiteral("<style>[\\s\\S]*?</style>"));
+    QCOMPARE(defaultStyle.match(html).captured(), defaultStyle.match(ordinaryHtml).captured());
+    QVERIFY(html.contains(QStringLiteral("data:image/png;base64,")));
+    QVERIFY(html.contains(QStringLiteral("data:image/svg+xml")));
+    QVERIFY(html.contains(QStringLiteral("<table>")));
+    QVERIFY(html.contains(QStringLiteral("Русский комментарий")));
+    QVERIFY(html.indexOf(QStringLiteral("BeforeMarker")) < html.indexOf(QStringLiteral("Диаграмма Mermaid")));
+    QVERIFY(html.indexOf(QStringLiteral("AfterMarker")) > html.indexOf(QStringLiteral("Диаграмма Mermaid")));
+    QVERIFY(!html.contains(QStringLiteral(".mdgui-export-")));
+    QVERIFY(!html.contains(expected.path()));
+    QCOMPARE(readBytes(sourcePath), QByteArrayLiteral("OriginalOnDisk"));
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
+}
+
+void ExportTests::htmlInvalidPagePreservesTarget()
+{
+    QTemporaryDir dir;
+    const QString target = dir.filePath(QStringLiteral("old.html"));
+    QVERIFY(writeBytes(target, QByteArrayLiteral("previous")));
+    ExportService service(nullptr, QStringLiteral(MDGUI_FAKE_CONVERTER));
+    QSignalSpy started(&service, &ExportService::started);
+    ExportOptions options;
+    options.overwrite = true;
+    for (const double invalid : {-1.0, 101.0, std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN()}) {
+        options.page.topMm = invalid;
+        QString error;
+        QVERIFY(!service.start("# Source", {}, target, ExportService::Format::Html, options, &error));
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(readBytes(target), QByteArrayLiteral("previous"));
+        QVERIFY(started.isEmpty() && !service.isBusy());
+        QVERIFY(temporaryExports(dir.path()).isEmpty());
+    }
+}
+
+void ExportTests::windowMermaidErrorPolicy_data()
+{
+    QTest::addColumn<bool>("keepSource");
+    QTest::newRow("stop-preserve-existing-file") << false;
+    QTest::newRow("explicit-source-with-warning") << true;
+}
+
+void ExportTests::windowMermaidErrorPolicy()
+{
+    QFETCH(bool, keepSource);
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const bool nativeDialogs = qApp->testAttribute(Qt::AA_DontUseNativeDialogs);
+    const auto restore = qScopeGuard([&] {
+        qApp->setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogs);
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qApp->setAttribute(Qt::AA_DontUseNativeDialogs, true);
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
+    const QString source = QStringLiteral("# Source\n\n```mermaid\nFAIL\n```\n");
+    QVERIFY(writeBytes(sourcePath, source.toUtf8()));
+    const QString target = dir.filePath(QStringLiteral("result.html"));
+    QVERIFY(writeBytes(target, QByteArrayLiteral("previous")));
+    MainWindow window(settings);
+    if (!window.exportService()->isAvailable(ExportService::Format::Html)) { QSKIP("Pandoc is required"); }
+    window.show();
+    QVERIFY(window.openDocument(sourcePath));
+    window.editor()->moveCursor(QTextCursor::End);
+    window.editor()->insertPlainText(QStringLiteral("\nUnsavedMarker\n"));
+    const QString snapshot = window.session()->sourceText();
+    QSignalSpy finished(window.exportService(), &ExportService::finished);
+    int stage = 0;
+    bool sawWarning = false;
+    bool sawOverwrite = false;
+    bool timedOut = false;
+    QElapsedTimer elapsed;
+    elapsed.start();
+    QTimer responder;
+    responder.setInterval(20);
+    connect(&responder, &QTimer::timeout, this, [&] {
+        auto* modal = qApp->activeModalWidget();
+        if (elapsed.elapsed() > 15000) {
+            timedOut = true;
+            if (auto* dialog = qobject_cast<QDialog*>(modal)) { dialog->reject(); }
+            window.exportService()->cancel();
+            return;
+        }
+        if (stage == 0) {
+            auto* dialog = window.findChild<QDialog*>(QStringLiteral("exportOptions"));
+            if (!dialog) { return; }
+            auto* field = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"));
+            if (!field) { dialog->reject(); return; }
+            field->setChecked(keepSource);
+            stage = 1;
+            dialog->accept();
+        } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
+            file->selectFile(target);
+            stage = 2;
+            QMetaObject::invokeMethod(file, "accept", Qt::QueuedConnection);
+        } else if (auto* message = qobject_cast<QMessageBox*>(modal)) {
+            if (message->standardButtons().testFlag(QMessageBox::Yes)) {
+                sawOverwrite = true;
+                message->button(QMessageBox::Yes)->click();
+            } else {
+                sawWarning = message->icon() == QMessageBox::Warning
+                    && message->detailedText().contains(QStringLiteral("Диаграмма 1"));
+                message->accept();
+            }
+        }
+    });
+    responder.start();
+    window.findChild<QAction*>(QStringLiteral("exportAction"))->trigger();
+    QVERIFY(awaitResult(finished));
+    responder.stop();
+    QVERIFY(!timedOut && sawOverwrite && sawWarning && stage == 2);
+    QCOMPARE(finished.first().at(0).toBool(), keepSource);
+    QCOMPARE(settings.value(QStringLiteral("export/diagrams/keepSourceOnError")).toBool(), keepSource);
+    if (keepSource) {
+        const QByteArray html = readBytes(target);
+        QVERIFY(html.contains("FAIL") && html.contains("UnsavedMarker"));
+        QVERIFY(!html.contains("data:image/svg+xml"));
+        QCOMPARE(window.exportService()->warnings().size(), 1);
+    } else {
+        QCOMPARE(readBytes(target), QByteArrayLiteral("previous"));
+    }
+    QCOMPARE(readBytes(sourcePath), source.toUtf8());
+    QCOMPARE(window.session()->sourceText(), snapshot);
+    QVERIFY(window.session()->isModified());
+    QVERIFY(temporaryExports(dir.path()).isEmpty());
 }
 
 void ExportTests::diagramReadabilityWarning()
@@ -1348,9 +1589,11 @@ void ExportTests::diagramSettings()
     ExportDiagramWidget input(settings);
     input.setPaginationSupported(true);
     QCOMPARE(input.options().dpi, 150);
+    QVERIFY(!input.options().keepSourceOnError);
     QCOMPARE(input.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
     input.findChild<QComboBox*>(QStringLiteral("exportDiagramDpi"))->setCurrentIndex(1);
     input.findChild<QCheckBox*>(QStringLiteral("exportDiagramDark"))->setChecked(true);
+    input.findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"))->setChecked(true);
     input.findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"))->setChecked(false);
     input.save(settings);
     settings.sync();
@@ -1359,20 +1602,24 @@ void ExportTests::diagramSettings()
     restored.setPaginationSupported(true);
     QCOMPARE(restored.options().dpi, 300);
     QVERIFY(restored.options().dark);
+    QVERIFY(restored.options().keepSourceOnError);
     QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Warn);
     restored.reset();
     QCOMPARE(restored.options().dpi, 150);
     QVERIFY(!restored.options().dark);
+    QVERIFY(!restored.options().keepSourceOnError);
     QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
     restored.setPaginationSupported(false);
     QCOMPARE(restored.options().overflow, DiagramOptions::OverflowPolicy::Warn);
     settings.setValue(QStringLiteral("export/diagrams/dpi"), -300);
     settings.setValue(QStringLiteral("export/diagrams/dark"), QStringLiteral("broken"));
     settings.setValue(QStringLiteral("export/diagrams/paginate"), QStringLiteral("broken"));
+    settings.setValue(QStringLiteral("export/diagrams/keepSourceOnError"), QStringLiteral("broken"));
     ExportDiagramWidget corrupt(settings);
     corrupt.setPaginationSupported(true);
     QCOMPARE(corrupt.options().dpi, 150);
     QVERIFY(!corrupt.options().dark);
+    QVERIFY(!corrupt.options().keepSourceOnError);
     QCOMPARE(corrupt.options().overflow, DiagramOptions::OverflowPolicy::Paginate);
 }
 
@@ -1786,14 +2033,27 @@ void ExportTests::optionsDialog()
         inspected = formats && formats->count() == 5 && font && !font->isEnabled()
                     && monoFont && !monoFont->isEnabled()
                     && monoFont->text() == QStringLiteral("DejaVu Sans Mono")
-                    && page && !page->isEnabled() && tabs && tabs->count() == 3;
+                    && page && page->isEnabled() && tabs && tabs->count() == 3;
         if (inspected) {
+            auto* paginateHtml = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
+            auto* keepSource = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramKeepSource"));
+            inspected &= paginateHtml && !paginateHtml->isEnabled()
+                && keepSource && !keepSource->isChecked();
+            auto* left = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginLeft"));
+            auto* right = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginRight"));
+            auto* buttons = dialog->findChild<QDialogButtonBox*>();
+            page->setCurrentIndex(static_cast<int>(PageOptions::Paper::A5));
+            left->setValue(100);
+            right->setValue(100);
+            inspected &= !buttons->button(QDialogButtonBox::Ok)->isEnabled();
             for (const int ebook : {3, 4}) {
                 formats->setCurrentIndex(ebook);
                 auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
                 inspected &= paginate && paginate->isEnabled() && !page->isEnabled()
                     && !font->isEnabled() && !monoFont->isEnabled();
+                inspected &= buttons->button(QDialogButtonBox::Ok)->isEnabled();
             }
+            dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
             formats->setCurrentIndex(1); // ODT supports page and diagram settings too.
             auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
             inspected &= page->isEnabled() && paginate && paginate->isEnabled() && !font->isEnabled();
@@ -1804,6 +2064,7 @@ void ExportTests::optionsDialog()
                 auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
                 inspected &= paginate && paginate->isEnabled() && paginate->isChecked();
                 paginate->setChecked(false);
+                keepSource->setChecked(true);
                 page->setCurrentIndex(static_cast<int>(PageOptions::Paper::A5));
                 auto* left = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginLeft"));
                 auto* right = dialog->findChild<QDoubleSpinBox*>(QStringLiteral("exportMarginRight"));
@@ -1814,6 +2075,7 @@ void ExportTests::optionsDialog()
                 dialog->findChild<QPushButton*>(QStringLiteral("exportReset"))->click();
                 inspected &= page->currentIndex() == 0 && left->value() == 25 && right->value() == 25;
                 inspected &= paginate->isChecked();
+                inspected &= !keepSource->isChecked();
                 tabs->setCurrentIndex(2);
                 inspected &= dialog->height() <= 600;
             }

@@ -35,9 +35,16 @@ ExportDiagramWidget::ExportDiagramWidget(QSettings& settings, QWidget* parent) :
     m_paginate = new QCheckBox(tr("Обзор и крупные фрагменты"), this);
     m_paginate->setObjectName(QStringLiteral("exportDiagramPaginate"));
     m_paginate->setChecked(settingBool(settings, QStringLiteral("export/diagrams/paginate"), true));
+    m_keepSource = new QCheckBox(tr("Сохранить исходный Mermaid при ошибке"), this);
+    m_keepSource->setObjectName(QStringLiteral("exportDiagramKeepSource"));
+    m_keepSource->setChecked(settingBool(settings, QStringLiteral("export/diagrams/keepSourceOnError"), false));
+    m_keepSource->setToolTip(tr("Экспорт может содержать код вместо схемы. Ошибки будут показаны "
+                              "в предупреждении; исходный Markdown не изменяется."));
     auto* note = new QLabel(tr("PDF/XeLaTeX и ODT: подписи меньше 8 пт дополняются перекрывающимися "
         "фрагментами от 8 пт. Исходная схема и направление стрелок сохраняются. "
-        "При невозможности разбиения экспорт останавливается. Без разбиения — предупреждение. "
+        "По умолчанию ошибка схемы останавливает экспорт. При сохранении исходного Mermaid "
+        "результат может содержать код вместо изображения и предупреждение. "
+        "Без разбиения — предупреждение о масштабе. "
         "EPUB/FB2: экранный ориентир 640×960 px, подписи фрагментов около 16,4 px. "
         "Читалка может менять масштаб; используйте увеличение изображения. Это не формат бумаги. "
         "Typst пока без разбиения. DPI применяется только к PNG; HTML использует SVG."), this);
@@ -45,6 +52,7 @@ ExportDiagramWidget::ExportDiagramWidget(QSettings& settings, QWidget* parent) :
     form->addRow(tr("Качество PNG:"), m_dpi);
     form->addRow(m_dark);
     form->addRow(m_paginate);
+    form->addRow(m_keepSource);
     form->addRow(note);
 }
 
@@ -53,6 +61,7 @@ DiagramOptions ExportDiagramWidget::options() const
     DiagramOptions result;
     result.dpi = m_dpi->currentData().toInt();
     result.dark = m_dark->isChecked();
+    result.keepSourceOnError = m_keepSource->isChecked();
     result.overflow = m_paginate->isEnabled() && m_paginate->isChecked()
         ? DiagramOptions::OverflowPolicy::Paginate : DiagramOptions::OverflowPolicy::Warn;
     return result;
@@ -68,6 +77,7 @@ void ExportDiagramWidget::reset()
     m_dpi->setCurrentIndex(0);
     m_dark->setChecked(false);
     m_paginate->setChecked(true);
+    m_keepSource->setChecked(false);
 }
 
 void ExportDiagramWidget::save(QSettings& settings) const
@@ -75,4 +85,5 @@ void ExportDiagramWidget::save(QSettings& settings) const
     settings.setValue(QStringLiteral("export/diagrams/dpi"), m_dpi->currentData());
     settings.setValue(QStringLiteral("export/diagrams/dark"), m_dark->isChecked());
     settings.setValue(QStringLiteral("export/diagrams/paginate"), m_paginate->isChecked());
+    settings.setValue(QStringLiteral("export/diagrams/keepSourceOnError"), m_keepSource->isChecked());
 }

@@ -46,6 +46,8 @@ add_library(mdgui_core STATIC
     src/export/export_preparation.h
     src/export/page_options.cpp
     src/export/page_options.h
+    src/export/html_styles.cpp
+    src/export/html_styles.h
     src/export/odt_styles.cpp
     src/export/odt_styles.h
     src/export/diagram_pages.cpp
