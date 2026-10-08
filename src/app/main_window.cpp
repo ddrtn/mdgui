@@ -705,9 +705,11 @@ void MainWindow::chooseExport()
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
         const bool odt = format == ExportService::Format::Odt;
-        const bool paragraphSupported = html || odt || (pdf
+        const bool epub = format == ExportService::Format::Epub;
+        const bool paragraphSupported = html || odt || epub || (pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
-        paragraphInput->setSupported(paragraphSupported, odt ? ExportParagraphWidget::Format::Odt
+        paragraphInput->setSupported(paragraphSupported, epub ? ExportParagraphWidget::Format::Epub
+            : odt ? ExportParagraphWidget::Format::Odt
             : pdf ? ExportParagraphWidget::Format::Pdf : ExportParagraphWidget::Format::Html);
         const bool pageSupported = format == ExportService::Format::Odt || html
             || (pdf && QFileInfo(m_export->pdfEngine()).baseName() != QStringLiteral("typst"));
@@ -717,7 +719,7 @@ void MainWindow::chooseExport()
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
         diagramInput->setPaginationSupported((pageSupported && !html) || ebook);
         const auto paragraph = paragraphInput->options();
-        const bool paragraphFits = !paragraphSupported || !paragraph.enabled
+        const bool paragraphFits = !pageSupported || !paragraphSupported || !paragraph.enabled
             || paragraph.firstLineMm < pageInput->options().contentSizeMm().width();
         buttons->button(QDialogButtonBox::Ok)->setEnabled(available
             && (!pageSupported || pageInput->options().isValid()) && paragraphFits);
@@ -764,6 +766,7 @@ void MainWindow::chooseExport()
     ExportOptions options;
     options.diagrams = diagramInput->options();
     if (format == ExportService::Format::Html || format == ExportService::Format::Odt
+        || format == ExportService::Format::Epub
         || (format == ExportService::Format::Pdf
         && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"))) {
         options.paragraph = paragraphInput->options();

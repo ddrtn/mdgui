@@ -10,4 +10,7 @@ QByteArray printHeader(const PageOptions& page);
 // Targets only wrappers created by the trusted HTML paragraph filter.
 // Disabled or invalid profiles produce no extra styling.
 QByteArray paragraphHeader(const ParagraphOptions& paragraph);
+// EPUB chapter sections require a scoped wrapper selector without body >.
+// Does not impose paper size or replace the writer's default ebook stylesheet.
+QByteArray epubParagraphHeader(const ParagraphOptions& paragraph);
 } // namespace HtmlStyles

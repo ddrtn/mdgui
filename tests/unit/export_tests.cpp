@@ -2078,7 +2078,8 @@ void ExportTests::optionsDialog()
                 inspected &= paginate && paginate->isEnabled() && !page->isEnabled()
                     && !font->isEnabled() && !monoFont->isEnabled();
                 inspected &= buttons->button(QDialogButtonBox::Ok)->isEnabled();
-                inspected &= !paragraph->isEnabled() && !alignment->isEnabled() && paragraph->isChecked();
+                inspected &= paragraph->isEnabled() == (ebook == 3)
+                    && alignment->isEnabled() == (ebook == 3) && paragraph->isChecked();
             }
             formats->setCurrentIndex(2);
             inspected &= paragraph->isEnabled() && alignment->isEnabled();

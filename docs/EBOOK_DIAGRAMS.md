@@ -38,3 +38,24 @@ Portable tests inspect EPUB XHTML/resources/default CSS and FB2 XML/base64,
 compare embedded PNGs to preparation outputs, and cover both DPI profiles,
 fragment disabling, invalid paper settings, unsupported crops and cancellation.
 Real reader/device interoperability remains a separate manual acceptance check.
+
+## Ordinary EPUB paragraphs
+
+The optional paragraph profile uses a separate, fixed Lua filter before figure
+grouping. It wraps only original top-level paragraphs in `mdgui-paragraph` divs.
+Lists, quotes, tables, code and paragraphs containing images (including linked
+images) are excluded. Exact generated image/caption pairs are recognised using
+the three-column screen manifest; unrelated emphasis text is not a caption.
+
+An additional header style targets `div.mdgui-paragraph > p`, including wrappers
+moved into chapter sections/files by the EPUB writer. It contains only validated
+alignment and numeric indent/margins/line-height. It augments the existing figure
+CSS without replacing Pandoc's ebook stylesheet or modifying resource bytes.
+Millimetres and points are CSS lengths, not physical device measurements.
+No paper profile, `@page`, `!important`, fixed layout or user code is added.
+Disabled profiles retain the original styling; FB2 does not accept this profile.
+
+The GUI preserves settings when switching formats, disables paper controls for
+EPUB and does not check indentation against the stored print page. Exports with
+an enabled profile explicitly warn that readers may override paragraph styling.
+CSS/content checks do not establish visual interoperability with actual readers.

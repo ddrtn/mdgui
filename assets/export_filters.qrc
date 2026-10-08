@@ -5,5 +5,6 @@
     <file alias="html_paragraphs.lua">export/html_paragraphs.lua</file>
     <file alias="latex_paragraphs.lua">export/latex_paragraphs.lua</file>
     <file alias="odt_paragraphs.lua">export/odt_paragraphs.lua</file>
+    <file alias="epub_paragraphs.lua">export/epub_paragraphs.lua</file>
   </qresource>
 </RCC>

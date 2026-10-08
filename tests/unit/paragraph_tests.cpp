@@ -20,6 +20,7 @@
 #include <QFileDialog>
 #include <QImage>
 #include <QMap>
+#include <QMessageBox>
 #include <QProcess>
 #include <QPushButton>
 #include <QRectF>
@@ -137,7 +138,14 @@ private slots:
     void realOdt_data();
     void realOdt();
     void realOdtLongParagraph();
-    void odtFromDialog();
+    void profileFromDialog_data();
+    void profileFromDialog();
+    void epubHeader();
+    void realEpub_data();
+    void realEpub();
+    void epubManifestFailures_data();
+    void epubManifestFailures();
+    void epubFailurePreservesTarget();
 };
 
 void ParagraphTests::validation()
@@ -236,7 +244,7 @@ void ParagraphTests::rejectionPreservesTarget()
     ExportOptions options;
     options.overwrite = true;
     options.paragraph.enabled = true;
-    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Epub, ExportService::Format::Fb2}) {
+    for (const auto format : {ExportService::Format::Pdf, ExportService::Format::Fb2}) {
         QString error;
         QVERIFY(!service.start("# Source", {}, target, format, options, &error));
         QVERIFY(error.contains(QStringLiteral("абзаца")));
@@ -245,8 +253,10 @@ void ParagraphTests::rejectionPreservesTarget()
                                  std::numeric_limits<double>::quiet_NaN()}) {
         options.paragraph.afterPt = invalid;
         QString error;
-        QVERIFY(!service.start("# Source", {}, target, ExportService::Format::Html, options, &error));
-        QVERIFY(!error.isEmpty());
+        for (const auto format : {ExportService::Format::Html, ExportService::Format::Epub}) {
+            QVERIFY(!service.start("# Source", {}, target, format, options, &error));
+            QVERIFY(!error.isEmpty());
+        }
     }
     QVERIFY(started.isEmpty() && !service.isBusy());
     QCOMPARE(readBytes(target), QByteArray("previous"));
@@ -290,6 +300,8 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
             formats->setCurrentIndex(1);
             verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
             formats->setCurrentIndex(3);
+            verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
+            formats->setCurrentIndex(4);
             verified &= !enabled->isEnabled() && !alignment->isEnabled() && panel->options() == paragraph;
             formats->setCurrentIndex(2);
             verified &= enabled->isEnabled() && alignment->isEnabled() && panel->options() == paragraph;
@@ -308,6 +320,10 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
                 verified &= buttons->button(QDialogButtonBox::Ok)->isEnabled()
                     == window.exportService()->isAvailable(static_cast<ExportService::Format>(format));
             }
+            formats->setCurrentIndex(3);
+            firstLine->setValue(30); // EPUB is not constrained by the stored 20 mm paper area.
+            verified &= buttons->button(QDialogButtonBox::Ok)->isEnabled()
+                == window.exportService()->isAvailable(ExportService::Format::Epub);
             formats->setCurrentIndex(2);
             paper->setCurrentIndex(static_cast<int>(PageOptions::Paper::A4));
             firstLine->setValue(7.5);
@@ -316,6 +332,9 @@ void ParagraphTests::dialogKeepsProfileAndFitsScreen()
             }
             if (qEnvironmentVariableIsSet("MDGUI_PARAGRAPH_SCREENSHOT_ODT")) {
                 formats->setCurrentIndex(1);
+            }
+            if (qEnvironmentVariableIsSet("MDGUI_PARAGRAPH_SCREENSHOT_EPUB")) {
+                formats->setCurrentIndex(3);
             }
             verified &= dialog->height() <= 600;
             const QString screenshot = qEnvironmentVariable("MDGUI_PARAGRAPH_SCREENSHOT");
@@ -787,25 +806,33 @@ void ParagraphTests::realOdtLongParagraph()
     if (!artifacts.isEmpty()) { QVERIFY(QFile::copy(target, QDir(artifacts).filePath("odt-long.odt"))); }
 }
 
-void ParagraphTests::odtFromDialog()
+void ParagraphTests::profileFromDialog_data()
 {
+    QTest::addColumn<ExportService::Format>("format");
+    QTest::newRow("odt") << ExportService::Format::Odt;
+    QTest::newRow("epub") << ExportService::Format::Epub;
+}
+
+void ParagraphTests::profileFromDialog()
+{
+    QFETCH(ExportService::Format, format);
     const bool nativeDialogs = qApp->testAttribute(Qt::AA_DontUseNativeDialogs);
     const auto restore = qScopeGuard([&] { qApp->setAttribute(Qt::AA_DontUseNativeDialogs, nativeDialogs); });
     qApp->setAttribute(Qt::AA_DontUseNativeDialogs, true);
     QTemporaryDir dir;
     QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
     MainWindow window(settings);
-    if (!window.exportService()->isAvailable(ExportService::Format::Odt)) { QSKIP("Pandoc is required"); }
+    if (!window.exportService()->isAvailable(format)) { QSKIP("Pandoc is required"); }
     window.show();
     window.session()->document()->setPlainText(QStringLiteral("# Заголовок\n\nUnsavedMarker Несохранённый текст.\n"));
     window.session()->document()->setModified(true);
-    settings.setValue(QStringLiteral("export/format"), static_cast<int>(ExportService::Format::Odt));
+    settings.setValue(QStringLiteral("export/format"), static_cast<int>(format));
     settings.setValue(QStringLiteral("export/directory"), dir.path());
-    const QString target = dir.filePath("dialog.odt");
+    const QString target = dir.filePath("dialog." + ExportService::extension(format));
     QSignalSpy finished(window.exportService(), &ExportService::finished);
     QElapsedTimer elapsed;
     elapsed.start();
-    bool inspected = false, timedOut = false;
+    bool inspected = false, timedOut = false, sawWarning = false;
     QTimer responder;
     responder.setInterval(20);
     connect(&responder, &QTimer::timeout, this, [&] {
@@ -814,6 +841,10 @@ void ParagraphTests::odtFromDialog()
             timedOut = true;
             if (auto* dialog = qobject_cast<QDialog*>(modal)) { dialog->reject(); }
             window.exportService()->cancel();
+        } else if (auto* warning = qobject_cast<QMessageBox*>(modal)) {
+            sawWarning = warning->objectName() == QStringLiteral("exportWarnings")
+                && warning->detailedText().contains(QStringLiteral("рекомендательны"));
+            warning->accept();
         } else if (auto* file = qobject_cast<QFileDialog*>(modal)) {
             file->selectFile(target);
             QMetaObject::invokeMethod(file, "accept", Qt::QueuedConnection);
@@ -838,13 +869,257 @@ void ParagraphTests::odtFromDialog()
     QVERIFY(!timedOut && inspected);
     QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
     const auto entries = zipEntries(target);
-    QVERIFY(entries["content.xml"].contains("UnsavedMarker") && entries["content.xml"].contains("MDGUIBodyParagraph"));
-    QVERIFY(entries["styles.xml"].contains("7.500mm") && entries["styles.xml"].contains("160.000%"));
-    QVERIFY(entries["styles.xml"].contains("fo:text-align=\"right\""));
+    if (format == ExportService::Format::Odt) {
+        QVERIFY(entries["content.xml"].contains("UnsavedMarker") && entries["content.xml"].contains("MDGUIBodyParagraph"));
+        QVERIFY(entries["styles.xml"].contains("7.500mm") && entries["styles.xml"].contains("160.000%"));
+        QVERIFY(entries["styles.xml"].contains("fo:text-align=\"right\""));
+    } else {
+        QByteArray chapters;
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            if (it.key().startsWith("EPUB/text/") && it.key().endsWith(".xhtml")) { chapters += it.value(); }
+        }
+        QVERIFY(chapters.contains("UnsavedMarker") && chapters.contains("mdgui-paragraph"));
+        QVERIFY(chapters.contains("text-align: right;") && chapters.contains("text-indent: 7.500mm;"));
+        QVERIFY(sawWarning);
+        QCOMPARE(window.exportService()->warnings().size(), 1);
+    }
     QVERIFY(settings.value(QStringLiteral("export/paragraph/enabled")).toBool());
     QCOMPARE(settings.value(QStringLiteral("export/paragraph/firstLineMm")).toDouble(), 7.5);
     QVERIFY(window.session()->isModified());
     QVERIFY(window.session()->sourceText().contains("UnsavedMarker"));
+}
+
+void ParagraphTests::epubHeader()
+{
+    ParagraphOptions p;
+    QVERIFY(HtmlStyles::epubParagraphHeader(p).isEmpty());
+    p.enabled = true;
+    p.firstLineMm = 7.5;
+    p.beforePt = 3.5;
+    p.afterPt = 12;
+    p.lineSpacing = 1.6;
+    const QLocale locale;
+    const auto restore = qScopeGuard([&] { QLocale::setDefault(locale); });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+    for (int alignment = 0; alignment < 4; ++alignment) {
+        p.alignment = static_cast<ParagraphOptions::Alignment>(alignment);
+        const QByteArray css = HtmlStyles::epubParagraphHeader(p);
+        QCOMPARE(css, HtmlStyles::paragraphHeader(p).replace("body > div", "div"));
+        QVERIFY(css.contains("text-indent: 7.500mm;") && css.contains("line-height: 1.600;"));
+        QVERIFY(!css.contains("@page") && !css.contains("!important") && !css.contains("body >"));
+    }
+    p.firstLineMm = 30;
+    p.beforePt = 72;
+    p.afterPt = 72;
+    p.lineSpacing = 3;
+    QVERIFY(HtmlStyles::epubParagraphHeader(p).contains("line-height: 3.000;"));
+    p.firstLineMm = std::numeric_limits<double>::quiet_NaN();
+    QVERIFY(HtmlStyles::epubParagraphHeader(p).isEmpty());
+}
+
+void ParagraphTests::realEpub_data()
+{
+    QTest::addColumn<int>("alignment");
+    QTest::addColumn<bool>("enabled");
+    QTest::newRow("epub-disabled") << 0 << false;
+    QTest::newRow("epub-left") << 0 << true;
+    QTest::newRow("epub-justify") << 1 << true;
+    QTest::newRow("epub-center") << 2 << true;
+    QTest::newRow("epub-right") << 3 << true;
+}
+
+void ParagraphTests::realEpub()
+{
+    QFETCH(int, alignment);
+    QFETCH(bool, enabled);
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QLocale locale;
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererSet = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        QLocale::setDefault(locale);
+        if (rendererSet) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    QLocale::setDefault(QLocale(QLocale::German, QLocale::Germany));
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString sourcePath = dir.filePath("source.md");
+    QVERIFY(writeBytes(sourcePath, "OriginalOnDisk"));
+    QImage image(24, 24, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(dir.filePath("ordinary.png")));
+    const QString source = QStringLiteral("# Первая глава\n\nFirstMarker **жирный** and `inline`.\n\n"
+        "SecondMarker Вторая строка.  \nNextLineMarker Продолжение.\n\n"
+        "- ListMarker пункт\n\n  ListContinuation продолжение\n\n> QuoteMarker цитата\n\n"
+        "| TableMarker | Value |\n| --- | --- |\n| A | Б |\n\n"
+        "```cpp\n// CodeMarker Русский комментарий\nint value = 42;\n```\n\n"
+        "![Ordinary](ordinary.png)\n\n[![Linked](ordinary.png)](https://example.org/)\n\n"
+        "```mermaid\nWIDE\n```\n\n> ```mermaid\n> A\n> ```\n\n"
+        "# Вторая глава\n\nLongStart ")
+        + QStringLiteral("Строка длинного абзаца без принудительных переносов. ").repeated(180)
+        + QStringLiteral(" LongEnd\n\n*Диаграмма Mermaid 1*\n\nEndMarker Завершение.\n");
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    const QString baselinePath = dir.filePath("baseline.epub");
+    QVERIFY(service.start(source, sourcePath, baselinePath, ExportService::Format::Epub));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const int baselineWarnings = service.warnings().size();
+    finished.clear();
+    ExportOptions options;
+    options.paragraph.enabled = enabled;
+    options.paragraph.alignment = static_cast<ParagraphOptions::Alignment>(alignment);
+    options.paragraph.firstLineMm = 7.5;
+    options.paragraph.beforePt = 3.5;
+    options.paragraph.afterPt = 12;
+    options.paragraph.lineSpacing = 1.6;
+    // Even invalid stored paper settings must not influence a reflowable book.
+    options.page.paper = PageOptions::Paper::Custom;
+    options.page.widthMm = 70;
+    options.page.leftMm = 1000;
+    const QString target = dir.filePath(QStringLiteral("Книга ' #%.epub"));
+    QVERIFY(service.start(source, sourcePath, target, ExportService::Format::Epub, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QCOMPARE(service.warnings().size(), baselineWarnings + (enabled ? 1 : 0));
+    if (enabled) { QVERIFY(service.warnings().last().contains(QStringLiteral("рекомендательны"))); }
+    const auto entries = zipEntries(target);
+    const auto baseline = zipEntries(baselinePath);
+    QVERIFY(!entries.isEmpty());
+    QCOMPARE(entries.keys(), baseline.keys());
+    const QString htmlNs = QStringLiteral("http://www.w3.org/1999/xhtml");
+    int chapters = 0, marked = 0, markedChapters = 0, figures = 0;
+    QByteArray bodies;
+    for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+        if (it.key().endsWith(".css") || it.key().startsWith("EPUB/media/")) {
+            QCOMPARE(it.value(), baseline[it.key()]);
+        }
+        if (!it.key().startsWith("EPUB/text/") || !it.key().endsWith(".xhtml")) { continue; }
+        ++chapters;
+        QDomDocument chapter, original;
+        QVERIFY(parseDom(chapter, it.value()) && parseDom(original, baseline[it.key()]));
+        const auto styleNodes = chapter.elementsByTagNameNS(htmlNs, QStringLiteral("style"));
+        int profileHeaders = 0;
+        for (int index = 0; index < styleNodes.size(); ++index) {
+            const auto style = styleNodes.at(index).toElement();
+            if (style.attribute(QStringLiteral("id")) == QStringLiteral("mdgui-paragraph-style")) {
+                ++profileHeaders;
+                const auto css = HtmlStyles::epubParagraphHeader(options.paragraph);
+                const auto start = css.indexOf('\n') + 1;
+                const auto end = css.lastIndexOf("</style>");
+                QCOMPARE(style.text().simplified(), QString::fromUtf8(css.mid(start, end - start)).simplified());
+            }
+        }
+        QCOMPARE(profileHeaders, enabled ? 1 : 0);
+        QVERIFY(!it.value().contains("@page") && !it.value().contains("mdgui-print-page"));
+        const auto body = chapter.elementsByTagNameNS(htmlNs, QStringLiteral("body")).at(0);
+        const auto divs = chapter.elementsByTagNameNS(htmlNs, QStringLiteral("div"));
+        int chapterMarked = 0;
+        for (int index = divs.size() - 1; index >= 0; --index) {
+            auto element = divs.at(index).toElement();
+            const QString classes = element.attribute(QStringLiteral("class"));
+            if (classes.split(QLatin1Char(' ')).contains(QStringLiteral("mdgui-diagram"))) { ++figures; }
+            if (classes != QStringLiteral("mdgui-paragraph")) { continue; }
+            ++chapterMarked;
+            const auto paragraph = element.firstChildElement();
+            QCOMPARE(paragraph.localName(), QStringLiteral("p"));
+            QVERIFY(paragraph.text().startsWith("FirstMarker") || paragraph.text().startsWith("SecondMarker")
+                || paragraph.text().startsWith("LongStart") || paragraph.text().startsWith("EndMarker")
+                || paragraph.text() == QStringLiteral("Диаграмма Mermaid 1"));
+            auto parent = element.parentNode();
+            while (!element.firstChild().isNull()) { parent.insertBefore(element.firstChild(), element); }
+            parent.removeChild(element);
+        }
+        marked += chapterMarked;
+        markedChapters += chapterMarked > 0 ? 1 : 0;
+        QCOMPARE(nodeBytes(body), nodeBytes(original.elementsByTagNameNS(htmlNs, QStringLiteral("body")).at(0)));
+        bodies += nodeBytes(body);
+    }
+    QVERIFY(chapters >= 2 && figures > 2); // A split wide diagram and a nested diagram.
+    QCOMPARE(marked, enabled ? 5 : 0);
+    QCOMPARE(markedChapters, enabled ? 2 : 0);
+    QVERIFY(bodies.contains("LongStart") && bodies.contains("LongEnd"));
+    QVERIFY(bodies.contains(QStringLiteral("Русский комментарий").toUtf8()));
+    QCOMPARE(readBytes(sourcePath), QByteArray("OriginalOnDisk"));
+    QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    const QString artifacts = qEnvironmentVariable("MDGUI_PARAGRAPH_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        QVERIFY(QFile::copy(target, QDir(artifacts).filePath(QString::fromLatin1(QTest::currentDataTag()) + ".epub")));
+        if (enabled && alignment == 0) { QVERIFY(QFile::copy(baselinePath, QDir(artifacts).filePath("epub-baseline.epub"))); }
+    }
+}
+
+void ParagraphTests::epubManifestFailures_data()
+{
+    QTest::addColumn<int>("failure");
+    const QStringList names = {"missing-width", "invalid-width", "nonfinite-width", "duplicate-url",
+                              "changed-caption", "too-large", "wrong-writer", "missing-manifest"};
+    for (int index = 0; index < names.size(); ++index) { QTest::newRow(qPrintable(names[index])) << index; }
+}
+
+void ParagraphTests::epubManifestFailures()
+{
+    QFETCH(int, failure);
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    ExportService initializeResources(nullptr, pandoc);
+    QTemporaryDir dir;
+    const QString filter = dir.filePath("epub_paragraphs.lua");
+    QVERIFY(QFile::copy(QStringLiteral(":/export/epub_paragraphs.lua"), filter));
+    QImage image(24, 24, QImage::Format_RGB32);
+    image.fill(Qt::blue);
+    QVERIFY(image.save(dir.filePath("image.png")));
+    QByteArray manifest("image.png\tCaption\t24\n");
+    switch (failure) {
+    case 0: manifest = "image.png\tCaption\n"; break;
+    case 1: manifest = "image.png\tCaption\t0\n"; break;
+    case 2: manifest = "image.png\tCaption\tinf\n"; break;
+    case 3: manifest += manifest; break;
+    case 4: manifest = "image.png\tChanged\t24\n"; break;
+    case 5: manifest = QByteArray(1024 * 1024 + 1, 'x'); break;
+    }
+    if (failure != 7) { QVERIFY(writeBytes(dir.filePath("diagram-figures.tsv"), manifest)); }
+    QVERIFY(writeBytes(dir.filePath("source.md"), "![Diagram](image.png)\n\n*Caption*\n\nOrdinary.\n"));
+    QProcess process;
+    process.setWorkingDirectory(dir.path());
+    process.start(pandoc, {"--from=gfm", failure == 6 ? "--to=html" : "--to=epub",
+                           "--lua-filter=" + filter, "--output=result.epub", "source.md"});
+    QVERIFY(process.waitForFinished(15000));
+    QVERIFY2(process.exitCode() != 0, process.readAllStandardError().constData());
+}
+
+void ParagraphTests::epubFailurePreservesTarget()
+{
+    const QString pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Pandoc is required"); }
+    const QByteArray renderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererSet = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (rendererSet) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir dir;
+    const QString target = dir.filePath("previous.epub");
+    QVERIFY(writeBytes(target, "previous book"));
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options;
+    options.overwrite = true;
+    options.paragraph.enabled = true;
+    QVERIFY(service.start("```mermaid\nFAIL\n```\n", {}, target, ExportService::Format::Epub, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY(!finished.first().at(0).toBool());
+    QCOMPARE(readBytes(target), QByteArray("previous book"));
+    finished.clear();
+    QVERIFY(service.start("```mermaid\nSLOW\n```\n", {}, target, ExportService::Format::Epub, options));
+    QTimer::singleShot(50, &service, &ExportService::cancel);
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    QVERIFY(!finished.first().at(0).toBool() && service.wasCancelled());
+    QCOMPARE(readBytes(target), QByteArray("previous book"));
+    QVERIFY(QDir(dir.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
 }
 
 QTEST_MAIN(ParagraphTests)

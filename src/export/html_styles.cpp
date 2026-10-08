@@ -1,6 +1,7 @@
 #include "html_styles.h"
 
-QByteArray HtmlStyles::paragraphHeader(const ParagraphOptions& paragraph)
+namespace {
+QByteArray paragraphCss(const ParagraphOptions& paragraph, const QString& selector)
 {
     if (!paragraph.enabled || !paragraph.isValid()) {
         return {};
@@ -14,16 +15,27 @@ QByteArray HtmlStyles::paragraphHeader(const ParagraphOptions& paragraph)
     }
     return QStringLiteral(
         "<style id=\"mdgui-paragraph-style\" type=\"text/css\">\n"
-        "body > div.mdgui-paragraph > p {\n"
-        "  text-align: %1;\n"
-        "  text-indent: %2mm;\n"
-        "  margin-top: %3pt;\n"
-        "  margin-bottom: %4pt;\n"
-        "  line-height: %5;\n"
+        "%1 {\n"
+        "  text-align: %2;\n"
+        "  text-indent: %3mm;\n"
+        "  margin-top: %4pt;\n"
+        "  margin-bottom: %5pt;\n"
+        "  line-height: %6;\n"
         "}\n</style>\n")
-        .arg(alignment).arg(paragraph.firstLineMm, 0, 'f', 3)
+        .arg(selector).arg(alignment).arg(paragraph.firstLineMm, 0, 'f', 3)
         .arg(paragraph.beforePt, 0, 'f', 3).arg(paragraph.afterPt, 0, 'f', 3)
         .arg(paragraph.lineSpacing, 0, 'f', 3).toUtf8();
+}
+} // namespace
+
+QByteArray HtmlStyles::paragraphHeader(const ParagraphOptions& paragraph)
+{
+    return paragraphCss(paragraph, QStringLiteral("body > div.mdgui-paragraph > p"));
+}
+
+QByteArray HtmlStyles::epubParagraphHeader(const ParagraphOptions& paragraph)
+{
+    return paragraphCss(paragraph, QStringLiteral("div.mdgui-paragraph > p"));
 }
 
 QByteArray HtmlStyles::printHeader(const PageOptions& page)

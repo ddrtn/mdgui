@@ -157,8 +157,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     const bool latexParagraphs = format == Format::Pdf
         && QFileInfo(m_pdfEngine).baseName() == QStringLiteral("xelatex");
-    if (options.paragraph.enabled && format != Format::Html && format != Format::Odt && !latexParagraphs) {
-        errorText(error, tr("Параметры абзаца поддерживаются для HTML, ODT и PDF/XeLaTeX, но не этого движка/формата."));
+    const bool epubParagraphs = format == Format::Epub && options.paragraph.enabled;
+    if (options.paragraph.enabled && format != Format::Html && format != Format::Odt
+        && format != Format::Epub && !latexParagraphs) {
+        errorText(error, tr("Параметры абзаца поддерживаются для HTML, ODT, EPUB и PDF/XeLaTeX, но не этого движка/формата."));
         return false;
     }
     if ((format == Format::Pdf || format == Format::Odt || format == Format::Html)
@@ -320,6 +322,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
+    if (epubParagraphs) {
+        const QString filterPath = m_temporary->filePath(QStringLiteral("epub_paragraphs.lua"));
+        QFile resource(QStringLiteral(":/export/epub_paragraphs.lua"));
+        QSaveFile filterFile(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !filterFile.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление EPUB-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (filterFile.write(script) != script.size() || !filterFile.commit()) {
+            errorText(error, tr("Не удалось записать оформление EPUB-абзацев."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
     if (paginationSupported) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("diagram_figures.lua"));
         QFile resource(QStringLiteral(":/export/diagram_figures.lua"));
@@ -349,7 +368,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         // A second --css file replaces Pandoc's default ebook stylesheet.
         // Header CSS augments it without changing ordinary text/code/table styles.
         const QByteArray css = QByteArrayLiteral("<style type=\"text/css\">\n")
-            + resource.readAll() + QByteArrayLiteral("\n</style>\n");
+            + resource.readAll() + QByteArrayLiteral("\n</style>\n")
+            + HtmlStyles::epubParagraphHeader(options.paragraph);
         if (cssFile.write(css) != css.size() || !cssFile.commit()) {
             errorText(error, tr("Не удалось записать оформление EPUB-диаграмм."));
             m_temporary.reset();
@@ -431,7 +451,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     // HTML never splits diagrams into physical-page fragments.
     const bool writeFigureManifest = paginationSupported
         || (format == Format::Html && options.paragraph.enabled);
-    connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest] {
+    connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest, epubParagraphs] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
@@ -448,6 +468,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             }
         }
         m_warnings = prepared.warnings;
+        if (epubParagraphs) {
+            m_warnings.append(tr("EPUB: настройки абзацев рекомендательны; читалка может переопределять "
+                                 "выравнивание, отступы и интервалы. Формат бумаги не применяется."));
+        }
         m_source = prepared.markdown.toUtf8();
         emit progress(tr("Конвертация документа…"));
         m_process.start(m_pandoc, m_arguments);
