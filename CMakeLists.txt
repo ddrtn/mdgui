@@ -204,7 +204,8 @@ if(BUILD_TESTING)
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_mermaid_group_tests mdgui_fake_mermaid)
     add_test(NAME mdgui_mermaid_group_tests COMMAND mdgui_mermaid_group_tests)
-    add_test(NAME mdgui_mermaid_group_hidpi_tests COMMAND mdgui_mermaid_group_tests geometry)
+    add_test(NAME mdgui_mermaid_group_hidpi_tests
+        COMMAND mdgui_mermaid_group_tests geometry multilineGeometry)
     set_tests_properties(mdgui_mermaid_group_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_mermaid_group_hidpi_tests PROPERTIES

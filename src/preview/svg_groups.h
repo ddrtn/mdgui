@@ -4,6 +4,7 @@
 
 namespace SvgGroups {
 // Validated SVG + bounded native layout JSON. Disjoint enclosing flowchart groups
-// with plain one-line titles are supported. Unknown layouts are preserved unchanged.
+// with up to eight plain title lines are supported after SvgText normalisation.
+// Unknown layouts are preserved unchanged.
 QByteArray reserveOuterHeading(const QByteArray& svg, const QByteArray& layout);
 }

@@ -7,6 +7,7 @@
 #include <QRectF>
 #include <QRegularExpression>
 #include <QSet>
+#include <QStringList>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
 #include <cmath>
@@ -50,10 +51,11 @@ struct Group {
 
 struct Root {
     Group group;
+    QStringList lines;
     double bodyTop = std::numeric_limits<double>::infinity();
     int frameIndex = -1;
-    int titleIndex = -1;
-    double baseline = 0;
+    QList<int> titleIndices;
+    QList<double> baselines;
     double font = 0;
 };
 
@@ -176,13 +178,24 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         if (enclosed) {
             continue;
         }
-        if (candidate.title.isEmpty() || candidate.title.contains(QLatin1Char('\n'))
-            || candidate.title.contains(QLatin1Char('\r')) || covered.intersects(candidate.members)) {
+        if (candidate.title.isEmpty() || candidate.title.size() > 4096
+            || covered.intersects(candidate.members)) {
             return svg;
         }
         covered.unite(candidate.members);
         Root root;
         root.group = candidate;
+        static const QRegularExpression breaks(QStringLiteral("<br\\s*/?>|\\r?\\n"),
+                                               QRegularExpression::CaseInsensitiveOption);
+        root.lines = candidate.title.split(breaks, Qt::KeepEmptyParts);
+        if (root.lines.size() > 8) {
+            return svg;
+        }
+        for (const auto& line : root.lines) {
+            if (line.isEmpty() || line.size() > 512 || line.contains(QLatin1Char('\r'))) {
+                return svg;
+            }
+        }
         for (const auto& node : candidate.members) {
             const QRectF rect = nodeBounds.value(node);
             if (!candidate.rect.adjusted(-0.02, -0.02, 0.02, 0.02).contains(rect)) {
@@ -273,6 +286,7 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
     int index = -1;
     int backgroundIndex = -1;
     int pendingRoot = -1;
+    int completedRoot = -1;
     int tokens = 0;
     while (!reader.atEnd()) {
         reader.readNext();
@@ -324,6 +338,13 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
                 }
             }
         } else if (depth == 2) {
+            if (completedRoot >= 0 && reader.name() == QStringLiteral("text")) {
+                const auto& root = roots.at(completedRoot);
+                if (qAbs(attribute(attributes, "x") - root.group.rect.center().x()) < 0.02) {
+                    return svg; // An extra adjacent centred line is not in the layout title.
+                }
+            }
+            completedRoot = -1;
             if (reader.name() == QStringLiteral("rect")) {
                 const QRectF rect(attribute(attributes, "x"), attribute(attributes, "y"),
                                    attribute(attributes, "width"), attribute(attributes, "height"));
@@ -363,25 +384,34 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
                 }
             } else if (pendingRoot >= 0 && reader.name() == QStringLiteral("text")) {
                 auto& root = roots[pendingRoot];
-                root.baseline = attribute(attributes, "y");
-                root.font = attribute(attributes, "font-size");
+                const double baseline = attribute(attributes, "y");
+                const double font = attribute(attributes, "font-size");
                 const double x = attribute(attributes, "x");
                 if (attributes.hasAttribute("transform") || attributes.hasAttribute("dy")
                     || attributes.hasAttribute("dx") || attributes.hasAttribute("rotate")
                     || attributes.hasAttribute("textLength") || attributes.hasAttribute("style")
                     || attributes.value("text-anchor") != QStringLiteral("middle")
                     || qAbs(x - root.group.rect.center().x()) >= 0.02 || !std::isfinite(x)
-                    || !std::isfinite(root.baseline) || !std::isfinite(root.font) || root.font <= 0
-                    || root.baseline <= root.group.rect.top()
-                    || root.baseline >= root.group.rect.bottom()) {
+                    || !std::isfinite(baseline) || !std::isfinite(font) || font <= 0
+                    || baseline <= root.group.rect.top() || baseline >= root.group.rect.bottom()
+                    || (!root.baselines.isEmpty()
+                        && (baseline - root.baselines.last() < font
+                            || baseline - root.baselines.last() > font * 3
+                            || qAbs(root.font - font) >= 0.02))) {
                     return svg;
                 }
                 if (reader.readElementText(QXmlStreamReader::ErrorOnUnexpectedElement)
-                    != root.group.title) {
+                    != root.lines.at(root.titleIndices.size())) {
                     return svg;
                 }
                 --depth;
-                root.titleIndex = index;
+                root.font = font;
+                root.titleIndices.append(index);
+                root.baselines.append(baseline);
+                if (root.titleIndices.size() < root.lines.size()) {
+                    continue; // All normalised title lines must be adjacent siblings.
+                }
+                completedRoot = pendingRoot;
             }
             pendingRoot = -1;
         }
@@ -398,10 +428,10 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         padding = qMin(padding, root.group.rect.top() - canvas.top());
     }
     for (const auto& root : roots) {
-        if (root.frameIndex < 0 || root.titleIndex < 0) {
+        if (root.frameIndex < 0 || root.titleIndices.size() != root.lines.size()) {
             return svg;
         }
-        const double extra = root.baseline + root.font * 0.3 + 8 - root.bodyTop;
+        const double extra = root.baselines.last() + root.font * 0.3 + 8 - root.bodyTop;
         if (!std::isfinite(extra) || extra > 1024) {
             return svg;
         }
@@ -414,7 +444,9 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         canvasTop = qMin(canvasTop, top - padding);
         edits[root.frameIndex] = {{"y", textNumber(top)},
                                   {"height", textNumber(root.group.rect.bottom() - top)}};
-        edits[root.titleIndex] = {{"y", textNumber(root.baseline - extra)}};
+        for (qsizetype i = 0; i < root.titleIndices.size(); ++i) {
+            edits[root.titleIndices.at(i)] = {{"y", textNumber(root.baselines.at(i) - extra)}};
+        }
     }
     if (edits.isEmpty()) {
         return svg;
