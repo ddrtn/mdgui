@@ -11,6 +11,15 @@ int main(int argc, char* argv[])
         return 2;
     }
     const QByteArray source = input.readAll();
+    // A test-only, fresh destination proves both invocation and exact input bytes.
+    const QString capturePath = qEnvironmentVariable("MDGUI_TEST_MERMAID_INPUT");
+    if (!capturePath.isEmpty()) {
+        QFile capture(capturePath);
+        if (!capture.open(QIODevice::WriteOnly | QIODevice::NewOnly)
+            || capture.write(source) != source.size()) {
+            return 9;
+        }
+    }
     if (source.contains("NESTED") || source.contains("MULTI_HEADING")) {
         const QString fixture = source.contains("MULTI_HEADING")
             ? QStringLiteral("/mermaid-multiple-headings") : QStringLiteral("/mermaid-nested-heading");

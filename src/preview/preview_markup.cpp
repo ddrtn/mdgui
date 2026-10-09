@@ -28,7 +28,7 @@ AnnotatedSource annotateFences(const QString& source)
     for (qsizetype index = blocks.size(); index > 0; --index) {
         const auto& block = blocks.at(index - 1);
         const QString tag = prefix + QString::number(index - 1);
-        result.languages.insert(tag, block.language);
+        result.fences.insert(tag, block);
         result.markdown.replace(block.infoStart, block.infoEnd - block.infoStart, tag);
     }
     return result;
@@ -105,7 +105,7 @@ bool formatTables(QTextFrame* frame, bool dark, const std::function<bool()>& can
 } // namespace
 
 bool decorate(QTextDocument& document, const PreviewRequest& request,
-              const QHash<QString, QString>& languages, MermaidRenderer& renderer,
+              const AnnotatedSource& annotated, MermaidRenderer& renderer,
               const std::function<bool()>& cancelled)
 {
     if (!formatTables(document.rootFrame(), request.dark, cancelled)) {
@@ -122,7 +122,9 @@ bool decorate(QTextDocument& document, const PreviewRequest& request,
             continue;
         }
         const QString tag = block.blockFormat().stringProperty(QTextFormat::BlockCodeLanguage);
-        const QString language = languages.value(tag, tag);
+        const auto fence = annotated.fences.constFind(tag);
+        const bool knownFence = fence != annotated.fences.cend();
+        const QString language = knownFence ? fence->language : tag;
         QTextBlock end = block;
         while (end.next().isValid()
                && end.next().blockFormat().hasProperty(QTextFormat::BlockCodeLanguage)
@@ -130,16 +132,15 @@ bool decorate(QTextDocument& document, const PreviewRequest& request,
             end = end.next();
         }
         const QTextBlock next = end.next();
-        if (language.compare(QStringLiteral("mermaid"), Qt::CaseInsensitive) == 0) {
-            QString source;
-            for (QTextBlock line = block;; line = line.next()) {
-                source += line.text() + QLatin1Char('\n');
-                if (line == end) {
-                    break;
-                }
-            }
+        if (knownFence && language.compare(QStringLiteral("mermaid"), Qt::CaseInsensitive) == 0) {
+            // Qt is only the display representation. Preserve the shared parser's
+            // source snapshot and closure state, just as export preparation does.
+            const QString& source = fence->source;
             MermaidResult result;
-            if (++diagramIndex > MarkdownFences::MaximumDiagrams) {
+            ++diagramIndex;
+            if (!fence->closed) {
+                result.error = QStringLiteral("Mermaid: незакрытое ограждение.");
+            } else if (diagramIndex > MarkdownFences::MaximumDiagrams) {
                 result.error = QStringLiteral("Mermaid: лимит %1 диаграмм на документ.")
                     .arg(MarkdownFences::MaximumDiagrams);
             } else {

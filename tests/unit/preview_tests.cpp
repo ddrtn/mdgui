@@ -2,6 +2,7 @@
 #include "app/action_icons.h"
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
+#include "export/export_preparation.h"
 #include "preview/markdown_preview.h"
 #include "preview/code_tokens.h"
 #include "preview/mermaid_renderer.h"
@@ -16,6 +17,7 @@
 #include <QAction>
 #include <QElapsedTimer>
 #include <QDialog>
+#include <QDir>
 #include <QFile>
 #include <QImage>
 #include <QLabel>
@@ -46,6 +48,25 @@
 #include <QtMath>
 
 namespace {
+class MermaidInputCapture {
+public:
+    explicit MermaidInputCapture(const QString& path)
+        : m_original(qgetenv("MDGUI_TEST_MERMAID_INPUT")),
+          m_present(qEnvironmentVariableIsSet("MDGUI_TEST_MERMAID_INPUT"))
+    {
+        qputenv("MDGUI_TEST_MERMAID_INPUT", path.toUtf8());
+    }
+    ~MermaidInputCapture()
+    {
+        if (m_present) { qputenv("MDGUI_TEST_MERMAID_INPUT", m_original); }
+        else { qunsetenv("MDGUI_TEST_MERMAID_INPUT"); }
+    }
+
+private:
+    QByteArray m_original;
+    bool m_present;
+};
+
 QString largeSource(const QString& marker)
 {
     return QStringLiteral("## Раздел\n\nАбзац **жирный** и `код`.\n\n").repeated(600)
@@ -143,6 +164,12 @@ private slots:
     void codeHighlighting();
     void codeLexicalStates();
     void fenceBoundariesAndContainers();
+    void mermaidSourceSnapshot_data();
+    void mermaidSourceSnapshot();
+    void unfinishedMermaid_data();
+    void unfinishedMermaid();
+    void unfinishedMermaidBesideOtherFences();
+    void mermaidFenceEditingKeepsUndo();
     void mermaidRealDiagrams_data();
     void mermaidRealDiagrams();
     void mermaidErrorsAndLimits();
@@ -535,6 +562,166 @@ void PreviewTests::fenceBoundariesAndContainers()
                                   "    - ```python\n    literal\n    ```\n"), {});
     QVERIFY(preview.toPlainText().contains(QStringLiteral("```python")));
     QVERIFY(!preview.toPlainText().contains(QStringLiteral("mdgui-fence-")));
+}
+
+void PreviewTests::mermaidSourceSnapshot_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<QString>("expected");
+    QTest::addColumn<bool>("vector");
+    const QString body = QStringLiteral("flowchart LR\n\tA[\"Кириллица > &\"] --> B  \n\n");
+    const QStringList sources{
+        "BeforeMarker\n\n````mermaid\n" + body + "`````\n\nAfterMarker\n",
+        "~~~MERMAID extra\n" + body + "~~~~\n",
+        QStringLiteral("  ```mermaid\n  flowchart LR\n    A --> B  \n  \n  ```\n"),
+        QStringLiteral("> ```mermaid\n> flowchart LR\n> > literal  \n> \n> ```\n"),
+        QStringLiteral("- Item\n\n  ```mermaid\n  flowchart LR\n   A --> B  \n  \n  ```\n"),
+        ("```mermaid\n" + body + "```\n").replace("\n", "\r\n")};
+    const QStringList expected{body, body, QStringLiteral("flowchart LR\n  A --> B  \n\n"),
+        QStringLiteral("flowchart LR\n> literal  \n\n"),
+        QStringLiteral("flowchart LR\n A --> B  \n\n"), body};
+    const QStringList names{QStringLiteral("backticks"), QStringLiteral("tildes"),
+        QStringLiteral("indent"), QStringLiteral("quote"), QStringLiteral("list"),
+        QStringLiteral("crlf")};
+    for (bool vector : {false, true}) {
+        for (int i = 0; i < sources.size(); ++i) {
+            const QString name = names.at(i) + (vector ? "-svg" : "-png");
+            QTest::newRow(qPrintable(name)) << sources.at(i) << expected.at(i) << vector;
+        }
+    }
+}
+
+void PreviewTests::mermaidSourceSnapshot()
+{
+    QFETCH(QString, source);
+    QFETCH(QString, expected);
+    QFETCH(bool, vector);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString previewPath = directory.filePath(QStringLiteral("preview-input.txt"));
+    MermaidInputCapture capture(previewPath);
+    auto request = diagramRequest(source, QStringLiteral(MDGUI_FAKE_MERMAID));
+    auto document = preparePreview(request, [] { return false; });
+    QVERIFY(document);
+    QCOMPARE(diagramCount(document.get()), 1);
+    QCOMPARE(request.source, source);
+    QVERIFY(!document->toPlainText().contains(QStringLiteral("mdgui-fence-")));
+    QFile previewInput(previewPath);
+    QVERIFY(previewInput.open(QIODevice::ReadOnly));
+    QCOMPARE(previewInput.readAll(), expected.toUtf8());
+
+    const QString exportPath = directory.filePath(QStringLiteral("export-input.txt"));
+    qputenv("MDGUI_TEST_MERMAID_INPUT", exportPath.toUtf8());
+    ExportPreparation worker(source, directory.path(), vector,
+                             QStringLiteral(MDGUI_FAKE_MERMAID), {});
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(!finished.isEmpty() || finished.wait(15000));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QFile exportInput(exportPath);
+    QVERIFY(exportInput.open(QIODevice::ReadOnly));
+    QCOMPARE(exportInput.readAll(), expected.toUtf8());
+    const QString extension = vector ? QStringLiteral("*.svg") : QStringLiteral("*.png");
+    QCOMPARE(QDir(directory.path()).entryList({extension}, QDir::Files).size(), 1);
+}
+
+void PreviewTests::unfinishedMermaid_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<bool>("missingProgram");
+    const QString body = QStringLiteral("flowchart LR\n%% SLOW\nA[Кириллица] --> B\n");
+    QTest::newRow("backticks") << "```mermaid\n" + body << false;
+    QTest::newRow("tildes") << "~~~mermaid\n" + body << false;
+    QTest::newRow("short-closing-run") << "````mermaid\n" + body + "```\n" << false;
+    QTest::newRow("wrong-character") << "```mermaid\n" + body + "~~~\n" << false;
+    QTest::newRow("closing-info") << "```mermaid\n" + body + "``` text\n" << false;
+    QTest::newRow("quote-ended")
+        << QStringLiteral("> ```mermaid\n> %% SLOW\n> A[Кириллица]\n\nOutsideMarker\n")
+        << false;
+    QTest::newRow("crlf") << ("```mermaid\n" + body).replace("\n", "\r\n") << false;
+    QTest::newRow("missing-program") << "```mermaid\n" + body << true;
+}
+
+void PreviewTests::unfinishedMermaid()
+{
+    QFETCH(QString, source);
+    QFETCH(bool, missingProgram);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString capturePath = directory.filePath(QStringLiteral("renderer-input.txt"));
+    MermaidInputCapture capture(capturePath);
+    const QString program = missingProgram ? directory.filePath(QStringLiteral("missing-renderer"))
+                                          : QStringLiteral(MDGUI_FAKE_MERMAID);
+    auto document = preparePreview(diagramRequest(source, program), [] { return false; });
+    QVERIFY(document);
+    QCOMPARE(diagramCount(document.get()), 0);
+    const QString text = document->toPlainText();
+    QVERIFY(text.contains(QStringLiteral("Mermaid: незакрытое ограждение.")));
+    QVERIFY(text.contains(QStringLiteral("SLOW")) && text.contains(QStringLiteral("Кириллица")));
+    QVERIFY(!text.contains(QStringLiteral("не найден")));
+    QVERIFY(!text.contains(QStringLiteral("mdgui-fence-")));
+    QVERIFY(!QFile::exists(capturePath));
+    if (source.contains(QStringLiteral("OutsideMarker"))) {
+        QVERIFY(text.endsWith(QStringLiteral("OutsideMarker")));
+    }
+}
+
+void PreviewTests::unfinishedMermaidBesideOtherFences()
+{
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QString capturePath = directory.filePath(QStringLiteral("renderer-input.txt"));
+    MermaidInputCapture capture(capturePath);
+    const QString closedBody = QStringLiteral("flowchart LR\nA[ClosedMarker] --> B\n");
+    const QString source = "BeforeMarker\n\n```mermaid\n" + closedBody
+        + QStringLiteral("```\n\n```text\n```mermaid\nLiteralMarker\n```\n\n"
+                         "~~~mermaid\n%% SLOW\nA[Кириллица]\n");
+    auto document = preparePreview(diagramRequest(source, QStringLiteral(MDGUI_FAKE_MERMAID)),
+                                   [] { return false; });
+    QVERIFY(document);
+    QCOMPARE(diagramCount(document.get()), 1);
+    const QString text = document->toPlainText();
+    QVERIFY(text.contains(QStringLiteral("BeforeMarker")));
+    QVERIFY(text.contains(QStringLiteral("```mermaid")) && text.contains("LiteralMarker"));
+    QVERIFY(text.contains(QStringLiteral("Mermaid: незакрытое ограждение.")));
+    QVERIFY(text.contains("SLOW") && text.contains(QStringLiteral("Кириллица")));
+    QFile input(capturePath);
+    QVERIFY(input.open(QIODevice::ReadOnly));
+    QCOMPARE(input.readAll(), closedBody.toUtf8());
+}
+
+void PreviewTests::mermaidFenceEditingKeepsUndo()
+{
+    const QByteArray original = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool present = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const auto restore = qScopeGuard([&] {
+        if (present) { qputenv("MDGUI_MERMAID_RENDERER", original); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+    });
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.setDisplayMode(MainWindow::DisplayMode::Split);
+    const QString unfinished = QStringLiteral("```mermaid\nflowchart LR\nA[Исходник] --> B\n");
+    window.editor()->insertPlainText(unfinished);
+    QTRY_VERIFY(window.preview()->toPlainText().contains(QStringLiteral("незакрытое ограждение")));
+    QCOMPARE(diagramCount(window.preview()->document()), 0);
+    QCOMPARE(window.session()->sourceText(), unfinished);
+    QTextCursor cursor = window.editor()->textCursor();
+    cursor.beginEditBlock();
+    cursor.insertText(QStringLiteral("```\n"));
+    cursor.endEditBlock();
+    QTRY_COMPARE(diagramCount(window.preview()->document()), 1);
+    QCOMPARE(window.session()->sourceText(), unfinished + QStringLiteral("```\n"));
+    window.editor()->undo();
+    QCOMPARE(window.session()->sourceText(), unfinished);
+    QTRY_VERIFY(window.preview()->toPlainText().contains(QStringLiteral("незакрытое ограждение")));
+    QCOMPARE(diagramCount(window.preview()->document()), 0);
+    window.editor()->redo();
+    QTRY_COMPARE(diagramCount(window.preview()->document()), 1);
+    QCOMPARE(window.session()->sourceText(), unfinished + QStringLiteral("```\n"));
 }
 
 void PreviewTests::mermaidRealDiagrams_data()

@@ -237,6 +237,8 @@ private slots:
     void optionsDialog();
     void openingDoesNotShowExportProgress();
     void sharedFenceParser();
+    void unfinishedMermaidPreservesTarget_data();
+    void unfinishedMermaidPreservesTarget();
     void mermaidPreparationFailureAndCancellation();
     void mermaidPreparationResources();
     void windowExportsSnapshot();
@@ -1788,6 +1790,68 @@ void ExportTests::sharedFenceParser()
     QCOMPARE(inlineList.first().source, QStringLiteral("A --> B\n"));
     QCOMPARE(inlineList.first().prefix, QStringLiteral("> 1. "));
     QCOMPARE(inlineList.first().continuationPrefix, QStringLiteral(">    "));
+}
+
+void ExportTests::unfinishedMermaidPreservesTarget_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<bool>("keepSource");
+    const QStringList sources{
+        QStringLiteral("BeforeMarker\r\n\r\n```mermaid\r\n%% SLOW\r\nA[Кириллица]\r\n"),
+        QStringLiteral("````mermaid\n%% SLOW\nA[Кириллица]\n```\n"),
+        QStringLiteral("> ~~~mermaid\n> %% SLOW\n> A[Кириллица]\n\nOutsideMarker\n")};
+    for (bool keepSource : {false, true}) {
+        for (int i = 0; i < sources.size(); ++i) {
+            const QString name = QStringLiteral("%1-%2")
+                .arg(keepSource ? QStringLiteral("keep") : QStringLiteral("reject")).arg(i);
+            QTest::newRow(qPrintable(name)) << sources.at(i) << keepSource;
+        }
+    }
+}
+
+void ExportTests::unfinishedMermaidPreservesTarget()
+{
+    QFETCH(QString, source);
+    QFETCH(bool, keepSource);
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const QByteArray oldRenderer = qgetenv("MDGUI_MERMAID_RENDERER");
+    const bool rendererWasSet = qEnvironmentVariableIsSet("MDGUI_MERMAID_RENDERER");
+    const QByteArray oldCapture = qgetenv("MDGUI_TEST_MERMAID_INPUT");
+    const bool captureWasSet = qEnvironmentVariableIsSet("MDGUI_TEST_MERMAID_INPUT");
+    const auto restore = qScopeGuard([&] {
+        if (rendererWasSet) { qputenv("MDGUI_MERMAID_RENDERER", oldRenderer); }
+        else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
+        if (captureWasSet) { qputenv("MDGUI_TEST_MERMAID_INPUT", oldCapture); }
+        else { qunsetenv("MDGUI_TEST_MERMAID_INPUT"); }
+    });
+    const QString capturePath = directory.filePath(QStringLiteral("renderer-input.txt"));
+    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    qputenv("MDGUI_TEST_MERMAID_INPUT", capturePath.toUtf8());
+    const QString sourcePath = directory.filePath(QStringLiteral("Исходник.md"));
+    const QString target = directory.filePath(QStringLiteral("result.html"));
+    QVERIFY(writeBytes(sourcePath, QByteArrayLiteral("OriginalOnDisk")));
+    QVERIFY(writeBytes(target, QByteArrayLiteral("PreviousResult")));
+    ExportService service(nullptr, QStringLiteral(MDGUI_FAKE_CONVERTER));
+    ExportOptions options;
+    options.overwrite = true;
+    options.diagrams.keepSourceOnError = keepSource;
+    QSignalSpy finished(&service, &ExportService::finished);
+    QString error;
+    QVERIFY2(service.start(source, sourcePath, target, ExportService::Format::Html, options, &error),
+             qPrintable(error));
+    QVERIFY(awaitResult(finished));
+    QCOMPARE(finished.first().at(0).toBool(), keepSource);
+    QVERIFY(finished.first().at(1).toString().contains(QStringLiteral("незакрытое ограждение")));
+    if (keepSource) {
+        const auto result = QJsonDocument::fromJson(readBytes(target)).object();
+        QCOMPARE(result.value("input").toString(), source);
+    } else {
+        QCOMPARE(readBytes(target), QByteArrayLiteral("PreviousResult"));
+    }
+    QCOMPARE(readBytes(sourcePath), QByteArrayLiteral("OriginalOnDisk"));
+    QVERIFY(!QFile::exists(capturePath));
+    QVERIFY(temporaryExports(directory.path()).isEmpty());
 }
 
 void ExportTests::mermaidPreparationFailureAndCancellation()

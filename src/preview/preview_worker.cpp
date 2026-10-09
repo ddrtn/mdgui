@@ -65,7 +65,7 @@ std::unique_ptr<QTextDocument> preparePreview(const PreviewRequest& request,
         localRenderer = std::make_unique<MermaidRenderer>();
         mermaidRenderer = localRenderer.get();
     }
-    if (!PreviewMarkup::decorate(*rendered, request, source.languages,
+    if (!PreviewMarkup::decorate(*rendered, request, source,
                                 *mermaidRenderer, cancelled)) {
         return {};
     }

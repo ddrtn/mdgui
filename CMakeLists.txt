@@ -163,7 +163,10 @@ if(BUILD_TESTING)
     add_executable(mdgui_preview_tests tests/unit/preview_tests.cpp)
     target_link_libraries(mdgui_preview_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_preview_tests COMMAND mdgui_preview_tests)
-    add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders codeHighlighting mermaidRealDiagrams mermaidMultilineLabels outerHeadingGeometry)
+    add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests
+        resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders
+        codeHighlighting mermaidRealDiagrams mermaidMultilineLabels outerHeadingGeometry
+        unfinishedMermaid mermaidFenceEditingKeepsUndo)
     set_tests_properties(mdgui_hidpi_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5"
         TIMEOUT 60 RUN_SERIAL TRUE)
