@@ -9,6 +9,7 @@
 #include "paragraph_options.h"
 #include "pdf_text_options.h"
 #include "odt_text_options.h"
+#include "html_text_options.h"
 
 class QTemporaryDir;
 class OdtStyleWorker;
@@ -24,6 +25,7 @@ struct ExportOptions {
     ParagraphOptions paragraph;
     PdfTextOptions pdfText;
     OdtTextOptions odtText;
+    HtmlTextOptions htmlText;
 };
 
 class ExportService : public QObject {

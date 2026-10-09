@@ -4,6 +4,7 @@
 #include "export_paragraph_widget.h"
 #include "export_diagram_widget.h"
 #include "export_odt_text_widget.h"
+#include "export_html_text_widget.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -38,6 +39,7 @@
 #include <QSignalBlocker>
 #include <QSettings>
 #include <QSplitter>
+#include <QStackedWidget>
 #include <QStatusBar>
 #include <QStyle>
 #include <QTabWidget>
@@ -652,12 +654,22 @@ void MainWindow::chooseExport()
     auto* pageInput = new ExportPageWidget(m_settings, tabs);
     auto* diagramInput = new ExportDiagramWidget(m_settings, tabs);
     auto* paragraphInput = new ExportParagraphWidget(m_settings, tabs);
-    auto* odtTextInput = new ExportOdtTextWidget(m_settings, tabs);
+    auto* textInput = new QStackedWidget(tabs);
+    textInput->setObjectName(QStringLiteral("exportTextProfiles"));
+    auto* odtTextInput = new ExportOdtTextWidget(m_settings, textInput);
+    auto* htmlTextInput = new ExportHtmlTextWidget(m_settings, textInput);
+    textInput->addWidget(odtTextInput);
+    textInput->addWidget(htmlTextInput);
+    auto* unsupportedText = new QLabel(tr("Отдельный профиль шрифта обычных абзацев доступен "
+        "для HTML и ODT. Шрифт и кегль PDF находятся на вкладке «Основное». "
+        "Профили HTML/ODT сохраняются, но не применяются к другим форматам."), textInput);
+    unsupportedText->setWordWrap(true);
+    textInput->addWidget(unsupportedText);
     tabs->addTab(basic, tr("Основное"));
     tabs->addTab(pageInput, tr("Страница"));
     tabs->addTab(paragraphInput, tr("Абзац"));
     tabs->addTab(diagramInput, tr("Диаграммы"));
-    tabs->addTab(odtTextInput, tr("Шрифт ODT"));
+    tabs->addTab(textInput, tr("Шрифт текста"));
     layout->addWidget(tabs);
     auto* formatInput = new QComboBox(&dialog);
     formatInput->setObjectName(QStringLiteral("exportFormat"));
@@ -703,7 +715,8 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setObjectName(QStringLiteral("exportReset"));
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
-        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput] {
+        [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput,
+         htmlTextInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
@@ -711,18 +724,23 @@ void MainWindow::chooseExport()
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
             sizeInput->setCurrentIndex(0);
             odtTextInput->setOptions({});
+            htmlTextInput->setOptions({});
         });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
-                                paragraphInput, diagramInput, odtTextInput, buttons, dependencyLabel] {
+                                paragraphInput, diagramInput, odtTextInput, htmlTextInput, textInput,
+                                buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
         const bool odt = format == ExportService::Format::Odt;
         odtTextInput->setSupported(odt);
-        const bool fontValid = !odt || !odtTextInput->options().enabled || odtTextInput->options().isValid();
+        htmlTextInput->setSupported(html);
+        textInput->setCurrentIndex(html ? 1 : odt ? 0 : 2);
+        const bool fontValid = (!odt || !odtTextInput->options().enabled || odtTextInput->options().isValid())
+            && (!html || !htmlTextInput->options().enabled || htmlTextInput->options().isValid());
         const bool epub = format == ExportService::Format::Epub;
         const bool paragraphSupported = html || odt || epub || (pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
@@ -745,7 +763,8 @@ void MainWindow::chooseExport()
             && (!pageSupported || pageInput->options().isValid()) && paragraphFits && fontValid);
         dependencyLabel->setText(!available
             ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
-            : !fontValid ? tr("ODT: укажите допустимое имя шрифта и кегль 8–36 пт.")
+            : !fontValid ? tr("%1: укажите допустимое имя шрифта и кегль 8–36 пт.")
+                              .arg(html ? QStringLiteral("HTML") : QStringLiteral("ODT"))
             : !paragraphFits ? tr("Отступ первой строки должен быть меньше ширины области текста.")
             : pdf ? tr("Движок PDF: %1. Оба шрифта должны поддерживать кириллицу. %2")
                         .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
@@ -764,6 +783,7 @@ void MainWindow::chooseExport()
     pageInput->changed = updateOptions;
     paragraphInput->changed = updateOptions;
     odtTextInput->changed = updateOptions;
+    htmlTextInput->changed = updateOptions;
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -788,6 +808,9 @@ void MainWindow::chooseExport()
     ExportOptions options;
     if (format == ExportService::Format::Odt) {
         options.odtText = odtTextInput->options().enabled ? odtTextInput->options() : OdtTextOptions{};
+    }
+    if (format == ExportService::Format::Html) {
+        options.htmlText = htmlTextInput->options().enabled ? htmlTextInput->options() : HtmlTextOptions{};
     }
     if (sizeInput->isEnabled()) {
         options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
@@ -835,6 +858,7 @@ void MainWindow::chooseExport()
     PdfTextOptions{static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt())}.save(m_settings);
     diagramInput->save(m_settings);
     odtTextInput->save(m_settings);
+    htmlTextInput->save(m_settings);
     paragraphInput->save(m_settings);
     if (pageInput->isEnabled()) {
         pageInput->save(m_settings);

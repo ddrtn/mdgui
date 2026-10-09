@@ -38,6 +38,18 @@ QByteArray HtmlStyles::epubParagraphHeader(const ParagraphOptions& paragraph)
     return paragraphCss(paragraph, QStringLiteral("div.mdgui-paragraph > p"));
 }
 
+QByteArray HtmlStyles::textHeader(const HtmlTextOptions& text)
+{
+    if (!text.enabled || !text.isValid()) { return {}; }
+    return QStringLiteral(
+        "<style id=\"mdgui-text-style\" type=\"text/css\">\n"
+        "body > div.mdgui-paragraph > p {\n"
+        "  font-family: '%1';\n"
+        "  font-size: %2pt;\n"
+        "}\n</style>\n")
+        .arg(text.family).arg(text.sizePt, 0, 'f', 3).toUtf8();
+}
+
 QByteArray HtmlStyles::printHeader(const PageOptions& page)
 {
     if (!page.isValid()) {

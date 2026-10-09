@@ -171,6 +171,11 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         errorText(error, tr("Профиль шрифта обычных абзацев поддерживается только ODT."));
         return false;
     }
+    if (!options.htmlText.isValid(error)) { return false; }
+    if (options.htmlText.enabled && format != Format::Html) {
+        errorText(error, tr("Профиль шрифта обычных абзацев HTML поддерживается только HTML."));
+        return false;
+    }
     if (options.paragraph.enabled && format != Format::Html && format != Format::Odt
         && format != Format::Epub && !latexParagraphs) {
         errorText(error, tr("Параметры абзаца поддерживаются для HTML, ODT, EPUB и PDF/XeLaTeX, но не этого движка/формата."));
@@ -428,7 +433,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     if (format == Format::Html) {
         const QString headerPath = m_temporary->filePath(QStringLiteral("print-page.html"));
         const QByteArray header = HtmlStyles::printHeader(options.page)
-            + HtmlStyles::paragraphHeader(options.paragraph);
+            + HtmlStyles::paragraphHeader(options.paragraph) + HtmlStyles::textHeader(options.htmlText);
         QSaveFile headerFile(headerPath);
         if (!headerFile.open(QIODevice::WriteOnly) || headerFile.write(header) != header.size()
             || !headerFile.commit()) {
@@ -437,7 +442,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             return false;
         }
         arguments.append(QStringLiteral("--include-in-header=") + headerPath);
-        if (options.paragraph.enabled) {
+        if (options.paragraph.enabled || options.htmlText.enabled) {
             const QString filterPath = m_temporary->filePath(QStringLiteral("html_paragraphs.lua"));
             QFile resource(QStringLiteral(":/export/html_paragraphs.lua"));
             QSaveFile filterFile(filterPath);
@@ -482,10 +487,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable);
-    // HTML paragraph styling also needs exact image/caption pairs, even though
+    // HTML paragraph and font styling need exact image/caption pairs, even though
     // HTML never splits diagrams into physical-page fragments.
     const bool writeFigureManifest = paginationSupported
-        || (format == Format::Html && options.paragraph.enabled);
+        || (format == Format::Html && (options.paragraph.enabled || options.htmlText.enabled));
     connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest, epubParagraphs] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {

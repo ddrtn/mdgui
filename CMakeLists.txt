@@ -32,6 +32,8 @@ add_library(mdgui_core STATIC
     src/app/export_paragraph_widget.h
     src/app/export_odt_text_widget.cpp
     src/app/export_odt_text_widget.h
+    src/app/export_html_text_widget.cpp
+    src/app/export_html_text_widget.h
     src/app/export_diagram_widget.cpp
     src/app/export_diagram_widget.h
     src/app/main_window.cpp
@@ -56,6 +58,8 @@ add_library(mdgui_core STATIC
     src/export/pdf_text_options.h
     src/export/odt_text_options.cpp
     src/export/odt_text_options.h
+    src/export/html_text_options.cpp
+    src/export/html_text_options.h
     src/export/html_styles.cpp
     src/export/html_styles.h
     src/export/latex_styles.cpp
@@ -215,6 +219,15 @@ if(BUILD_TESTING)
     add_dependencies(mdgui_odt_font_tests mdgui_fake_converter mdgui_fake_mermaid)
     add_test(NAME mdgui_odt_font_tests COMMAND mdgui_odt_font_tests)
     set_tests_properties(mdgui_odt_font_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
+    add_executable(mdgui_html_font_tests tests/unit/html_font_tests.cpp)
+    target_link_libraries(mdgui_html_font_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_html_font_tests PRIVATE
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_html_font_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_test(NAME mdgui_html_font_tests COMMAND mdgui_html_font_tests)
+    set_tests_properties(mdgui_html_font_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_paragraph_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
