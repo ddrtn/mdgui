@@ -3,7 +3,7 @@
 #include <QByteArray>
 
 namespace SvgGroups {
-// Validated SVG + bounded native layout JSON. Only a single enclosing flowchart
-// group is supported; unrecognised layouts are preserved byte for byte.
+// Validated SVG + bounded native layout JSON. Disjoint enclosing flowchart groups
+// with plain one-line titles are supported. Unknown layouts are preserved unchanged.
 QByteArray reserveOuterHeading(const QByteArray& svg, const QByteArray& layout);
 }

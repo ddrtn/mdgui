@@ -11,9 +11,11 @@ int main(int argc, char* argv[])
         return 2;
     }
     const QByteArray source = input.readAll();
-    if (source.contains("NESTED")) {
-        QFile svg(QStringLiteral(MDGUI_FIXTURE_DIR) + QStringLiteral("/mermaid-nested-heading.svg"));
-        QFile layout(QStringLiteral(MDGUI_FIXTURE_DIR) + QStringLiteral("/mermaid-nested-heading.json"));
+    if (source.contains("NESTED") || source.contains("MULTI_HEADING")) {
+        const QString fixture = source.contains("MULTI_HEADING")
+            ? QStringLiteral("/mermaid-multiple-headings") : QStringLiteral("/mermaid-nested-heading");
+        QFile svg(QStringLiteral(MDGUI_FIXTURE_DIR) + fixture + QStringLiteral(".svg"));
+        QFile layout(QStringLiteral(MDGUI_FIXTURE_DIR) + fixture + QStringLiteral(".json"));
         if (!svg.open(QIODevice::ReadOnly) || !layout.open(QIODevice::ReadOnly)) {
             return 8;
         }

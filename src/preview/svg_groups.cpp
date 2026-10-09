@@ -24,6 +24,7 @@ bool bounds(const QJsonObject& object, QRectF* rect)
                    number(object, "width"), number(object, "height"));
     return std::isfinite(rect->x()) && std::isfinite(rect->y())
         && std::isfinite(rect->width()) && std::isfinite(rect->height())
+        && std::isfinite(rect->right()) && std::isfinite(rect->bottom())
         && rect->width() > 0 && rect->height() > 0;
 }
 
@@ -41,6 +42,45 @@ bool same(const QRectF& a, const QRectF& b)
         && qAbs(a.width() - b.width()) < 0.02 && qAbs(a.height() - b.height()) < 0.02;
 }
 
+struct Group {
+    QRectF rect;
+    QSet<QString> members;
+    QString title;
+};
+
+struct Root {
+    Group group;
+    double bodyTop = std::numeric_limits<double>::infinity();
+    int frameIndex = -1;
+    int titleIndex = -1;
+    double baseline = 0;
+    double font = 0;
+};
+
+// Clip a straight route segment to a group's horizontal band, not its old
+// rectangle: routes above the old frame must also stay below the moved title.
+void includeSegment(Root& root, const QPointF& first, const QPointF& second)
+{
+    const double dx = second.x() - first.x();
+    double begin = 0;
+    double end = 1;
+    if (qAbs(dx) < 1e-9) {
+        if (first.x() < root.group.rect.left() || first.x() > root.group.rect.right()) {
+            return;
+        }
+    } else {
+        const double left = (root.group.rect.left() - first.x()) / dx;
+        const double right = (root.group.rect.right() - first.x()) / dx;
+        begin = qMax(0.0, qMin(left, right));
+        end = qMin(1.0, qMax(left, right));
+        if (begin > end) {
+            return;
+        }
+    }
+    const double dy = second.y() - first.y();
+    root.bodyTop = qMin(root.bodyTop, qMin(first.y() + begin * dy, first.y() + end * dy));
+}
+
 void startElement(QXmlStreamWriter& writer, const QXmlStreamReader& reader,
                   const QMap<QString, QString>& replacements)
 {
@@ -49,7 +89,8 @@ void startElement(QXmlStreamWriter& writer, const QXmlStreamReader& reader,
         if (declaration.prefix().isEmpty()) {
             writer.writeDefaultNamespace(declaration.namespaceUri().toString());
         } else {
-            writer.writeNamespace(declaration.namespaceUri().toString(), declaration.prefix().toString());
+            writer.writeNamespace(declaration.namespaceUri().toString(),
+                                  declaration.prefix().toString());
         }
     }
     for (const auto& original : reader.attributes()) {
@@ -61,7 +102,7 @@ void startElement(QXmlStreamWriter& writer, const QXmlStreamReader& reader,
 
 QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArray& layout)
 {
-    if (layout.size() > 4 * 1024 * 1024) {
+    if (layout.size() > 4 * 1024 * 1024 || svg.size() > 4 * 1024 * 1024) {
         return svg;
     }
     const QJsonObject native = QJsonDocument::fromJson(layout).object();
@@ -72,62 +113,157 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         return svg;
     }
     QSet<QString> nodeIds;
-    double bodyTop = std::numeric_limits<double>::infinity();
+    QMap<QString, QRectF> nodeBounds;
     for (const auto& value : nodes) {
         const auto node = value.toObject();
         QRectF rect;
-        if (!bounds(node, &rect) || node.value("id").toString().isEmpty()) {
+        const QString id = node.value("id").toString();
+        if (!bounds(node, &rect) || id.isEmpty() || nodeIds.contains(id)) {
             return svg;
         }
-        nodeIds.insert(node.value("id").toString());
-        bodyTop = qMin(bodyTop, rect.top());
+        nodeIds.insert(id);
+        nodeBounds.insert(id, rect);
     }
-    QRectF outer;
-    QString title;
-    int outerIndex = -1;
-    for (qsizetype i = 0; i < groups.size(); ++i) {
-        const auto group = groups.at(i).toObject();
-        QSet<QString> members;
-        for (const auto& value : group.value("nodes").toArray()) {
-            members.insert(value.toString());
+    QList<Group> parsedGroups;
+    QSet<QString> groupIds;
+    for (const auto& value : groups) {
+        const auto object = value.toObject();
+        const QString id = object.value("id").toString();
+        Group group;
+        group.title = object.value("label").toString();
+        if (id.isEmpty() || groupIds.contains(id) || !bounds(object, &group.rect)) {
+            return svg;
         }
-        if (members == nodeIds) {
-            if (outerIndex >= 0 || !bounds(group, &outer)) {
-                return svg; // Ambiguous/coincident enclosing groups are unsupported.
+        groupIds.insert(id);
+        for (const auto& member : object.value("nodes").toArray()) {
+            const QString node = member.toString();
+            if (!nodeIds.contains(node) || group.members.contains(node)) {
+                return svg;
             }
-            outerIndex = static_cast<int>(i);
-            title = group.value("label").toString();
+            if (!group.rect.adjusted(-0.02, -0.02, 0.02, 0.02).contains(nodeBounds.value(node))) {
+                return svg;
+            }
+            group.members.insert(node);
         }
+        if (group.members.isEmpty()) {
+            return svg;
+        }
+        parsedGroups.append(group);
     }
-    if (outerIndex < 0 || title.isEmpty() || title.contains(QLatin1Char('\n'))) {
-        return svg;
-    }
-    for (qsizetype i = 0; i < groups.size(); ++i) {
-        if (i == outerIndex) {
+    QList<Root> roots;
+    QSet<QString> covered;
+    for (qsizetype i = 0; i < parsedGroups.size(); ++i) {
+        const auto& candidate = parsedGroups.at(i);
+        bool enclosed = false;
+        for (qsizetype j = 0; j < parsedGroups.size(); ++j) {
+            if (i == j) {
+                continue;
+            }
+            const auto& other = parsedGroups.at(j);
+            if (candidate.members == other.members) {
+                return svg; // Coincident/ambiguous groups are not repaired.
+            }
+            if (other.members.contains(candidate.members)) {
+                if (!other.rect.adjusted(-0.02, -0.02, 0.02, 0.02).contains(candidate.rect)) {
+                    return svg;
+                }
+                enclosed = true;
+            } else if (candidate.members.intersects(other.members)
+                       && !candidate.members.contains(other.members)) {
+                return svg;
+            }
+        }
+        if (enclosed) {
             continue;
         }
-        QRectF rect;
-        if (!bounds(groups.at(i).toObject(), &rect) || !outer.contains(rect)) {
+        if (candidate.title.isEmpty() || candidate.title.contains(QLatin1Char('\n'))
+            || candidate.title.contains(QLatin1Char('\r')) || covered.intersects(candidate.members)) {
             return svg;
         }
-        bodyTop = qMin(bodyTop, rect.top());
+        covered.unite(candidate.members);
+        Root root;
+        root.group = candidate;
+        for (const auto& node : candidate.members) {
+            const QRectF rect = nodeBounds.value(node);
+            if (!candidate.rect.adjusted(-0.02, -0.02, 0.02, 0.02).contains(rect)) {
+                return svg;
+            }
+            root.bodyTop = qMin(root.bodyTop, rect.top());
+        }
+        for (const auto& child : parsedGroups) {
+            if (child.members != candidate.members && candidate.members.contains(child.members)) {
+                root.bodyTop = qMin(root.bodyTop, child.rect.top());
+            }
+        }
+        roots.append(root);
+    }
+    if (covered != nodeIds || roots.isEmpty()) {
+        return svg; // Unrelated nodes outside enclosing groups remain unsupported.
+    }
+    for (qsizetype i = 0; i < roots.size(); ++i) {
+        for (qsizetype j = i + 1; j < roots.size(); ++j) {
+            if (roots.at(i).group.rect.intersects(roots.at(j).group.rect)) {
+                return svg;
+            }
+        }
     }
     // Edge routes/labels can sit above nodes. Leave their geometry untouched and
     // include them when determining the available heading band.
-    for (const auto& value : native.value("edges").toArray()) {
+    if (!native.value("edges").isUndefined() && !native.value("edges").isArray()) {
+        return svg;
+    }
+    const auto edges = native.value("edges").toArray();
+    if (edges.size() > 4096) {
+        return svg;
+    }
+    int totalPoints = 0;
+    for (const auto& value : edges) {
+        if (!value.isObject()) {
+            return svg;
+        }
         const auto edge = value.toObject();
+        if ((!edge.value("points").isUndefined() && !edge.value("points").isArray())
+            || (!edge.value("label_anchor").isUndefined() && !edge.value("label_anchor").isNull()
+                && !edge.value("label_anchor").isArray())) {
+            return svg;
+        }
+        QPointF previous;
+        bool hasPrevious = false;
         for (const auto& point : edge.value("points").toArray()) {
             const auto xy = point.toArray();
-            const double y = xy.size() == 2 ? xy.at(1).toDouble(bodyTop) : bodyTop;
-            if (!std::isfinite(y)) {
+            if (xy.size() != 2 || ++totalPoints > 65536) {
                 return svg;
             }
-            bodyTop = qMin(bodyTop, y);
+            const QPointF current(xy.at(0).toDouble(std::numeric_limits<double>::quiet_NaN()),
+                                  xy.at(1).toDouble(std::numeric_limits<double>::quiet_NaN()));
+            if (!std::isfinite(current.x()) || !std::isfinite(current.y())) {
+                return svg;
+            }
+            for (auto& root : roots) {
+                includeSegment(root, hasPrevious ? previous : current, current);
+            }
+            previous = current;
+            hasPrevious = true;
         }
         const auto anchor = edge.value("label_anchor").toArray();
-        if (anchor.size() == 2) {
-            bodyTop = qMin(bodyTop, anchor.at(1).toDouble(bodyTop)
-                - edge.value("label_height").toDouble(0) / 2);
+        if (!anchor.isEmpty()) {
+            if (anchor.size() != 2) {
+                return svg;
+            }
+            const double x = anchor.at(0).toDouble(std::numeric_limits<double>::quiet_NaN());
+            const double y = anchor.at(1).toDouble(std::numeric_limits<double>::quiet_NaN());
+            const double width = number(edge, "label_width");
+            const double height = number(edge, "label_height");
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width)
+                || !std::isfinite(height) || width < 0 || height < 0) {
+                return svg;
+            }
+            for (auto& root : roots) {
+                if (x + width / 2 >= root.group.rect.left()
+                    && x - width / 2 <= root.group.rect.right()) {
+                    root.bodyTop = qMin(root.bodyTop, y - height / 2);
+                }
+            }
         }
     }
 
@@ -135,14 +271,15 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
     QRectF canvas;
     int depth = 0;
     int index = -1;
-    int frameIndex = -1;
     int backgroundIndex = -1;
-    int titleIndex = -1;
-    bool framePending = false;
-    double baseline = 0;
-    double font = 0;
+    int pendingRoot = -1;
+    int tokens = 0;
     while (!reader.atEnd()) {
         reader.readNext();
+        if (++tokens > 400000 || reader.tokenType() == QXmlStreamReader::DTD
+            || reader.tokenType() == QXmlStreamReader::EntityReference) {
+            return svg;
+        }
         if (reader.isEndElement()) {
             --depth;
         }
@@ -151,9 +288,14 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         }
         ++index;
         ++depth;
+        if (depth > 64) {
+            return svg;
+        }
         const auto attributes = reader.attributes();
         if (depth == 1) {
-            if (reader.name() != QStringLiteral("svg") || attributes.hasAttribute("transform")) {
+            if (reader.name() != QStringLiteral("svg")
+                || reader.namespaceUri() != QStringLiteral("http://www.w3.org/2000/svg")
+                || attributes.hasAttribute("transform")) {
                 return svg;
             }
             const auto values = attributes.value("viewBox").toString().split(
@@ -170,10 +312,16 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
                 }
             }
             canvas = QRectF(coordinates[0], coordinates[1], coordinates[2], coordinates[3]);
-            if (!canvas.contains(outer) || canvas.width() <= 0 || canvas.height() <= 0
+            if (canvas.width() <= 0 || canvas.height() <= 0
+                || !std::isfinite(canvas.right()) || !std::isfinite(canvas.bottom())
                 || qAbs(attribute(attributes, "height") - canvas.height()) >= 0.02
                 || !std::isfinite(attribute(attributes, "height"))) {
                 return svg;
+            }
+            for (const auto& root : roots) {
+                if (!canvas.contains(root.group.rect)) {
+                    return svg;
+                }
             }
         } else if (depth == 2) {
             if (reader.name() == QStringLiteral("rect")) {
@@ -187,57 +335,105 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
                         return svg;
                     }
                     backgroundIndex = index;
-                } else if (same(rect, outer)) {
-                    if (frameIndex >= 0) {
+                } else {
+                    bool belongs = false;
+                    int matchedRoot = -1;
+                    for (qsizetype i = 0; i < roots.size(); ++i) {
+                        auto& root = roots[i];
+                        if (same(rect, root.group.rect)) {
+                            if (root.frameIndex >= 0) {
+                                return svg;
+                            }
+                            root.frameIndex = index;
+                            matchedRoot = static_cast<int>(i);
+                            belongs = true;
+                            break;
+                        }
+                        belongs |= root.group.rect.adjusted(-0.02, -0.02, 0.02, 0.02).contains(rect);
+                    }
+                    if (matchedRoot >= 0) {
+                        pendingRoot = matchedRoot;
+                        continue;
+                    }
+                    const bool edgeLabel = attributes.hasAttribute("data-edge-id")
+                        && attributes.value("data-label-kind") == QStringLiteral("center");
+                    if (!belongs && !edgeLabel) {
                         return svg;
                     }
-                    frameIndex = index;
-                    framePending = true;
-                    continue;
-                } else if (!outer.adjusted(-0.02, -0.02, 0.02, 0.02).contains(rect)) {
-                    return svg; // No geometry repair near unrelated diagram objects.
                 }
-            } else if (framePending && reader.name() == QStringLiteral("text")) {
-                baseline = attribute(attributes, "y");
-                font = attribute(attributes, "font-size");
+            } else if (pendingRoot >= 0 && reader.name() == QStringLiteral("text")) {
+                auto& root = roots[pendingRoot];
+                root.baseline = attribute(attributes, "y");
+                root.font = attribute(attributes, "font-size");
                 const double x = attribute(attributes, "x");
                 if (attributes.hasAttribute("transform") || attributes.hasAttribute("dy")
+                    || attributes.hasAttribute("dx") || attributes.hasAttribute("rotate")
+                    || attributes.hasAttribute("textLength") || attributes.hasAttribute("style")
                     || attributes.value("text-anchor") != QStringLiteral("middle")
-                    || qAbs(x - outer.center().x()) >= 0.02 || !std::isfinite(x)
-                    || !std::isfinite(baseline) || !std::isfinite(font) || font <= 0
-                    || baseline <= outer.top() || baseline >= outer.bottom()) {
+                    || qAbs(x - root.group.rect.center().x()) >= 0.02 || !std::isfinite(x)
+                    || !std::isfinite(root.baseline) || !std::isfinite(root.font) || root.font <= 0
+                    || root.baseline <= root.group.rect.top()
+                    || root.baseline >= root.group.rect.bottom()) {
                     return svg;
                 }
-                if (reader.readElementText(QXmlStreamReader::ErrorOnUnexpectedElement) != title) {
+                if (reader.readElementText(QXmlStreamReader::ErrorOnUnexpectedElement)
+                    != root.group.title) {
                     return svg;
                 }
                 --depth;
-                titleIndex = index;
+                root.titleIndex = index;
             }
-            framePending = false;
+            pendingRoot = -1;
         }
     }
-    if (reader.hasError() || frameIndex < 0 || backgroundIndex < 0 || titleIndex < 0) {
-        return svg;
-    }
-    const double extra = baseline + font * 0.3 + 8 - bodyTop;
-    if (!std::isfinite(extra) || extra <= 0 || extra > 1024) {
-        return svg;
-    }
-    const double top = outer.top() - extra;
-    const double canvasTop = qMin(canvas.top(), top - (outer.top() - canvas.top()));
-    const double height = canvas.bottom() - canvasTop;
-    if (height > 32768) {
+    if (reader.hasError() || backgroundIndex < 0) {
         return svg;
     }
     const auto textNumber = [](double value) { return QString::number(value, 'g', 15); };
     QMap<int, QMap<QString, QString>> edits;
+    QList<QRectF> repairedFrames;
+    double canvasTop = canvas.top();
+    double padding = std::numeric_limits<double>::infinity();
+    for (const auto& root : roots) {
+        padding = qMin(padding, root.group.rect.top() - canvas.top());
+    }
+    for (const auto& root : roots) {
+        if (root.frameIndex < 0 || root.titleIndex < 0) {
+            return svg;
+        }
+        const double extra = root.baseline + root.font * 0.3 + 8 - root.bodyTop;
+        if (!std::isfinite(extra) || extra > 1024) {
+            return svg;
+        }
+        const double top = root.group.rect.top() - qMax(0.0, extra);
+        repairedFrames.append(QRectF(root.group.rect.left(), top, root.group.rect.width(),
+                                    root.group.rect.bottom() - top));
+        if (extra <= 0) {
+            continue;
+        }
+        canvasTop = qMin(canvasTop, top - padding);
+        edits[root.frameIndex] = {{"y", textNumber(top)},
+                                  {"height", textNumber(root.group.rect.bottom() - top)}};
+        edits[root.titleIndex] = {{"y", textNumber(root.baseline - extra)}};
+    }
+    if (edits.isEmpty()) {
+        return svg;
+    }
+    for (qsizetype i = 0; i < repairedFrames.size(); ++i) {
+        for (qsizetype j = i + 1; j < repairedFrames.size(); ++j) {
+            if (repairedFrames.at(i).intersects(repairedFrames.at(j))) {
+                return svg; // Do not create collisions between vertically adjacent roots.
+            }
+        }
+    }
+    const double height = canvas.bottom() - canvasTop;
+    if (!std::isfinite(height) || height > 32768) {
+        return svg;
+    }
     edits[0] = {{"height", textNumber(height)},
                 {"viewBox", QStringLiteral("%1 %2 %3 %4").arg(textNumber(canvas.x()),
                     textNumber(canvasTop), textNumber(canvas.width()), textNumber(height))}};
     edits[backgroundIndex] = {{"y", textNumber(canvasTop)}, {"height", textNumber(height)}};
-    edits[frameIndex] = {{"y", textNumber(top)}, {"height", textNumber(outer.bottom() - top)}};
-    edits[titleIndex] = {{"y", textNumber(baseline - extra)}};
     QByteArray result;
     QXmlStreamWriter writer(&result);
     QXmlStreamReader original(svg);

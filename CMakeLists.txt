@@ -197,6 +197,18 @@ if(BUILD_TESTING)
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_preview_tests mdgui_fake_mermaid)
+    add_executable(mdgui_mermaid_group_tests tests/unit/mermaid_group_tests.cpp)
+    target_link_libraries(mdgui_mermaid_group_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_mermaid_group_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_mermaid_group_tests mdgui_fake_mermaid)
+    add_test(NAME mdgui_mermaid_group_tests COMMAND mdgui_mermaid_group_tests)
+    add_test(NAME mdgui_mermaid_group_hidpi_tests COMMAND mdgui_mermaid_group_tests geometry)
+    set_tests_properties(mdgui_mermaid_group_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_mermaid_group_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     target_compile_definitions(mdgui_export_tests PRIVATE
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_export_tests mdgui_fake_mermaid)

@@ -1,0 +1,20 @@
+{
+    "kind": "Flowchart",
+    "nodes": [
+        {"id": "A", "x": 120, "y": 62, "width": 145, "height": 30},
+        {"id": "B", "x": 20, "y": 126, "width": 72, "height": 34},
+        {"id": "C", "x": 520, "y": 120, "width": 145, "height": 30},
+        {"id": "D", "x": 420, "y": 166, "width": 72, "height": 34}
+    ],
+    "subgraphs": [
+        {"id": "Left", "label": "Левая группа", "nodes": ["A", "B"], "x": 8, "y": 8, "width": 284, "height": 168},
+        {"id": "Right", "label": "Правая группа", "nodes": ["C", "D"], "x": 408, "y": 48, "width": 284, "height": 168},
+        {"id": "LeftChild", "label": "Левый поток", "nodes": ["A"], "x": 105, "y": 20, "width": 175, "height": 90},
+        {"id": "RightChild", "label": "Правый поток", "nodes": ["C"], "x": 505, "y": 78, "width": 175, "height": 90}
+    ],
+    "edges": [
+        {"points": [[193, 92], [193, 142], [92, 142]]},
+        {"points": [[593, 150], [593, 182], [492, 182]]},
+        {"points": [[92, 142], [350, 142], [350, 135], [520, 135]], "label_anchor": [350, 120], "label_width": 80, "label_height": 24}
+    ]
+}
