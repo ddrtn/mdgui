@@ -31,6 +31,21 @@ namespace {
 const QStringList titles{QStringLiteral("Левая группа"), QStringLiteral("Правая группа")};
 const QStringList continuationLines{QStringLiteral("Обработка данных"),
     QStringLiteral("Третий уровень"), QStringLiteral("Передача данных")};
+const QStringList wrappedLines{QStringLiteral("Левая группа обработки"),
+    QStringLiteral("входящих данных"), QStringLiteral("Передача обработанных"),
+    QStringLiteral("данных")};
+
+bool isHeadingLine(const QString& text)
+{
+    return titles.contains(text) || continuationLines.contains(text) || wrappedLines.contains(text);
+}
+
+QString fixtureName(bool multiline, bool wrapped)
+{
+    return wrapped ? QStringLiteral("mermaid-wrapped-headings")
+        : multiline ? QStringLiteral("mermaid-multiline-headings")
+                    : QStringLiteral("mermaid-multiple-headings");
+}
 
 QByteArray readBytes(const QString& path)
 {
@@ -38,11 +53,10 @@ QByteArray readBytes(const QString& path)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
 }
 
-QByteArray fixture(const QString& extension, bool multiline = false)
+QByteArray fixture(const QString& extension, bool multiline = false, bool wrapped = false)
 {
-    return readBytes(QStringLiteral(MDGUI_FIXTURE_DIR)
-        + (multiline ? QStringLiteral("/mermaid-multiline-headings.")
-                     : QStringLiteral("/mermaid-multiple-headings.")) + extension);
+    return readBytes(QStringLiteral(MDGUI_FIXTURE_DIR) + QLatin1Char('/')
+        + fixtureName(multiline, wrapped) + QLatin1Char('.') + extension);
 }
 
 bool parse(QDomDocument& document, const QByteArray& bytes)
@@ -126,11 +140,11 @@ QByteArray unchangedGeometry(const QByteArray& svg)
             continue;
         }
         auto heading = element.nextSiblingElement();
-        if (heading.localName() == QStringLiteral("text") && titles.contains(heading.text())) {
+        if (heading.localName() == QStringLiteral("text") && isHeadingLine(heading.text())) {
             element.removeAttribute(QStringLiteral("y"));
             element.removeAttribute(QStringLiteral("height"));
             while (heading.localName() == QStringLiteral("text")
-                   && (titles.contains(heading.text()) || continuationLines.contains(heading.text()))) {
+                   && isHeadingLine(heading.text())) {
                 heading.removeAttribute(QStringLiteral("y"));
                 heading = heading.nextSiblingElement();
             }
@@ -220,9 +234,12 @@ private slots:
     void expandedFramesCannotIntersect();
     void multilineGeometry_data();
     void multilineGeometry();
-    void eightLinesAccepted();
+    void lineLimit_data();
+    void lineLimit();
     void rejectedMultiline_data();
     void rejectedMultiline();
+    void rejectedWrapping_data();
+    void rejectedWrapping();
     void nativeRenderer_data();
     void nativeRenderer();
     void preparation_data();
@@ -526,15 +543,42 @@ void MermaidGroupTests::expandedFramesCannotIntersect()
 
 void MermaidGroupTests::multilineGeometry_data()
 {
-    geometry_data();
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<int>("scale");
+    QTest::addColumn<bool>("wrapped");
+    for (bool wrapped : {false, true}) {
+        for (bool dark : {false, true}) {
+            for (int scale : {1, 2}) {
+                const QString name = QStringLiteral("%1%2-%3x")
+                    .arg(wrapped ? QStringLiteral("wrapped-") : QString(),
+                         dark ? QStringLiteral("dark") : QStringLiteral("light"))
+                    .arg(scale);
+                QTest::newRow(qPrintable(name)) << dark << scale << wrapped;
+            }
+        }
+    }
 }
 
 void MermaidGroupTests::multilineGeometry()
 {
     QFETCH(bool, dark);
     QFETCH(int, scale);
+    QFETCH(bool, wrapped);
     auto [original, layout] = multilineFixture();
     QVERIFY(!original.isEmpty() && !layout.isEmpty());
+    if (wrapped) {
+        auto metadata = QJsonDocument::fromJson(layout).object();
+        auto groups = metadata.value("subgraphs").toArray();
+        auto left = groups.at(0).toObject();
+        left.insert("label", titles.at(0) + " " + continuationLines.at(0)
+            + "<br/>" + continuationLines.at(1));
+        groups[0] = left;
+        auto right = groups.at(1).toObject();
+        right.insert("label", titles.at(1) + " " + continuationLines.at(2));
+        groups[1] = right;
+        metadata.insert("subgraphs", groups);
+        layout = QJsonDocument(metadata).toJson();
+    }
     if (dark) { original.replace("#ffffff", "#1f2937"); }
     // Both native HTML line-break spellings and literal newlines are bounded data.
     if (scale == 2) { layout.replace("<br/>", dark ? "\\n" : "<BR >"); }
@@ -628,12 +672,84 @@ void MermaidGroupTests::rejectedMultiline()
 void MermaidGroupTests::nativeRenderer_data()
 {
     QTest::addColumn<bool>("multiline");
-    QTest::newRow("single-line") << false;
-    QTest::newRow("multiline") << true;
+    QTest::addColumn<bool>("wrapped");
+    QTest::newRow("single-line") << false << false;
+    QTest::newRow("multiline") << true << false;
+    QTest::newRow("wrapped") << false << true;
 }
 
-void MermaidGroupTests::eightLinesAccepted()
+void MermaidGroupTests::rejectedWrapping_data()
 {
+    QTest::addColumn<int>("kind");
+    const QStringList cases{QStringLiteral("wrong-word"), QStringLiteral("missing-space"),
+        QStringLiteral("repeated-boundary-space"), QStringLiteral("nbsp-boundary"),
+        QStringLiteral("tab-boundary"), QStringLiteral("split-word"),
+        QStringLiteral("merged-explicit-break"), QStringLiteral("missing-final-line"),
+        QStringLiteral("empty-line"), QStringLiteral("nonadjacent-line"),
+        QStringLiteral("added-leading-space")};
+    for (int i = 0; i < cases.size(); ++i) { QTest::newRow(qPrintable(cases.at(i))) << i; }
+}
+
+void MermaidGroupTests::rejectedWrapping()
+{
+    QFETCH(int, kind);
+    auto [svg, layout] = multilineFixture();
+    QDomDocument document;
+    QVERIFY(parse(document, svg));
+    auto first = byId(document, QStringLiteral("heading-left"));
+    auto second = byId(document, QStringLiteral("heading-left2"));
+    auto third = byId(document, QStringLiteral("heading-left3"));
+    QVERIFY(!first.isNull() && !second.isNull() && !third.isNull());
+    QString label = titles.first() + " " + continuationLines.at(0)
+        + " " + continuationLines.at(1);
+    if (kind == 0) { label.replace(QStringLiteral("группа"), QStringLiteral("группы")); }
+    if (kind >= 1 && kind <= 4) {
+        const QStringList separators{QString(), QStringLiteral("  "),
+            QString(QChar(0x00a0)), QStringLiteral("\t")};
+        label = titles.first() + separators.at(kind - 1) + continuationLines.at(0)
+            + " " + continuationLines.at(1);
+    }
+    if (kind == 5) {
+        first.firstChild().setNodeValue(QStringLiteral("Левая груп"));
+        second.firstChild().setNodeValue(QStringLiteral("па Обработка данных"));
+    }
+    if (kind == 6) {
+        label = titles.first() + "<br/>" + continuationLines.at(0)
+            + "<br/>" + continuationLines.at(1);
+        first.firstChild().setNodeValue(titles.first() + " " + continuationLines.at(0));
+        second.parentNode().removeChild(second);
+    }
+    if (kind == 7) { third.parentNode().removeChild(third); }
+    if (kind == 8) { second.firstChild().setNodeValue(QString()); }
+    if (kind == 9) {
+        auto intervening = document.createElementNS(
+            QStringLiteral("http://www.w3.org/2000/svg"), QStringLiteral("g"));
+        first.parentNode().insertAfter(intervening, first);
+    }
+    if (kind == 10) { second.firstChild().setNodeValue(" " + continuationLines.at(0)); }
+    auto metadata = QJsonDocument::fromJson(layout).object();
+    auto groups = metadata.value("subgraphs").toArray();
+    auto group = groups.first().toObject();
+    group.insert("label", label);
+    groups[0] = group;
+    metadata.insert("subgraphs", groups);
+    svg = document.toByteArray(-1);
+    QCOMPARE(SvgGroups::reserveOuterHeading(svg, QJsonDocument(metadata).toJson()), svg);
+}
+
+void MermaidGroupTests::lineLimit_data()
+{
+    QTest::addColumn<bool>("wrapped");
+    QTest::addColumn<int>("count");
+    QTest::newRow("eight-explicit") << false << 8;
+    QTest::newRow("eight-wrapped") << true << 8;
+    QTest::newRow("nine-wrapped-rejected") << true << 9;
+}
+
+void MermaidGroupTests::lineLimit()
+{
+    QFETCH(bool, wrapped);
+    QFETCH(int, count);
     auto [svg, layout] = multilineFixture();
     QDomDocument document;
     QVERIFY(parse(document, svg));
@@ -643,7 +759,7 @@ void MermaidGroupTests::eightLinesAccepted()
         document.documentElement().removeChild(line);
     }
     auto previous = first;
-    for (int i = 1; i < 8; ++i) {
+    for (int i = 1; i < count; ++i) {
         auto line = first.cloneNode(true).toElement();
         line.setAttribute("id", QStringLiteral("heading-left") + QString::number(i + 1));
         line.setAttribute("y", 36 + i * 24);
@@ -659,12 +775,17 @@ void MermaidGroupTests::eightLinesAccepted()
     auto groups = metadata.value("subgraphs").toArray();
     auto group = groups.first().toObject();
     group.insert("height", 320);
-    group.insert("label", titles.first() + QStringLiteral("<br/>Строка").repeated(7));
+    group.insert("label", titles.first()
+        + (wrapped ? QStringLiteral(" Строка") : QStringLiteral("<br/>Строка")).repeated(count - 1));
     groups[0] = group;
     metadata.insert("subgraphs", groups);
     svg = document.toByteArray(-1);
     layout = QJsonDocument(metadata).toJson();
     const auto repaired = SvgGroups::reserveOuterHeading(svg, layout);
+    if (count > 8) {
+        QCOMPARE(repaired, svg);
+        return;
+    }
     QVERIFY(repaired != svg);
     QCOMPARE(SvgGroups::reserveOuterHeading(repaired, layout), repaired);
     QDomDocument after;
@@ -679,13 +800,15 @@ void MermaidGroupTests::eightLinesAccepted()
 void MermaidGroupTests::nativeRenderer()
 {
     QFETCH(bool, multiline);
+    QFETCH(bool, wrapped);
     const QString program = MermaidRenderer::findProgram();
     if (program.isEmpty()) { QSKIP("Native mmdr is required"); }
-    const QString source = QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline));
+    const QString source = QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline, wrapped));
     QVERIFY(!source.isEmpty());
     for (bool dark : {false, true}) {
         const QString theme = dark ? QStringLiteral("dark") : QStringLiteral("neutral");
-        const QString name = (multiline ? QStringLiteral("multiline-") : QString()) + theme;
+        const QString name = (wrapped ? QStringLiteral("wrapped-")
+            : multiline ? QStringLiteral("multiline-") : QString()) + theme;
         const QString rawPath = QDir(m_artifacts).filePath(name + QStringLiteral("-raw.svg"));
         const QString layoutPath = QDir(m_artifacts).filePath(name + QStringLiteral("-layout.json"));
         QVERIFY(!QFile::exists(rawPath) && !QFile::exists(layoutPath));
@@ -694,8 +817,7 @@ void MermaidGroupTests::nativeRenderer()
         environment.insert(QStringLiteral("RAYON_NUM_THREADS"), QStringLiteral("1"));
         process.setProcessEnvironment(environment);
         process.start(program, {QStringLiteral("-i"), QStringLiteral(MDGUI_FIXTURE_DIR)
-            + (multiline ? QStringLiteral("/mermaid-multiline-headings.mmd")
-                         : QStringLiteral("/mermaid-multiple-headings.mmd")),
+            + QLatin1Char('/') + fixtureName(multiline, wrapped) + QStringLiteral(".mmd"),
             QStringLiteral("-t"), theme,
             QStringLiteral("-o"), rawPath, QStringLiteral("--dumpLayout"), layoutPath});
         QVERIFY(process.waitForFinished(15000));
@@ -716,13 +838,13 @@ void MermaidGroupTests::nativeRenderer()
         for (auto element = document.documentElement().firstChildElement(); !element.isNull();
              element = element.nextSiblingElement()) {
             if (element.localName() == QStringLiteral("text")
-                && (titles.contains(element.text()) || continuationLines.contains(element.text()))) {
+                && isHeadingLine(element.text())) {
                 ++headings;
                 QVERIFY(element.attribute("y").toDouble() + 16 * 0.3 + 8
-                        <= (multiline ? 56.02 : 20.02));
+                        <= (multiline || wrapped ? 56.02 : 20.02));
             }
         }
-        QCOMPARE(headings, multiline ? 5 : 2);
+        QCOMPARE(headings, multiline || wrapped ? 5 : 2);
         PreviewRequest request;
         request.source = QStringLiteral("```mermaid\n") + source + QStringLiteral("```\n");
         request.width = 520;
@@ -749,12 +871,15 @@ void MermaidGroupTests::preparation_data()
     QTest::addColumn<bool>("native");
     QTest::addColumn<bool>("vector");
     QTest::addColumn<bool>("multiline");
-    QTest::newRow("fixture-svg") << false << true << false;
-    QTest::newRow("fixture-png") << false << false << false;
-    QTest::newRow("native-svg") << true << true << false;
-    QTest::newRow("native-png") << true << false << false;
-    QTest::newRow("native-multiline-svg") << true << true << true;
-    QTest::newRow("native-multiline-png") << true << false << true;
+    QTest::addColumn<bool>("wrapped");
+    QTest::newRow("fixture-svg") << false << true << false << false;
+    QTest::newRow("fixture-png") << false << false << false << false;
+    QTest::newRow("native-svg") << true << true << false << false;
+    QTest::newRow("native-png") << true << false << false << false;
+    QTest::newRow("native-multiline-svg") << true << true << true << false;
+    QTest::newRow("native-multiline-png") << true << false << true << false;
+    QTest::newRow("native-wrapped-svg") << true << true << false << true;
+    QTest::newRow("native-wrapped-png") << true << false << false << true;
 }
 
 void MermaidGroupTests::preparation()
@@ -762,11 +887,12 @@ void MermaidGroupTests::preparation()
     QFETCH(bool, native);
     QFETCH(bool, vector);
     QFETCH(bool, multiline);
+    QFETCH(bool, wrapped);
     const QString program = native ? MermaidRenderer::findProgram()
                                    : QStringLiteral(MDGUI_FAKE_MERMAID);
     if (program.isEmpty()) { QSKIP("Native mmdr is required"); }
     const QString source = QStringLiteral("BeforeMarker\n\n```mermaid\n")
-        + (native ? QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline))
+        + (native ? QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline, wrapped))
                   : QStringLiteral("flowchart LR\n%% MULTI_HEADING\nsubgraph L\nA\nend\n"
                                    "subgraph R\nB\nend\n"))
         + QStringLiteral("```\n\nAfterMarker\n");
@@ -781,7 +907,8 @@ void MermaidGroupTests::preparation()
             && worker.result.markdown.contains("AfterMarker"));
     QVERIFY(!worker.result.markdown.contains("```mermaid"));
     MermaidRenderer renderer;
-    const QString diagram = native ? QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline))
+    const QString diagram = native
+        ? QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline, wrapped))
         : QStringLiteral("flowchart LR\n%% MULTI_HEADING\nsubgraph L\nA\nend\nsubgraph R\nB\nend\n");
     const auto expected = renderer.render(diagram, program, false, [] { return false; });
     QVERIFY2(expected.error.isEmpty(), qPrintable(expected.error));
@@ -801,13 +928,17 @@ void MermaidGroupTests::realFormats_data()
 {
     QTest::addColumn<ExportService::Format>("format");
     QTest::addColumn<bool>("multiline");
-    for (bool multiline : {false, true}) {
+    QTest::addColumn<bool>("wrapped");
+    for (int kind = 0; kind < 3; ++kind) {
+        const bool multiline = kind == 1;
+        const bool wrapped = kind == 2;
         for (auto format : {ExportService::Format::Pdf, ExportService::Format::Odt,
                             ExportService::Format::Html, ExportService::Format::Epub,
                             ExportService::Format::Fb2}) {
-            const QString name = (multiline ? QStringLiteral("multiline-") : QString())
+            const QString name = (wrapped ? QStringLiteral("wrapped-")
+                : multiline ? QStringLiteral("multiline-") : QString())
                 + ExportService::extension(format);
-            QTest::newRow(qPrintable(name)) << format << multiline;
+            QTest::newRow(qPrintable(name)) << format << multiline << wrapped;
         }
     }
 }
@@ -816,6 +947,7 @@ void MermaidGroupTests::realFormats()
 {
     QFETCH(ExportService::Format, format);
     QFETCH(bool, multiline);
+    QFETCH(bool, wrapped);
     const QString program = MermaidRenderer::findProgram();
     ExportService service;
     if (program.isEmpty() || !service.isAvailable(format)) {
@@ -831,13 +963,13 @@ void MermaidGroupTests::realFormats()
     QTemporaryDir directory;
     const QString sourcePath = directory.filePath(QStringLiteral("Исходник с пробелами.md"));
     QVERIFY(writeNew(sourcePath, QByteArrayLiteral("OriginalOnDisk")));
-    const QString prefixName = multiline ? QStringLiteral("multiline-headings")
-                                        : QStringLiteral("multiple-headings");
+    const QString prefixName = wrapped ? QStringLiteral("wrapped-headings")
+        : multiline ? QStringLiteral("multiline-headings") : QStringLiteral("multiple-headings");
     const QString target = QDir(m_artifacts).filePath(prefixName + QLatin1Char('.')
         + ExportService::extension(format));
     QVERIFY(!QFile::exists(target));
     const QString source = QStringLiteral("# Проверка\n\nBeforeMarker\n\n```mermaid\n")
-        + QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline))
+        + QString::fromUtf8(fixture(QStringLiteral("mmd"), multiline, wrapped))
         + QStringLiteral("```\n\nAfterMarker\n");
     ExportOptions options;
     options.diagrams.overflow = DiagramOptions::OverflowPolicy::Warn; // One image for exact comparison.

@@ -51,13 +51,42 @@ struct Group {
 
 struct Root {
     Group group;
+    // Logical lines from layout; a renderer may wrap each at an ordinary space.
     QStringList lines;
+    int lineIndex = 0;
+    qsizetype lineOffset = 0;
     double bodyTop = std::numeric_limits<double>::infinity();
     int frameIndex = -1;
     QList<int> titleIndices;
     QList<double> baselines;
     double font = 0;
 };
+
+bool consumeTitleLine(Root& root, const QString& visible)
+{
+    if (root.lineIndex >= root.lines.size() || root.titleIndices.size() >= 8
+        || visible.isEmpty() || visible.size() > 512) {
+        return false;
+    }
+    const auto& logical = root.lines.at(root.lineIndex);
+    if (logical.mid(root.lineOffset, visible.size()) != visible) {
+        return false;
+    }
+    const qsizetype end = root.lineOffset + visible.size();
+    if (end == logical.size()) {
+        ++root.lineIndex;
+        root.lineOffset = 0;
+        return true;
+    }
+    // Do not simplify whitespace, split words, or merge across explicit breaks.
+    // A wrapped boundary replaces exactly one ASCII space with the new baseline.
+    if (logical.at(end) != QLatin1Char(' ') || visible.endsWith(QLatin1Char(' '))
+        || end + 1 == logical.size() || logical.at(end + 1).isSpace()) {
+        return false;
+    }
+    root.lineOffset = end + 1;
+    return true;
+}
 
 // Clip a straight route segment to a group's horizontal band, not its old
 // rectangle: routes above the old frame must also stay below the moved title.
@@ -400,15 +429,16 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
                             || qAbs(root.font - font) >= 0.02))) {
                     return svg;
                 }
-                if (reader.readElementText(QXmlStreamReader::ErrorOnUnexpectedElement)
-                    != root.lines.at(root.titleIndices.size())) {
+                const QString visible = reader.readElementText(
+                    QXmlStreamReader::ErrorOnUnexpectedElement);
+                if (reader.hasError() || !consumeTitleLine(root, visible)) {
                     return svg;
                 }
                 --depth;
                 root.font = font;
                 root.titleIndices.append(index);
                 root.baselines.append(baseline);
-                if (root.titleIndices.size() < root.lines.size()) {
+                if (root.lineIndex < root.lines.size()) {
                     continue; // All normalised title lines must be adjacent siblings.
                 }
                 completedRoot = pendingRoot;
@@ -428,7 +458,7 @@ QByteArray SvgGroups::reserveOuterHeading(const QByteArray& svg, const QByteArra
         padding = qMin(padding, root.group.rect.top() - canvas.top());
     }
     for (const auto& root : roots) {
-        if (root.frameIndex < 0 || root.titleIndices.size() != root.lines.size()) {
+        if (root.frameIndex < 0 || root.lineIndex != root.lines.size()) {
             return svg;
         }
         const double extra = root.baselines.last() + root.font * 0.3 + 8 - root.bodyTop;

@@ -1,0 +1,16 @@
+flowchart LR
+subgraph Left["Левая группа обработки входящих данных"]
+subgraph LeftChild[Левый поток]
+A[Стек A]
+end
+B[Куча B]
+A -->|ссылки| B
+end
+subgraph Right["Правая группа<br/>Передача обработанных данных"]
+subgraph RightChild[Правый поток]
+C[Стек C]
+end
+D[Куча D]
+C -->|ссылки| D
+end
+B -->|передача| C
