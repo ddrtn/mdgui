@@ -1,6 +1,18 @@
 #include "html_styles.h"
 
 namespace {
+QByteArray textCss(const QString& family, double sizePt, const QString& selector)
+{
+    // Callers validate the family/size before using this shared CSS generator.
+    return QStringLiteral(
+        "<style id=\"mdgui-text-style\" type=\"text/css\">\n"
+        "%1 {\n"
+        "  font-family: '%2';\n"
+        "  font-size: %3pt;\n"
+        "}\n</style>\n")
+        .arg(selector).arg(family).arg(sizePt, 0, 'f', 3).toUtf8();
+}
+
 QByteArray paragraphCss(const ParagraphOptions& paragraph, const QString& selector)
 {
     if (!paragraph.enabled || !paragraph.isValid()) {
@@ -41,13 +53,13 @@ QByteArray HtmlStyles::epubParagraphHeader(const ParagraphOptions& paragraph)
 QByteArray HtmlStyles::textHeader(const HtmlTextOptions& text)
 {
     if (!text.enabled || !text.isValid()) { return {}; }
-    return QStringLiteral(
-        "<style id=\"mdgui-text-style\" type=\"text/css\">\n"
-        "body > div.mdgui-paragraph > p {\n"
-        "  font-family: '%1';\n"
-        "  font-size: %2pt;\n"
-        "}\n</style>\n")
-        .arg(text.family).arg(text.sizePt, 0, 'f', 3).toUtf8();
+    return textCss(text.family, text.sizePt, QStringLiteral("body > div.mdgui-paragraph > p"));
+}
+
+QByteArray HtmlStyles::epubTextHeader(const EpubTextOptions& text)
+{
+    if (!text.enabled || !text.isValid()) { return {}; }
+    return textCss(text.family, text.sizePt, QStringLiteral("div.mdgui-paragraph > p"));
 }
 
 QByteArray HtmlStyles::printHeader(const PageOptions& page)

@@ -166,6 +166,12 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         return false;
     }
     const bool epubParagraphs = format == Format::Epub && options.paragraph.enabled;
+    if (!options.epubText.isValid(error)) { return false; }
+    if (options.epubText.enabled && format != Format::Epub) {
+        errorText(error, tr("Профиль шрифта обычных абзацев EPUB поддерживается только EPUB."));
+        return false;
+    }
+    const bool epubText = format == Format::Epub && options.epubText.enabled;
     if (!options.odtText.isValid(error)) { return false; }
     if (options.odtText.enabled && format != Format::Odt) {
         errorText(error, tr("Профиль шрифта обычных абзацев поддерживается только ODT."));
@@ -361,7 +367,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
-    if (epubParagraphs) {
+    if (epubParagraphs || epubText) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("epub_paragraphs.lua"));
         QFile resource(QStringLiteral(":/export/epub_paragraphs.lua"));
         QSaveFile filterFile(filterPath);
@@ -408,7 +414,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         // Header CSS augments it without changing ordinary text/code/table styles.
         const QByteArray css = QByteArrayLiteral("<style type=\"text/css\">\n")
             + resource.readAll() + QByteArrayLiteral("\n</style>\n")
-            + HtmlStyles::epubParagraphHeader(options.paragraph);
+            + HtmlStyles::epubParagraphHeader(options.paragraph)
+            + HtmlStyles::epubTextHeader(options.epubText);
         if (cssFile.write(css) != css.size() || !cssFile.commit()) {
             errorText(error, tr("Не удалось записать оформление EPUB-диаграмм."));
             m_temporary.reset();
@@ -491,7 +498,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     // HTML never splits diagrams into physical-page fragments.
     const bool writeFigureManifest = paginationSupported
         || (format == Format::Html && (options.paragraph.enabled || options.htmlText.enabled));
-    connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest, epubParagraphs] {
+    connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest,
+                                                         epubParagraphs, epubText] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
@@ -511,6 +519,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         if (epubParagraphs) {
             m_warnings.append(tr("EPUB: настройки абзацев рекомендательны; читалка может переопределять "
                                  "выравнивание, отступы и интервалы. Формат бумаги не применяется."));
+        }
+        if (epubText) {
+            m_warnings.append(tr("EPUB: шрифт и кегль обычных абзацев рекомендательны; читалка может "
+                "заменять семейство и размер. Шрифт не встраивается; бумага не применяется."));
         }
         m_source = prepared.markdown.toUtf8();
         emit progress(tr("Конвертация документа…"));

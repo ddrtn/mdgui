@@ -5,6 +5,7 @@
 #include "export_diagram_widget.h"
 #include "export_odt_text_widget.h"
 #include "export_html_text_widget.h"
+#include "export_epub_text_widget.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -658,11 +659,13 @@ void MainWindow::chooseExport()
     textInput->setObjectName(QStringLiteral("exportTextProfiles"));
     auto* odtTextInput = new ExportOdtTextWidget(m_settings, textInput);
     auto* htmlTextInput = new ExportHtmlTextWidget(m_settings, textInput);
+    auto* epubTextInput = new ExportEpubTextWidget(m_settings, textInput);
     textInput->addWidget(odtTextInput);
     textInput->addWidget(htmlTextInput);
+    textInput->addWidget(epubTextInput);
     auto* unsupportedText = new QLabel(tr("Отдельный профиль шрифта обычных абзацев доступен "
-        "для HTML и ODT. Шрифт и кегль PDF находятся на вкладке «Основное». "
-        "Профили HTML/ODT сохраняются, но не применяются к другим форматам."), textInput);
+        "для HTML, ODT и EPUB. Шрифт и кегль PDF находятся на вкладке «Основное». "
+        "Профили HTML/ODT/EPUB сохраняются, но не применяются к другим форматам."), textInput);
     unsupportedText->setWordWrap(true);
     textInput->addWidget(unsupportedText);
     tabs->addTab(basic, tr("Основное"));
@@ -716,7 +719,7 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
         [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput,
-         htmlTextInput] {
+         htmlTextInput, epubTextInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
@@ -725,23 +728,26 @@ void MainWindow::chooseExport()
             sizeInput->setCurrentIndex(0);
             odtTextInput->setOptions({});
             htmlTextInput->setOptions({});
+            epubTextInput->setOptions({});
         });
     connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
-                                paragraphInput, diagramInput, odtTextInput, htmlTextInput, textInput,
-                                buttons, dependencyLabel] {
+                                paragraphInput, diagramInput, odtTextInput, htmlTextInput, epubTextInput,
+                                textInput, buttons, dependencyLabel] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
         const bool html = format == ExportService::Format::Html;
         const bool odt = format == ExportService::Format::Odt;
+        const bool epub = format == ExportService::Format::Epub;
         odtTextInput->setSupported(odt);
         htmlTextInput->setSupported(html);
-        textInput->setCurrentIndex(html ? 1 : odt ? 0 : 2);
+        epubTextInput->setSupported(epub);
+        textInput->setCurrentIndex(html ? 1 : odt ? 0 : epub ? 2 : 3);
         const bool fontValid = (!odt || !odtTextInput->options().enabled || odtTextInput->options().isValid())
-            && (!html || !htmlTextInput->options().enabled || htmlTextInput->options().isValid());
-        const bool epub = format == ExportService::Format::Epub;
+            && (!html || !htmlTextInput->options().enabled || htmlTextInput->options().isValid())
+            && (!epub || !epubTextInput->options().enabled || epubTextInput->options().isValid());
         const bool paragraphSupported = html || odt || epub || (pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
         paragraphInput->setSupported(paragraphSupported, epub ? ExportParagraphWidget::Format::Epub
@@ -764,7 +770,7 @@ void MainWindow::chooseExport()
         dependencyLabel->setText(!available
             ? tr("Нужен Pandoc; для PDF также установите Typst или XeLaTeX.")
             : !fontValid ? tr("%1: укажите допустимое имя шрифта и кегль 8–36 пт.")
-                              .arg(html ? QStringLiteral("HTML") : QStringLiteral("ODT"))
+                              .arg(ExportService::extension(format).toUpper())
             : !paragraphFits ? tr("Отступ первой строки должен быть меньше ширины области текста.")
             : pdf ? tr("Движок PDF: %1. Оба шрифта должны поддерживать кириллицу. %2")
                         .arg(QFileInfo(m_export->pdfEngine()).fileName(), pageSupported
@@ -784,6 +790,7 @@ void MainWindow::chooseExport()
     paragraphInput->changed = updateOptions;
     odtTextInput->changed = updateOptions;
     htmlTextInput->changed = updateOptions;
+    epubTextInput->changed = updateOptions;
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;
@@ -811,6 +818,9 @@ void MainWindow::chooseExport()
     }
     if (format == ExportService::Format::Html) {
         options.htmlText = htmlTextInput->options().enabled ? htmlTextInput->options() : HtmlTextOptions{};
+    }
+    if (format == ExportService::Format::Epub) {
+        options.epubText = epubTextInput->options().enabled ? epubTextInput->options() : EpubTextOptions{};
     }
     if (sizeInput->isEnabled()) {
         options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
@@ -859,6 +869,7 @@ void MainWindow::chooseExport()
     diagramInput->save(m_settings);
     odtTextInput->save(m_settings);
     htmlTextInput->save(m_settings);
+    epubTextInput->save(m_settings);
     paragraphInput->save(m_settings);
     if (pageInput->isEnabled()) {
         pageInput->save(m_settings);

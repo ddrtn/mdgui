@@ -10,6 +10,7 @@
 #include "pdf_text_options.h"
 #include "odt_text_options.h"
 #include "html_text_options.h"
+#include "epub_text_options.h"
 
 class QTemporaryDir;
 class OdtStyleWorker;
@@ -26,6 +27,7 @@ struct ExportOptions {
     PdfTextOptions pdfText;
     OdtTextOptions odtText;
     HtmlTextOptions htmlText;
+    EpubTextOptions epubText;
 };
 
 class ExportService : public QObject {
