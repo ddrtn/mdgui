@@ -208,7 +208,8 @@ if(BUILD_TESTING)
     add_dependencies(mdgui_mermaid_fence_tests mdgui_fake_mermaid mdgui_fake_converter)
     add_test(NAME mdgui_mermaid_fence_tests COMMAND mdgui_mermaid_fence_tests)
     add_test(NAME mdgui_mermaid_fence_hidpi_tests
-        COMMAND mdgui_mermaid_fence_tests preview neighbours editing)
+        COMMAND mdgui_mermaid_fence_tests preview neighbours editing
+        quotedList quotedListBoundaries)
     set_tests_properties(mdgui_mermaid_fence_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_mermaid_fence_hidpi_tests PROPERTIES

@@ -14,6 +14,8 @@ QList<Block> parse(const QString& source)
     int quoteDepth = 0;
     int listIndent = 0;
     int bodyIndent = 0;
+    int quoteListStart = -1;
+    int quoteListWidth = 0;
     qsizetype position = 0;
     while (position < source.size()) {
         const qsizetype newline = source.indexOf(QLatin1Char('\n'), position);
@@ -24,7 +26,10 @@ QList<Block> parse(const QString& source)
         }
         int quoteLength = static_cast<int>(quotes.match(line).capturedLength());
         int depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
-        if (length > 0 && depth < quoteDepth) {
+        const bool leftQuotedList = length > 0 && quoteListStart >= 0
+            && line.mid(quoteListStart, quoteListWidth)
+                != QString(quoteListWidth, QLatin1Char(' '));
+        if (length > 0 && (depth < quoteDepth || leftQuotedList)) {
             blocks.last().end = position;
             length = 0;
         }
@@ -43,11 +48,29 @@ QList<Block> parse(const QString& source)
         }
         QString content = line.mid(quoteLength);
         int offset = quoteLength;
+        int markerStart = -1;
+        int markerLength = 0;
+        bool quotedList = false;
         const auto item = list.match(content);
         if (item.hasMatch() && length == 0 && item.capturedLength(1) <= listIndent + 3) {
             listIndent = static_cast<int>(item.capturedLength());
+            markerStart = offset;
+            markerLength = listIndent;
             offset += listIndent;
             content = content.mid(listIndent);
+            // A quote can follow an inline list marker, with outer quotes too.
+            // Limit this profile to unindented, short space-only markers: the
+            // existing quote scanner can then recognise every continuation.
+            const auto inner = quotes.match(content);
+            if (item.capturedLength(1) == 0 && markerLength <= 3
+                && !item.captured().contains(QLatin1Char('\t')) && inner.capturedLength() > 0) {
+                const int quoted = static_cast<int>(inner.capturedLength());
+                depth += static_cast<int>(content.left(quoted).count(QLatin1Char('>')));
+                offset += quoted;
+                quoteLength = offset;
+                content = content.mid(quoted);
+                quotedList = true;
+            }
         } else if (length == 0 && !content.trimmed().isEmpty()) {
             int indent = 0;
             while (indent < content.size() && content.at(indent) == QLatin1Char(' ')) {
@@ -75,6 +98,8 @@ QList<Block> parse(const QString& source)
                 character = run.at(0);
                 length = run.size();
                 quoteDepth = depth;
+                quoteListStart = quotedList ? markerStart : -1;
+                quoteListWidth = markerLength;
                 const int fenceIndent = static_cast<int>(match.capturedLength(1));
                 bodyIndent = fenceIndent + offset - quoteLength;
                 Block block;
@@ -84,9 +109,9 @@ QList<Block> parse(const QString& source)
                 block.infoEnd = position + line.size();
                 block.prefix = line.left(offset + fenceIndent);
                 block.continuationPrefix = block.prefix;
-                if (offset > quoteLength) {
-                    block.continuationPrefix.replace(quoteLength, offset - quoteLength,
-                                                     QString(offset - quoteLength, QLatin1Char(' ')));
+                if (markerStart >= 0) {
+                    block.continuationPrefix.replace(markerStart, markerLength,
+                                                     QString(markerLength, QLatin1Char(' ')));
                 }
                 block.language = info.section(QRegularExpression(QStringLiteral("\\s+")), 0, 0);
                 blocks.append(block);
