@@ -127,10 +127,10 @@ MappedLine openingLine(const QString& source)
     if (!result.offsets.isEmpty()) {
         return result;
     }
-    // A single tab immediately after an unindented root list marker. Nested
-    // lists/quotes and other marker whitespace combinations remain separate.
+    // One tab after an unindented list marker, optionally inside an initial
+    // space-only quote chain. A quote after the list remains a separate profile.
     static const QRegularExpression marker(
-        QStringLiteral("^(?:[-+*]|[0-9]{1,9}[.)])\\t(?= {0,3}(?:`{3,}|~{3,}))"));
+        QStringLiteral("^(?: {0,3}> ?)*(?:[-+*]|[0-9]{1,9}[.)])\\t(?= {0,3}(?:`{3,}|~{3,}))"));
     const auto match = marker.match(source);
     return match.hasMatch() ? prefixTabs(source, match.capturedLength()) : result;
 }
@@ -170,6 +170,7 @@ QList<Block> parse(const QString& source)
     int quoteListWidth = 0;
     bool quoteTabProfile = false;
     bool listTabProfile = false;
+    bool quoteListTabProfile = false;
     qsizetype position = 0;
     while (position < source.size()) {
         const qsizetype newline = source.indexOf(QLatin1Char('\n'), position);
@@ -185,12 +186,31 @@ QList<Block> parse(const QString& source)
         QString line = mapped.text;
         int quoteLength = static_cast<int>(quotes.match(line).capturedLength());
         int depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
+        int activeQuoteLength = 0;
+        if (length > 0 && depth >= quoteDepth) {
+            // Strip only the known containers. Extra '>' in code must not hide
+            // the parent list margin from the continuation boundary check.
+            for (int count = 0; count < quoteDepth; ++count) {
+                activeQuoteLength = static_cast<int>(
+                    line.indexOf(QLatin1Char('>'), activeQuoteLength)) + 1;
+                if (activeQuoteLength < line.size()
+                    && (line.at(activeQuoteLength) == QLatin1Char(' ')
+                        || line.at(activeQuoteLength) == QLatin1Char('\t'))) {
+                    ++activeQuoteLength;
+                }
+            }
+        }
         const bool leftQuotedList = length > 0 && quoteListStart >= 0
             && line.mid(quoteListStart, quoteListWidth)
                 != QString(quoteListWidth, QLatin1Char(' '));
         const bool leftTabbedList = length > 0 && listTabProfile && !line.trimmed().isEmpty()
             && !line.startsWith(QString(listIndent, QLatin1Char(' ')));
-        if (length > 0 && (depth < quoteDepth || leftQuotedList || leftTabbedList)) {
+        const QString quotedContinuation = line.mid(activeQuoteLength);
+        const bool leftQuotedTabbedList = length > 0 && quoteListTabProfile
+            && !quotedContinuation.trimmed().isEmpty()
+            && !quotedContinuation.startsWith(QString(listIndent, QLatin1Char(' ')));
+        if (length > 0
+            && (depth < quoteDepth || leftQuotedList || leftTabbedList || leftQuotedTabbedList)) {
             blocks.last().end = position;
             length = 0;
             mapped = openingLine(originalLine);
@@ -199,16 +219,7 @@ QList<Block> parse(const QString& source)
             depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
         }
         if (length > 0) {
-            // Extra '>' characters inside code are literal, not new containers.
-            int strip = 0;
-            for (int count = 0; count < quoteDepth; ++count) {
-                strip = static_cast<int>(line.indexOf(QLatin1Char('>'), strip)) + 1;
-                if (strip < line.size() && (line.at(strip) == QLatin1Char(' ')
-                                          || line.at(strip) == QLatin1Char('\t'))) {
-                    ++strip;
-                }
-            }
-            quoteLength = strip;
+            quoteLength = activeQuoteLength;
             depth = quoteDepth;
         }
         QString content = line.mid(quoteLength);
@@ -265,7 +276,9 @@ QList<Block> parse(const QString& source)
                 quoteDepth = depth;
                 quoteListStart = quotedList ? markerStart : -1;
                 quoteListWidth = markerLength;
-                quoteTabProfile = markerStart < 0 && quoteDepth > 0;
+                quoteListTabProfile = markerStart >= 0 && quoteDepth > 0 && !quotedList
+                    && !mapped.offsets.isEmpty();
+                quoteTabProfile = quoteDepth > 0 && (markerStart < 0 || quoteListTabProfile);
                 listTabProfile = markerStart == 0 && quoteDepth == 0 && !mapped.offsets.isEmpty();
                 const int fenceIndent = static_cast<int>(match.capturedLength(1));
                 bodyIndent = fenceIndent + offset - quoteLength;

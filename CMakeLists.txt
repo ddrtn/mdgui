@@ -211,7 +211,7 @@ if(BUILD_TESTING)
         COMMAND mdgui_mermaid_fence_tests preview neighbours editing
         quotedList quotedListBoundaries tabbedQuote tabbedQuoteBoundaries
         spacedQuoteBoundaries spacedQuoteClosing
-        tabbedList tabbedListBoundaries)
+        tabbedList tabbedListBoundaries quotedTabList quotedTabListBoundaries)
     set_tests_properties(mdgui_mermaid_fence_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_mermaid_fence_hidpi_tests PROPERTIES
