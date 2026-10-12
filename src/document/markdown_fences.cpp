@@ -19,58 +19,83 @@ struct MappedLine {
     }
 };
 
-MappedLine quoteTabs(const QString& source, int maxDepth)
+MappedLine prefixTabs(const QString& source, qsizetype end);
+
+MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
+                     QChar delimiter = {}, qsizetype minimum = 0)
 {
     if (maxDepth == 0) {
         return {source, {}};
     }
-    MappedLine result;
-    result.offsets.append(0);
     qsizetype cursor = 0;
+    int column = 0;
     int depth = 0;
     int padding = 0;
-    bool tab = false;
     while (maxDepth < 0 || depth < maxDepth) {
         qsizetype marker = cursor;
+        int markerColumn = column;
         int indent = padding;
-        while (marker < source.size() && source.at(marker) == QLatin1Char(' ')) {
+        while (marker < source.size() && (source.at(marker) == QLatin1Char(' ')
+                                         || source.at(marker) == QLatin1Char('\t'))) {
+            const int width = source.at(marker) == QLatin1Char('\t') ? 4 - markerColumn % 4 : 1;
             ++marker;
-            ++indent;
+            indent += width;
+            markerColumn += width;
         }
         if (indent > 3 || marker == source.size() || source.at(marker) != QLatin1Char('>')) {
             break;
         }
-        while (cursor <= marker) {
-            result.text += source.at(cursor++);
-            result.offsets.append(cursor);
-        }
+        cursor = marker + 1;
+        column = markerColumn + 1;
         padding = 0;
-        if (cursor < source.size() && source.at(cursor) == QLatin1Char('\t')) {
-            // A quote consumes one column, not the entire four-column tab stop.
-            // Map virtual padding back to the original tab for source slicing.
-            const int width = 4 - static_cast<int>(result.text.size() % 4);
-            for (int i = 0; i < width; ++i) {
-                result.text += QLatin1Char(' ');
-                result.offsets.append(i + 1 == width ? cursor + 1 : cursor);
-            }
+        if (cursor < source.size() && (source.at(cursor) == QLatin1Char(' ')
+                                      || source.at(cursor) == QLatin1Char('\t'))) {
+            // A quote consumes one column, not the whole tab stop. Remaining
+            // columns count toward the next quote or the fenced code margin.
+            const int width = source.at(cursor) == QLatin1Char('\t') ? 4 - column % 4 : 1;
             ++cursor;
+            column += width;
             padding = width - 1;
-            tab = true;
-        } else if (cursor < source.size() && source.at(cursor) == QLatin1Char(' ')) {
-            result.text += source.at(cursor++);
-            result.offsets.append(cursor);
         }
         ++depth;
     }
-    // Only opening fences in an initial quote chain are handled here. List
-    // markers and their tabbed padding are separate, unsupported profiles.
-    const QString remainder = source.mid(cursor);
-    if (!tab || (maxDepth < 0 && !remainder.trimmed().startsWith(QStringLiteral("```"))
-                 && !remainder.trimmed().startsWith(QStringLiteral("~~~")))) {
+    if (depth == 0) {
         return {source, {}};
     }
-    result.text += remainder;
-    return result;
+    bool closing = false;
+    if (minimum > 0) {
+        qsizetype start = cursor;
+        int closingColumn = column;
+        int closingIndent = padding;
+        while (start < source.size() && (source.at(start) == QLatin1Char(' ')
+                                        || source.at(start) == QLatin1Char('\t'))) {
+            const int width = source.at(start) == QLatin1Char('\t') ? 4 - closingColumn % 4 : 1;
+            ++start;
+            closingColumn += width;
+            closingIndent += width;
+        }
+        if (closingIndent <= 3 && start < source.size() && source.at(start) == delimiter) {
+            const QString run = source.mid(start).trimmed();
+            closing = run.size() >= minimum && run.count(delimiter) == run.size();
+        }
+    }
+    // Opening lines scan through the code margin to find a fence. In a body,
+    // stop at the removable margin unless this is a valid closing delimiter.
+    // Short/wrong/indented delimiters and following literal tabs stay intact.
+    while (cursor < source.size() && (maxDepth < 0 || closing || padding < codeIndent)
+           && (source.at(cursor) == QLatin1Char(' ') || source.at(cursor) == QLatin1Char('\t'))) {
+        const int width = source.at(cursor) == QLatin1Char('\t') ? 4 - column % 4 : 1;
+        ++cursor;
+        column += width;
+        padding += width;
+    }
+    const QString remainder = source.mid(cursor);
+    if (maxDepth < 0 && !remainder.startsWith(QStringLiteral("```"))
+        && !remainder.startsWith(QStringLiteral("~~~"))) {
+        return {source, {}};
+    }
+    // Lists inside a quote chain are deliberately not normalised here.
+    return prefixTabs(source, cursor);
 }
 
 MappedLine prefixTabs(const QString& source, qsizetype end)
@@ -155,7 +180,8 @@ QList<Block> parse(const QString& source)
         }
         auto mapped = length == 0 ? openingLine(originalLine)
             : listTabProfile ? listContinuation(originalLine, bodyIndent)
-                             : quoteTabs(originalLine, quoteTabProfile ? quoteDepth : 0);
+                             : quoteTabs(originalLine, quoteTabProfile ? quoteDepth : 0,
+                                         bodyIndent, character, length);
         QString line = mapped.text;
         int quoteLength = static_cast<int>(quotes.match(line).capturedLength());
         int depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
