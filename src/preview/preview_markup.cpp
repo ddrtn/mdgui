@@ -29,6 +29,20 @@ AnnotatedSource annotateFences(const QString& source)
         const auto& block = blocks.at(index - 1);
         const QString tag = prefix + QString::number(index - 1);
         result.fences.insert(tag, block);
+        if (block.language.compare(QStringLiteral("mermaid"), Qt::CaseInsensitive) == 0
+            && block.source.trimmed().isEmpty()) {
+            // Qt may omit empty code blocks, including their language metadata.
+            // Seed only the display copy; the original snapshot remains empty.
+            // Reverse-order edits keep all original fence offsets valid.
+            const qsizetype newline = source.indexOf(QLatin1Char('\n'), block.infoEnd);
+            const QString seed = block.continuationPrefix + MarkdownFences::diagnostic(block)
+                + QLatin1Char('\n');
+            if (newline < 0) {
+                result.markdown += QLatin1Char('\n') + seed;
+            } else {
+                result.markdown.insert(newline + 1, seed);
+            }
+        }
         result.markdown.replace(block.infoStart, block.infoEnd - block.infoStart, tag);
     }
     return result;
@@ -138,8 +152,9 @@ bool decorate(QTextDocument& document, const PreviewRequest& request,
             const QString& source = fence->source;
             MermaidResult result;
             ++diagramIndex;
-            if (!fence->closed) {
-                result.error = QStringLiteral("Mermaid: незакрытое ограждение.");
+            result.error = MarkdownFences::diagnostic(*fence);
+            if (!result.error.isEmpty()) {
+                // No process/cache lookup for an incomplete or empty diagram.
             } else if (diagramIndex > MarkdownFences::MaximumDiagrams) {
                 result.error = QStringLiteral("Mermaid: лимит %1 диаграмм на документ.")
                     .arg(MarkdownFences::MaximumDiagrams);
@@ -219,8 +234,14 @@ bool decorate(QTextDocument& document, const PreviewRequest& request,
                 QTextBlockFormat diagnosticBlock = cursor.blockFormat();
                 diagnosticBlock.setNonBreakableLines(false);
                 cursor.setBlockFormat(diagnosticBlock);
-                cursor.insertText(result.error + QChar::LineSeparator,
-                                  tokenFormat(CodeTokens::Comment, request.dark));
+                if (source.trimmed().isEmpty()) {
+                    // Replace the display seed and all empty lines with one message.
+                    cursor.setPosition(end.position() + end.length() - 1, QTextCursor::KeepAnchor);
+                    cursor.insertText(result.error, tokenFormat(CodeTokens::Comment, request.dark));
+                } else {
+                    cursor.insertText(result.error + QChar::LineSeparator,
+                                      tokenFormat(CodeTokens::Comment, request.dark));
+                }
             }
         } else {
             CodeTokens::State state;

@@ -200,6 +200,19 @@ if(BUILD_TESTING)
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_preview_tests mdgui_fake_mermaid)
+    add_executable(mdgui_mermaid_fence_tests tests/unit/mermaid_fence_tests.cpp)
+    target_link_libraries(mdgui_mermaid_fence_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_mermaid_fence_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>"
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
+    add_dependencies(mdgui_mermaid_fence_tests mdgui_fake_mermaid mdgui_fake_converter)
+    add_test(NAME mdgui_mermaid_fence_tests COMMAND mdgui_mermaid_fence_tests)
+    add_test(NAME mdgui_mermaid_fence_hidpi_tests
+        COMMAND mdgui_mermaid_fence_tests preview neighbours editing)
+    set_tests_properties(mdgui_mermaid_fence_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_mermaid_fence_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_mermaid_group_tests tests/unit/mermaid_group_tests.cpp)
     target_link_libraries(mdgui_mermaid_group_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_mermaid_group_tests PRIVATE

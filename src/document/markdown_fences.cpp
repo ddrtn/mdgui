@@ -105,4 +105,14 @@ QList<Block> parse(const QString& source)
     }
     return blocks;
 }
+QString diagnostic(const Block& block)
+{
+    if (!block.closed) {
+        return QStringLiteral("Mermaid: незакрытое ограждение.");
+    }
+    if (block.source.trimmed().isEmpty()) {
+        return QStringLiteral("Mermaid: пустая диаграмма.");
+    }
+    return {};
+}
 } // namespace MarkdownFences

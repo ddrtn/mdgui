@@ -19,4 +19,6 @@ struct Block {
 
 // Source offsets allow consumers to replace fences without round-tripping Markdown.
 QList<Block> parse(const QString& source);
+// Pre-render checks shared by preview/export, not a Mermaid syntax validator.
+QString diagnostic(const Block& block);
 } // namespace MarkdownFences

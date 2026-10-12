@@ -91,8 +91,9 @@ void ExportPreparation::run()
         }
         ++index;
         MermaidResult diagram;
-        if (!block.closed) {
-            diagram.error = QStringLiteral("Mermaid: незакрытое ограждение.");
+        diagram.error = MarkdownFences::diagnostic(block);
+        if (!diagram.error.isEmpty()) {
+            // Keep preview/export diagnostics and pre-render policy identical.
         } else if (index > MarkdownFences::MaximumDiagrams) {
             diagram.error = QStringLiteral("Mermaid: лимит %1 диаграмм на документ.")
                 .arg(MarkdownFences::MaximumDiagrams);
