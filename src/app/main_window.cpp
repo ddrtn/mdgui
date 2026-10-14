@@ -396,6 +396,219 @@ void MainWindow::createActions()
     decorate(fileMenu, {"new", "open", "folder", "save", "save-as", "export", "quit"});
     decorate(editMenu, {"undo", "redo", "search", "next", "previous", "line", "up", "down"});
     decorate(viewMenu, {"editor", "preview", "split", "wrap"});
+    createDocumentActions(fileMenu);
+    createFormattingActions();
+}
+
+void MainWindow::createDocumentActions(QMenu* fileMenu)
+{
+    auto* quit = fileMenu->actions().last();
+    m_closeDocumentAction = new QAction(tr("Закрыть файл"), this);
+    m_closeDocumentAction->setObjectName(QStringLiteral("closeDocumentAction"));
+    m_closeDocumentAction->setShortcut(QKeySequence::Close);
+    setActionIcon(m_closeDocumentAction, QStringLiteral("close-file"));
+    fileMenu->insertAction(quit, m_closeDocumentAction);
+    connect(m_closeDocumentAction, &QAction::triggered, this, [this] { closeDocument(); });
+    m_closeWorkspaceAction = new QAction(tr("Закрыть каталог"), this);
+    m_closeWorkspaceAction->setObjectName(QStringLiteral("closeWorkspaceAction"));
+    setActionIcon(m_closeWorkspaceAction, QStringLiteral("close-folder"));
+    fileMenu->insertAction(quit, m_closeWorkspaceAction);
+    connect(m_closeWorkspaceAction, &QAction::triggered, this, [this] {
+        QString error;
+        if (!closeWorkspace(&error) && !error.isEmpty()) {
+            QMessageBox::warning(this, tr("Закрытие каталога"), error);
+        }
+    });
+    m_recentFilesMenu = new QMenu(tr("Последние файлы"), fileMenu);
+    m_recentFilesMenu->setObjectName(QStringLiteral("recentFilesMenu"));
+    m_recentDirectoriesMenu = new QMenu(tr("Последние каталоги"), fileMenu);
+    m_recentDirectoriesMenu->setObjectName(QStringLiteral("recentDirectoriesMenu"));
+    fileMenu->insertMenu(quit, m_recentFilesMenu);
+    fileMenu->insertMenu(quit, m_recentDirectoriesMenu);
+    setActionIcon(m_recentFilesMenu->menuAction(), QStringLiteral("recent"));
+    setActionIcon(m_recentDirectoriesMenu->menuAction(), QStringLiteral("recent"));
+    fileMenu->insertSeparator(quit);
+    rebuildRecentMenu(false);
+    rebuildRecentMenu(true);
+}
+
+void MainWindow::rememberPath(const QString& path, bool directory)
+{
+    const QString key = directory ? QStringLiteral("files/recentDirectories")
+                                  : QStringLiteral("files/recentFiles");
+    const QString canonical = QFileInfo(path).canonicalFilePath();
+    if (canonical.isEmpty()) {
+        return;
+    }
+    auto paths = m_settings.value(key).toStringList();
+    // Canonicalisation also deduplicates symlink aliases stored by an older session.
+    QStringList cleaned{canonical};
+    for (const auto& item : paths) {
+        if (item.isEmpty() || !QDir::isAbsolutePath(item)) {
+            continue;
+        }
+        const QFileInfo info(item);
+        const QString resolved = info.exists() ? info.canonicalFilePath() : info.absoluteFilePath();
+        if (!resolved.isEmpty() && !cleaned.contains(resolved) && cleaned.size() < 10) {
+            cleaned.append(resolved);
+        }
+    }
+    m_settings.setValue(key, cleaned);
+    m_settings.sync();
+    rebuildRecentMenu(directory);
+}
+
+void MainWindow::rebuildRecentMenu(bool directory)
+{
+    auto* menu = directory ? m_recentDirectoriesMenu : m_recentFilesMenu;
+    const QString key = directory ? QStringLiteral("files/recentDirectories")
+                                  : QStringLiteral("files/recentFiles");
+    menu->clear();
+    const auto paths = m_settings.value(key).toStringList();
+    QStringList seen;
+    for (const auto& stored : paths) {
+        if (stored.isEmpty() || !QDir::isAbsolutePath(stored)) {
+            continue;
+        }
+        const QFileInfo info(stored);
+        const QString path = info.exists() ? info.canonicalFilePath() : info.absoluteFilePath();
+        if (path.isEmpty() || seen.contains(path)) {
+            continue;
+        }
+        seen.append(path);
+        if (seen.size() > 10) {
+            break;
+        }
+        auto* action = menu->addAction(path);
+        // File names containing '&' must not become menu mnemonics.
+        action->setText(QString(path).replace("&", "&&"));
+        action->setData(path);
+        setActionIcon(action, directory ? QStringLiteral("folder") : QStringLiteral("open"));
+        action->setToolTip(path);
+        connect(action, &QAction::triggered, this, [this, path, directory] {
+            // Opening changes the menu; defer so the triggering QAction is not
+            // deleted while it is delivering its signal.
+            QTimer::singleShot(0, this, [this, path, directory] { openRecent(path, directory); });
+        });
+    }
+    if (seen.isEmpty()) {
+        auto* empty = menu->addAction(tr("Нет недавних открытий"));
+        empty->setEnabled(false);
+        setActionIcon(empty, QStringLiteral("recent"));
+    }
+    menu->addSeparator();
+    auto* clear = menu->addAction(tr("Очистить историю"));
+    setActionIcon(clear, QStringLiteral("clear-history"));
+    clear->setEnabled(!seen.isEmpty());
+    connect(clear, &QAction::triggered, this, [this, key, directory] {
+        m_settings.remove(key);
+        m_settings.sync();
+        QTimer::singleShot(0, this, [this, directory] { rebuildRecentMenu(directory); });
+    });
+}
+
+void MainWindow::openRecent(const QString& path, bool directory)
+{
+    QString error;
+    if (directory) {
+        if (openWorkspace(path, &error)) {
+            return;
+        }
+    } else {
+        if (!maybeSave()) {
+            return;
+        }
+        if (openDocument(path, &error)) {
+            return;
+        }
+    }
+    if (!error.isEmpty()) {
+        QMessageBox::warning(this, tr("Недавние открытия"), error);
+    }
+}
+
+void MainWindow::createFormattingActions()
+{
+    using Format = MarkdownEditor::Format;
+    m_formatMenu = menuBar()->addMenu(tr("&Markdown"));
+    m_formatMenu->setObjectName(QStringLiteral("formatMenu"));
+    addToolBarBreak();
+    m_formatToolBar = addToolBar(tr("Форматирование Markdown"));
+    m_formatToolBar->setObjectName(QStringLiteral("formatToolBar"));
+    m_formatToolBar->setMovable(false);
+    m_formatToolBar->setToolButtonStyle(Qt::ToolButtonIconOnly);
+    m_formatToolBar->setIconSize(QSize(22, 22));
+    const auto add = [this](Format format, const QString& label, const QString& name,
+                           const QString& shortcut = {}) {
+        auto* action = m_formatMenu->addAction(label);
+        action->setObjectName(QStringLiteral("format-%1").arg(name));
+        if (!shortcut.isEmpty()) {
+            action->setShortcut(QKeySequence(shortcut));
+        }
+        setActionIcon(action, name);
+        m_formatToolBar->addAction(action);
+        connect(action, &QAction::triggered, this, [this, format] {
+            if (m_mode != DisplayMode::Preview) {
+                m_editor->applyFormat(format);
+            }
+        });
+    };
+    add(Format::Heading1, tr("Заголовок 1"), "heading1");
+    add(Format::Heading2, tr("Заголовок 2"), "heading2");
+    add(Format::Heading3, tr("Заголовок 3"), "heading3");
+    m_formatToolBar->addSeparator();
+    add(Format::Bold, tr("Жирный"), "bold", "Ctrl+B");
+    add(Format::Italic, tr("Курсив"), "italic", "Ctrl+I");
+    add(Format::Strike, tr("Зачёркнутый"), "strike");
+    add(Format::InlineCode, tr("Код в строке"), "inline-code");
+    add(Format::CodeBlock, tr("Блок кода"), "code-block");
+    m_formatToolBar->addSeparator();
+    add(Format::Quote, tr("Цитата"), "quote");
+    add(Format::BulletList, tr("Маркированный список"), "bullet-list");
+    add(Format::OrderedList, tr("Нумерованный список"), "ordered-list");
+    add(Format::TaskList, tr("Список задач"), "task-list");
+    add(Format::Link, tr("Ссылка"), "link", "Ctrl+K");
+    add(Format::Image, tr("Изображение"), "image");
+    add(Format::Table, tr("Таблица"), "table");
+    add(Format::Rule, tr("Разделитель"), "rule");
+}
+
+bool MainWindow::closeDocument()
+{
+    if (!maybeSave()) {
+        return false;
+    }
+    m_session->newDocument();
+    m_tree->clearSelection();
+    m_tree->setCurrentIndex({});
+    m_searchBar->hide();
+    m_editor->setFocus();
+    return true;
+}
+
+bool MainWindow::closeWorkspace(QString* error)
+{
+    if (m_workspace->rootPath().isEmpty()) {
+        return true;
+    }
+    const QString relative = QDir(m_workspace->rootPath()).relativeFilePath(m_session->filePath());
+    const bool inside = !m_session->filePath().isEmpty() && !QDir::isAbsolutePath(relative)
+        && relative != ".." && !relative.startsWith("../");
+    if (inside && !maybeSave()) {
+        return false;
+    }
+    if (!m_workspace->closeDirectory(error)) {
+        return false;
+    }
+    if (inside) {
+        m_session->newDocument();
+        m_searchBar->hide();
+    }
+    auto* dock = findChild<QDockWidget*>(QStringLiteral("workspaceDock"));
+    dock->setWindowTitle(tr("Документы"));
+    dock->setToolTip({});
+    updateStatus();
+    return true;
 }
 
 void MainWindow::setDisplayMode(DisplayMode mode)
@@ -413,6 +626,11 @@ void MainWindow::setDisplayMode(DisplayMode mode)
         m_documentSplitter->restoreState(m_splitState);
     }
     m_modeActions[static_cast<int>(mode)]->setChecked(true);
+    m_formatToolBar->setVisible(mode != DisplayMode::Preview);
+    m_formatMenu->setEnabled(mode != DisplayMode::Preview);
+    for (auto* action : m_formatMenu->actions()) {
+        action->setEnabled(mode != DisplayMode::Preview);
+    }
     if (mode != DisplayMode::Editor) {
         updatePreview();
     } else {
@@ -456,6 +674,11 @@ void MainWindow::updateStatus()
     m_positionLabel->setText(tr("Стр. %1, стлб. %2")
                                 .arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
     m_encodingLabel->setText(m_session->encodingDescription());
+    if (m_closeDocumentAction) {
+        m_closeDocumentAction->setEnabled(!m_session->filePath().isEmpty()
+            || !m_session->document()->isEmpty() || m_session->isModified());
+        m_closeWorkspaceAction->setEnabled(!m_workspace->rootPath().isEmpty());
+    }
 }
 
 bool MainWindow::openDocument(const QString& path, QString* error)
@@ -467,6 +690,7 @@ bool MainWindow::openDocument(const QString& path, QString* error)
     m_editor->moveCursor(QTextCursor::Start);
     m_preview->verticalScrollBar()->setValue(0);
     m_settings.setValue(QStringLiteral("files/lastDirectory"), QFileInfo(path).absolutePath());
+    rememberPath(m_session->filePath(), false);
     return true;
 }
 
@@ -520,6 +744,7 @@ bool MainWindow::openWorkspace(const QString& path, QString* error)
         return false;
     }
     m_settings.setValue(QStringLiteral("files/lastWorkspace"), m_workspace->rootPath());
+    rememberPath(m_workspace->rootPath(), true);
     auto* dock = findChild<QDockWidget*>(QStringLiteral("workspaceDock"));
     dock->setWindowTitle(QFileInfo(m_workspace->rootPath()).fileName());
     dock->setToolTip(m_workspace->rootPath());

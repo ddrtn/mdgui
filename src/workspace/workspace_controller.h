@@ -15,6 +15,7 @@ public:
     explicit WorkspaceController(QObject* parent = nullptr, const QString& localStorageRoot = {});
     WorkspaceModel* model() const;
     bool openDirectory(const QString& path, QString* error = nullptr);
+    bool closeDirectory(QString* error = nullptr);
     void refresh();
     bool flush(QString* error = nullptr);
     QString rootPath() const;

@@ -21,5 +21,25 @@
     <file alias="down.svg">icons/actions/down.svg</file>
     <file alias="refresh.svg">icons/actions/refresh.svg</file>
     <file alias="sidebar.svg">icons/actions/sidebar.svg</file>
+    <file alias="close-file.svg">icons/actions/close-file.svg</file>
+    <file alias="close-folder.svg">icons/actions/close-folder.svg</file>
+    <file alias="recent.svg">icons/actions/recent.svg</file>
+    <file alias="clear-history.svg">icons/actions/clear-history.svg</file>
+    <file alias="heading1.svg">icons/actions/heading1.svg</file>
+    <file alias="heading2.svg">icons/actions/heading2.svg</file>
+    <file alias="heading3.svg">icons/actions/heading3.svg</file>
+    <file alias="bold.svg">icons/actions/bold.svg</file>
+    <file alias="italic.svg">icons/actions/italic.svg</file>
+    <file alias="strike.svg">icons/actions/strike.svg</file>
+    <file alias="inline-code.svg">icons/actions/inline-code.svg</file>
+    <file alias="code-block.svg">icons/actions/code-block.svg</file>
+    <file alias="quote.svg">icons/actions/quote.svg</file>
+    <file alias="bullet-list.svg">icons/actions/bullet-list.svg</file>
+    <file alias="ordered-list.svg">icons/actions/ordered-list.svg</file>
+    <file alias="task-list.svg">icons/actions/task-list.svg</file>
+    <file alias="link.svg">icons/actions/link.svg</file>
+    <file alias="image.svg">icons/actions/image.svg</file>
+    <file alias="table.svg">icons/actions/table.svg</file>
+    <file alias="rule.svg">icons/actions/rule.svg</file>
   </qresource>
 </RCC>

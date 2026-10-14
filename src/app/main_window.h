@@ -10,6 +10,8 @@ class MarkdownPreview;
 class QCloseEvent;
 class QLabel;
 class QLineEdit;
+class QMenu;
+class QToolBar;
 class QProgressDialog;
 class QSettings;
 class QSplitter;
@@ -32,6 +34,8 @@ public:
     MarkdownPreview* preview() const;
     bool openDocument(const QString& path, QString* error = nullptr);
     bool openWorkspace(const QString& path, QString* error = nullptr);
+    bool closeDocument();
+    bool closeWorkspace(QString* error = nullptr);
     WorkspaceController* workspace() const;
     ExportService* exportService() const;
     void persistSettings();
@@ -41,6 +45,11 @@ protected:
 
 private:
     void createActions();
+    void createDocumentActions(QMenu* fileMenu);
+    void createFormattingActions();
+    void rememberPath(const QString& path, bool directory);
+    void rebuildRecentMenu(bool directory);
+    void openRecent(const QString& path, bool directory);
     void restoreSettings();
     void updatePreview();
     void updateStatus();
@@ -78,6 +87,12 @@ private:
     QAction* m_moveUpAction = nullptr;
     QAction* m_moveDownAction = nullptr;
     QAction* m_exportAction = nullptr;
+    QAction* m_closeDocumentAction = nullptr;
+    QAction* m_closeWorkspaceAction = nullptr;
+    QMenu* m_recentFilesMenu = nullptr;
+    QMenu* m_recentDirectoriesMenu = nullptr;
+    QMenu* m_formatMenu = nullptr;
+    QToolBar* m_formatToolBar = nullptr;
     DisplayMode m_mode = DisplayMode::Split;
     QByteArray m_splitState;
     bool m_previewDirty = true;

@@ -66,7 +66,10 @@ WorkspaceController::WorkspaceController(QObject* parent, const QString& localSt
 
 WorkspaceModel* WorkspaceController::model() const { return m_model; }
 QString WorkspaceController::rootPath() const { return m_rootPath; }
-QString WorkspaceController::storagePath() const { return m_store.storagePath(); }
+QString WorkspaceController::storagePath() const
+{
+    return m_rootPath.isEmpty() ? QString() : m_store.storagePath();
+}
 const WorkspaceLayout& WorkspaceController::layout() const { return m_layout; }
 
 bool WorkspaceController::openDirectory(const QString& path, QString* error)
@@ -115,6 +118,26 @@ bool WorkspaceController::openDirectory(const QString& path, QString* error)
         emit warning(text);
     }
     scheduleSave();
+    return true;
+}
+
+bool WorkspaceController::closeDirectory(QString* error)
+{
+    if (!flush(error)) {
+        return false;
+    }
+    m_refreshTimer.stop();
+    m_saveTimer.stop();
+    watchDirectories({});
+    emit treeAboutToChange();
+    m_rootPath.clear();
+    m_layout = {};
+    m_dirty = false;
+    auto root = std::make_unique<WorkspaceNode>();
+    root->directory = true;
+    root->relativePath = QStringLiteral(".");
+    m_model->replaceTree({}, std::move(root), {});
+    emit treeChanged();
     return true;
 }
 
