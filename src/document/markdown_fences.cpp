@@ -158,7 +158,8 @@ namespace MarkdownFences {
 QList<Block> parse(const QString& source)
 {
     static const QRegularExpression quotes(QStringLiteral("^(?: {0,3}>[ \\t]?)*"));
-    static const QRegularExpression list(QStringLiteral("^( *)(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+"));
+    static const QRegularExpression list(
+        QStringLiteral("^( *)([-+*]|[0-9]{1,9}[.)])([ \\t]+)"));
     static const QRegularExpression fence(QStringLiteral("^( *)(`{3,}|~{3,})([^\\n]*)$"));
     QList<Block> blocks;
     QChar character;
@@ -228,7 +229,11 @@ QList<Block> parse(const QString& source)
         int markerLength = 0;
         bool quotedList = false;
         const auto item = list.match(content);
-        if (item.hasMatch() && length == 0 && item.capturedLength(1) <= listIndent + 3) {
+        // In tab-mapped prefixes, more than four columns after the marker
+        // introduce indented code, not a typed fence. Leave the whole source.
+        const bool excessivePadding = !mapped.offsets.isEmpty() && item.capturedLength(3) > 4;
+        if (item.hasMatch() && !excessivePadding && length == 0
+            && item.capturedLength(1) <= listIndent + 3) {
             listIndent = static_cast<int>(item.capturedLength());
             markerStart = offset;
             markerLength = listIndent;
