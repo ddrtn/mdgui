@@ -156,6 +156,8 @@ private slots:
     void quotedTabList();
     void quotedTabListBoundaries();
     void excessiveListPadding();
+    void spaceListPadding_data();
+    void spaceListPadding();
 };
 
 void MermaidFenceTests::init()
@@ -1111,6 +1113,70 @@ void MermaidFenceTests::excessiveListPadding()
         QVERIFY(!QFile::exists(capture));
     }
     const QString valid = QStringLiteral("-\t ~~~~mermaid\n     flowchart LR\n     ~~~~\n");
+    const auto blocks = MarkdownFences::parse(valid);
+    QCOMPARE(blocks.size(), 1);
+    QVERIFY(blocks.first().closed);
+    QCOMPARE(blocks.first().source, QStringLiteral("flowchart LR\n"));
+    QString body;
+    QVERIFY(!containerPath(pandoc(valid), QStringLiteral("CodeBlock"), &body).isEmpty());
+    QCOMPARE(body, QStringLiteral("flowchart LR"));
+}
+
+void MermaidFenceTests::spaceListPadding_data()
+{
+    QTest::addColumn<bool>("quoted");
+    QTest::addColumn<int>("padding");
+    QTest::newRow("root-five") << false << 5;
+    QTest::newRow("quote-five") << true << 5;
+    QTest::newRow("root-eight") << false << 8;
+    QTest::newRow("quote-eight") << true << 8;
+}
+
+void MermaidFenceTests::spaceListPadding()
+{
+    QFETCH(bool, quoted);
+    QFETCH(int, padding);
+    if (QStandardPaths::findExecutable(QStringLiteral("pandoc")).isEmpty()) {
+        QSKIP("Pandoc is required to compare indented list code");
+    }
+    const QString prefix = quoted ? QStringLiteral("> ") : QString();
+    const QString marker = quoted ? QStringLiteral("1.") : QStringLiteral("-");
+    const auto example = [&](int spaces) {
+        const QString indent(marker.size() + spaces, QLatin1Char(' '));
+        return prefix + marker + QString(spaces, QLatin1Char(' ')) + "~~~~mermaid\n"
+            + prefix + indent + "flowchart LR\n" + prefix + indent + "~~~~\n";
+    };
+    const QString source = example(padding);
+    QString nativeBody;
+    QVERIFY(!containerPath(pandoc(source), QStringLiteral("CodeBlock"), &nativeBody).isEmpty());
+    QVERIFY(nativeBody.contains("~~~~mermaid"));
+    QTextDocument original;
+    original.setMarkdown(source, QTextDocument::MarkdownDialectGitHub);
+    QVERIFY(original.toPlainText().contains("~~~~mermaid"));
+    QVERIFY(MarkdownFences::parse(source).isEmpty());
+    QTemporaryDir dir;
+    const QString capture = dir.filePath(QStringLiteral("input.txt"));
+    Environment input("MDGUI_TEST_MERMAID_INPUT", capture.toUtf8());
+    PreviewRequest request;
+    request.source = source;
+    request.width = 520;
+    request.mermaidProgram = QStringLiteral(MDGUI_FAKE_MERMAID);
+    const auto document = preparePreview(request, [] { return false; });
+    QVERIFY(document);
+    QCOMPARE(images(document.get()), 0);
+    QVERIFY(document->toPlainText().contains("~~~~mermaid"));
+    for (const bool vector : {false, true}) {
+        ExportPreparation worker(source, dir.path(), vector,
+                                 QStringLiteral(MDGUI_FAKE_MERMAID), {});
+        QSignalSpy finished(&worker, &QThread::finished);
+        worker.start();
+        QVERIFY(!finished.isEmpty() || finished.wait(15000));
+        worker.wait();
+        QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+        QCOMPARE(worker.result.markdown, source);
+    }
+    QVERIFY(!QFile::exists(capture));
+    const QString valid = example(4);
     const auto blocks = MarkdownFences::parse(valid);
     QCOMPARE(blocks.size(), 1);
     QVERIFY(blocks.first().closed);

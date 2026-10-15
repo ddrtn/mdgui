@@ -229,9 +229,9 @@ QList<Block> parse(const QString& source)
         int markerLength = 0;
         bool quotedList = false;
         const auto item = list.match(content);
-        // In tab-mapped prefixes, more than four columns after the marker
-        // introduce indented code, not a typed fence. Leave the whole source.
-        const bool excessivePadding = !mapped.offsets.isEmpty() && item.capturedLength(3) > 4;
+        // More than four columns after a marker introduce indented code,
+        // with spaces as well as tab-mapped prefixes. Leave the whole source.
+        const bool excessivePadding = item.capturedLength(3) > 4;
         if (item.hasMatch() && !excessivePadding && length == 0
             && item.capturedLength(1) <= listIndent + 3) {
             listIndent = static_cast<int>(item.capturedLength());
