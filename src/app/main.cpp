@@ -17,8 +17,12 @@ int main(int argc, char* argv[])
     QCoreApplication::setApplicationName(QStringLiteral("mdgui"));
     QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
     QGuiApplication::setDesktopFileName(QStringLiteral("mdgui"));
+#ifdef Q_OS_WIN
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/app/mdgui.ico")));
+#else
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("mdgui"),
-                                                QIcon::fromTheme(QStringLiteral("text-x-generic"))));
+                                                QIcon(QStringLiteral(":/app/mdgui.svg"))));
+#endif
     QTranslator qtTranslations;
     if (qtTranslations.load(QLocale(QStringLiteral("ru_RU")), QStringLiteral("qtbase"),
         QStringLiteral("_"), QLibraryInfo::path(QLibraryInfo::TranslationsPath))) {

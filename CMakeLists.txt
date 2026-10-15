@@ -127,8 +127,13 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mdgui_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
-add_executable(mdgui src/app/main.cpp)
+add_executable(mdgui src/app/main.cpp assets/application.qrc)
 if(WIN32)
+    enable_language(RC)
+    configure_file(assets/windows/mdgui.rc.in "${CMAKE_CURRENT_BINARY_DIR}/mdgui.rc" @ONLY)
+    target_sources(mdgui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/mdgui.rc")
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/mdgui.rc" PROPERTIES
+        OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/windows/mdgui.ico")
     set_target_properties(mdgui PROPERTIES WIN32_EXECUTABLE TRUE)
 endif()
 target_link_libraries(mdgui PRIVATE mdgui_core)
@@ -189,6 +194,16 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_icon_tests tests/unit/icon_tests.cpp assets/application.qrc)
+    target_link_libraries(mdgui_icon_tests PRIVATE Qt6::Gui Qt6::Svg Qt6::Test)
+    target_compile_definitions(mdgui_icon_tests PRIVATE
+        MDGUI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
+    add_test(NAME mdgui_icon_tests COMMAND mdgui_icon_tests)
+    add_test(NAME mdgui_icon_hidpi_tests COMMAND mdgui_icon_tests embeddedIcon)
+    set_tests_properties(mdgui_icon_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_icon_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_math_tests tests/unit/math_tests.cpp)
     target_link_libraries(mdgui_math_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_math_tests PRIVATE

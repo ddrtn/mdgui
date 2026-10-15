@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22)
+project(mdgui_icon_generator LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Gui Svg)
+add_executable(mdgui_icon_generator main.cpp)
+target_link_libraries(mdgui_icon_generator PRIVATE Qt6::Gui Qt6::Svg)

@@ -74,6 +74,9 @@ ctest --test-dir mdgui-build --parallel 1 --output-on-failure
 
 Подготовлена кросс-сборка с Windows Qt 6.9.3 из `/opt/qt` и MinGW POSIX GCC 16.
 Отдельный каталог — `../mdgui-build-win64/`, без изменения системных настроек.
+Актуальный архив с иконкой и формулами —
+`../mdgui-build-win64/MDGUI-Windows-x64-icon-math.zip`; старые ZIP сохранены.
+Значок приложения встроен и в PE-ресурсы EXE (16–256 px), и в ресурсы Qt окна.
 EXE и переносимый ZIP с Qt DLL/плагинами формируются локально; Pandoc,
 PDF-движок и `mmdr.exe` в комплект не входят. Описание зависимостей, команд
 и проверки PE-импортов — в [руководстве Windows](docs/WINDOWS_BUILD.md).
@@ -522,6 +525,13 @@ GUI-наборов — 185 passed, 0 failed, 0 skipped / 49,59 с, включа�
   вызова парсера или layout Qt. См. [описание обработки](docs/PREVIEW_PIPELINE.md).
 
 ## Проверки
+
+Windows-иконка от 2026-10-15: пересобран текущий Release EXE с формулами,
+проверены семь RT_ICON и RT_GROUP_ICON, побайтное совпадение PNG с ICO,
+PE-импорты, 25 SHA256-сумм и CRC нового ZIP. Нативные проверки — **3 набора,
+28 passed, 0 failed, 0 skipped / 5,97 с**, включая HiDPI и запуск Linux.
+Журналы: `../mdgui-build-win64/icon-check/`. Система и SDK не менялись;
+реальный запуск на Windows не проверялся. Полный CTest не повторялся.
 
 Формулы от 2026-10-15: **8 связанных наборов / 522 passed, 0 failed,
 0 skipped / 353,80 с**; новый набор — 47, HiDPI — 5. Все 19 формул из полного

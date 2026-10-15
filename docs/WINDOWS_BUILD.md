@@ -1,5 +1,8 @@
 # Экспериментальная сборка Windows x64
 
+Актуальный архив с иконкой и формулами:
+`../mdgui-build-win64/MDGUI-Windows-x64-icon-math.zip`.
+
 Кросс-сборка выполняется на Linux без изменения `/opt/qt`, `/usr`,
 системного PATH, настроек компилятора или пользовательских профилей.
 Все команды выполняются из корня рабочего пространства. Компиляция — **одним заданием**.
@@ -57,6 +60,32 @@ env LD_LIBRARY_PATH="$PWD/mdgui-build-win64/host-qt/lib" \
   cmake --build mdgui-build-win64/app --parallel 1
 ```
 
+## Иконка приложения
+
+`assets/windows/mdgui.ico` получен из существующего `assets/icons/mdgui.svg`:
+прозрачные PNG-кадры 16/24/32/48/64/128/256 px. Для повторной генерации на Linux
+используется отдельный небольшой инструмент на обычном Linux Qt Gui/Svg:
+
+```sh
+cmake -S mdgui/tools/icon-generator -B mdgui-build/icon-generator -DCMAKE_BUILD_TYPE=Release
+cmake --build mdgui-build/icon-generator --parallel 1
+env QT_QPA_PLATFORM=offscreen mdgui-build/icon-generator/mdgui_icon_generator \
+  mdgui/assets/icons/mdgui.svg mdgui/assets/windows/mdgui.ico
+```
+
+ICO хранится в репозитории: для обычной Windows-кросс-сборки генератор не нужен.
+CMake включает RC только на Windows и создаёт `mdgui.rc` во внешнем каталоге
+из `assets/windows/mdgui.rc.in`. `windres` встраивает RT_ICON и RT_GROUP_ICON;
+первая группа используется Проводником. Qt получает ICO из
+`assets/application.qrc` для окна/панели задач, без зависимости от Linux icon theme
+или отдельного файла рядом с EXE. На Linux сохранён выбор системного значка,
+со встроенным SVG как запасным вариантом.
+
+Нативный `mdgui_icon_tests` проверяет кадры и, при заданном
+`MDGUI_WINDOWS_EXE=/absolute/path/mdgui.exe`, читает PE-ресурсы без запуска EXE:
+сравнивает семь PNG побайтно с ICO и проверяет группу значков. Реальное
+отображение значка и кэш Проводника требуют проверки на Windows.
+
 ## Переносимый каталог
 
 ```sh
@@ -105,3 +134,13 @@ CTest: **163 passed, 0 failed, 0 skipped / 242,64 с**. Это редактор 
 Проверены PE-импорты, 25 SHA256-сумм, совпадение EXE и CRC ZIP. Linux GUI-регрессия —
 13 наборов / 258 passed, 0 failed, 0 skipped / 80,71 с. Журналы новой проверки —
 `../mdgui-build/document-info-check/`. Windows-запуск по-прежнему не проверялся.
+
+После добавления иконки пересобран весь изменённый код, включая формулы.
+Каталог — `../mdgui-build-win64/portable-icon-math/`, архив —
+`../mdgui-build-win64/MDGUI-Windows-x64-icon-math.zip`; прежние архивы сохранены.
+Значок встроен в EXE и Qt-ресурсы окна. Проверены семь RT_ICON и группа ID 1,
+побайтное совпадение кадров с ICO, PE-импорты, 25 SHA256-сумм и CRC ZIP.
+Нативные проверки — **3 набора / 28 passed, 0 failed, 0 skipped / 5,97 с**,
+включая HiDPI и запуск Linux; на старом EXE отрицательный контроль нашёл отсутствие
+иконки. Журналы/контактный лист — `../mdgui-build-win64/icon-check/`.
+Запуск и отображение значка на самой Windows остаются ручной проверкой.

@@ -1,0 +1,6 @@
+<RCC>
+  <qresource prefix="/app">
+    <file alias="mdgui.svg">icons/mdgui.svg</file>
+    <file alias="mdgui.ico">windows/mdgui.ico</file>
+  </qresource>
+</RCC>
