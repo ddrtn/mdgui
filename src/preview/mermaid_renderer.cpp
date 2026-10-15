@@ -52,7 +52,12 @@ QString MermaidRenderer::findProgram()
         return QFileInfo(override).isAbsolute() ? override : QStandardPaths::findExecutable(override);
     }
     const QDir directory(QCoreApplication::applicationDirPath());
-    for (const QString& path : {directory.filePath(QStringLiteral("mmdr")),
+#ifdef Q_OS_WIN
+    const QString rendererName = QStringLiteral("mmdr.exe");
+#else
+    const QString rendererName = QStringLiteral("mmdr");
+#endif
+    for (const QString& path : {directory.filePath(rendererName),
                               directory.filePath(QStringLiteral(MDGUI_MERMAID_RELATIVE_PATH))}) {
         if (QFileInfo(path).isExecutable() && QFileInfo(path).isFile()) {
             return path;

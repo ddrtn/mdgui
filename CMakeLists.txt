@@ -14,8 +14,15 @@ set(CMAKE_AUTORCC ON)
 set(CMAKE_AUTOGEN_PARALLEL 1)
 
 find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Xml)
-find_package(PkgConfig REQUIRED)
-pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.6)
+if(WIN32)
+    # Never accidentally link the Linux pkg-config library into a cross build.
+    find_package(libzip 1.6 CONFIG REQUIRED)
+    set(mdgui_zip_target libzip::zip)
+else()
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(LIBZIP REQUIRED IMPORTED_TARGET libzip>=1.6)
+    set(mdgui_zip_target PkgConfig::LIBZIP)
+endif()
 include(CTest)
 include(GNUInstallDirs)
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
@@ -99,9 +106,13 @@ add_library(mdgui_core STATIC
 )
 target_include_directories(mdgui_core PUBLIC src)
 target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
-    PkgConfig::LIBZIP)
+    ${mdgui_zip_target})
+set(mdgui_mermaid_name mmdr)
+if(WIN32)
+    set(mdgui_mermaid_name mmdr.exe)
+endif()
 file(RELATIVE_PATH mdgui_mermaid_relative "${CMAKE_INSTALL_FULL_BINDIR}"
-    "${CMAKE_INSTALL_FULL_LIBEXECDIR}/mdgui/mmdr")
+    "${CMAKE_INSTALL_FULL_LIBEXECDIR}/mdgui/${mdgui_mermaid_name}")
 set_source_files_properties(src/preview/mermaid_renderer.cpp PROPERTIES
     COMPILE_DEFINITIONS "MDGUI_MERMAID_RELATIVE_PATH=\"${mdgui_mermaid_relative}\"")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
@@ -109,12 +120,17 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_executable(mdgui src/app/main.cpp)
+if(WIN32)
+    set_target_properties(mdgui PROPERTIES WIN32_EXECUTABLE TRUE)
+endif()
 target_link_libraries(mdgui PRIVATE mdgui_core)
 
 install(TARGETS mdgui RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
-install(FILES assets/mdgui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
-install(FILES assets/icons/mdgui.svg
-    DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+if(NOT WIN32)
+    install(FILES assets/mdgui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES assets/icons/mdgui.svg
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS README.md)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" mdgui_installed_readme)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
@@ -122,6 +138,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
+    docs/WINDOWS_BUILD.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -130,7 +147,7 @@ if(MDGUI_MERMAID_EXECUTABLE)
         message(FATAL_ERROR "MDGUI_MERMAID_EXECUTABLE must point to an existing mmdr executable")
     endif()
     install(PROGRAMS "${MDGUI_MERMAID_EXECUTABLE}"
-        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/mdgui RENAME mmdr)
+        DESTINATION ${CMAKE_INSTALL_LIBEXECDIR}/mdgui RENAME ${mdgui_mermaid_name})
     install(FILES docs/third-party/mmdr-LICENSE.txt
         DESTINATION ${CMAKE_INSTALL_DOCDIR}/third-party)
 endif()
@@ -138,12 +155,20 @@ endif()
 # Export tools are optional; do not pull a large TeX installation into the editor.
 set(MDGUI_PACKAGE_MAINTAINER "Local MDGUI build" CACHE STRING
     "Debian package maintainer (set Name <email> before public distribution)")
-set(CPACK_GENERATOR "DEB")
+if(WIN32)
+    set(CPACK_GENERATOR "ZIP")
+else()
+    set(CPACK_GENERATOR "DEB")
+endif()
 set(CPACK_PACKAGE_NAME "mdgui")
 set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
 set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Native Markdown editor for Linux using Qt Widgets")
 set(CPACK_PACKAGE_CONTACT "${MDGUI_PACKAGE_MAINTAINER}")
-set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+if(WIN32)
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/")
+else()
+    set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
+endif()
 set(CPACK_THREADS 1)
 set(CPACK_STRIP_FILES TRUE)
 set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

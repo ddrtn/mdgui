@@ -157,7 +157,12 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         return unsupported();
     }
     int zipError = 0;
-    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_CHECKCONS, &zipError);
+#ifdef Q_OS_WIN
+    const QByteArray archivePath = path.toUtf8(); // libzip's Windows API expects UTF-8.
+#else
+    const QByteArray archivePath = QFile::encodeName(path);
+#endif
+    zip_t* archive = zip_open(archivePath.constData(), ZIP_CHECKCONS, &zipError);
     if (!archive) {
         return unsupported();
     }

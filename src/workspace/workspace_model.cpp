@@ -14,18 +14,44 @@
 #include <algorithm>
 #include <functional>
 #include <limits>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
 #include <sys/stat.h>
+#endif
 
 namespace {
 constexpr auto mimeType = "application/x-mdgui-sibling";
 
 void readIdentity(WorkspaceNode* node, const QString& path)
 {
+#ifdef Q_OS_WIN
+    QString native = QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath());
+    if (!native.startsWith(QStringLiteral("\\\\?\\"))) {
+        native = native.startsWith(QStringLiteral("\\\\"))
+            ? QStringLiteral("\\\\?\\UNC\\") + native.mid(2)
+            : QStringLiteral("\\\\?\\") + native;
+    }
+    const HANDLE file = CreateFileW(reinterpret_cast<LPCWSTR>(native.utf16()),
+        FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+        nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        return;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (GetFileInformationByHandle(file, &info)
+        && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        node->device = info.dwVolumeSerialNumber;
+        node->inode = (static_cast<quint64>(info.nFileIndexHigh) << 32) | info.nFileIndexLow;
+    }
+    CloseHandle(file);
+#else
     struct stat info {};
     if (::lstat(QFile::encodeName(path).constData(), &info) == 0) {
         node->device = static_cast<quint64>(info.st_dev);
         node->inode = static_cast<quint64>(info.st_ino);
     }
+#endif
 }
 
 std::unique_ptr<WorkspaceNode> scanDirectory(const QString& path, const QString& relative,
@@ -45,6 +71,11 @@ std::unique_ptr<WorkspaceNode> scanDirectory(const QString& path, const QString&
     const auto entries = QDir(path).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot
                                                     | QDir::Hidden | QDir::System, QDir::Name);
     for (const auto& entry : entries) {
+#ifdef Q_OS_WIN
+        if (entry.isJunction()) {
+            continue;
+        }
+#endif
         if (entry.isSymLink() || entry.fileName() == QStringLiteral(".git")
             || entry.fileName() == QStringLiteral(".mdgui")) {
             continue;

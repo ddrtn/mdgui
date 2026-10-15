@@ -14,6 +14,9 @@
 
 class QTemporaryDir;
 class OdtStyleWorker;
+#ifdef Q_OS_WIN
+class WindowsExportJob;
+#endif
 
 struct ExportOptions {
     QString title;
@@ -80,6 +83,9 @@ private:
     QString m_target;
     QString m_output;
     qint64 m_processGroup = 0;
+#ifdef Q_OS_WIN
+    std::unique_ptr<WindowsExportJob> m_windowsJob;
+#endif
     bool m_targetExisted = false;
     bool m_busy = false;
     bool m_cancelled = false;

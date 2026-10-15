@@ -14,8 +14,47 @@
 #include <QSaveFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#else
 #include <csignal>
 #include <unistd.h>
+#endif
+
+#ifdef Q_OS_WIN
+// Pandoc receives stdin only after it has joined the job, so its PDF engine
+// inherits the job too. Closing the handle also cleans up orphaned converters.
+class WindowsExportJob {
+public:
+    WindowsExportJob() : m_handle(CreateJobObjectW(nullptr, nullptr))
+    {
+        if (m_handle) {
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            if (!SetInformationJobObject(m_handle, JobObjectExtendedLimitInformation,
+                                         &limits, sizeof(limits))) {
+                CloseHandle(m_handle);
+                m_handle = nullptr;
+            }
+        }
+    }
+    ~WindowsExportJob() { if (m_handle) CloseHandle(m_handle); }
+    bool attach(qint64 processId)
+    {
+        if (!m_handle) return false;
+        const HANDLE process = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE,
+                                           FALSE, static_cast<DWORD>(processId));
+        if (!process) return false;
+        const bool assigned = AssignProcessToJobObject(m_handle, process) != FALSE;
+        CloseHandle(process);
+        return assigned;
+    }
+    void kill() { if (m_handle) TerminateJobObject(m_handle, 1); }
+
+private:
+    HANDLE m_handle = nullptr;
+};
+#endif
 
 // Keep the embedded filter linked even though mdgui_core is a static library.
 static void initializeExportFilters()
@@ -24,6 +63,13 @@ static void initializeExportFilters()
 }
 
 namespace {
+#ifdef Q_OS_WIN
+constexpr int forceStopSignal = 1;
+constexpr int gracefulStopSignal = 0;
+#else
+constexpr int forceStopSignal = SIGKILL;
+constexpr int gracefulStopSignal = SIGTERM;
+#endif
 void errorText(QString* error, const QString& text)
 {
     if (error) {
@@ -62,6 +108,7 @@ ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
     }
     m_process.setProcessChannelMode(QProcess::MergedChannels);
     // A dedicated process group lets cancellation stop Pandoc and its PDF engine together.
+#ifndef Q_OS_WIN
     m_process.setChildProcessModifier([] {
         if (::setsid() < 0) {
             constexpr char message[] = "Could not create a converter process group\n";
@@ -69,14 +116,23 @@ ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
             ::_exit(126);
         }
     });
+#endif
     m_killTimer.setSingleShot(true);
     m_killTimer.setInterval(1500);
     connect(&m_killTimer, &QTimer::timeout, this, [this] {
-        killProcessGroup(SIGKILL);
+        killProcessGroup(forceStopSignal);
         m_process.kill();
     });
     connect(&m_process, &QProcess::started, this, [this] {
         m_processGroup = m_process.processId();
+#ifdef Q_OS_WIN
+        m_windowsJob = std::make_unique<WindowsExportJob>();
+        if (!m_windowsJob->attach(m_processGroup)) {
+            m_log = tr("Windows: не удалось создать изолированное задание конвертера.").toUtf8();
+            m_process.kill();
+            return;
+        }
+#endif
         if (m_cancelled) {
             cancel();
             return;
@@ -116,7 +172,7 @@ ExportService::~ExportService()
             m_process.waitForStarted(1500);
             m_processGroup = m_process.processId();
         }
-        killProcessGroup(SIGKILL);
+        killProcessGroup(forceStopSignal);
         m_process.kill();
         m_process.waitForFinished(1500);
     }
@@ -539,9 +595,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
 
 void ExportService::killProcessGroup(int signal)
 {
+#ifdef Q_OS_WIN
+    if (signal == forceStopSignal && m_windowsJob) {
+        m_windowsJob->kill();
+    }
+#else
     if (m_processGroup > 0) {
         ::kill(-static_cast<pid_t>(m_processGroup), signal);
     }
+#endif
 }
 
 void ExportService::cancel()
@@ -561,7 +623,7 @@ void ExportService::cancel()
     if (m_process.state() != QProcess::Running) {
         return;
     }
-    killProcessGroup(SIGTERM);
+    killProcessGroup(gracefulStopSignal);
     m_process.terminate();
     m_killTimer.start();
 }
@@ -607,7 +669,7 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
     }
     m_log.append(m_process.readAll().left(4096));
     if (m_cancelled) {
-        killProcessGroup(SIGKILL);
+        killProcessGroup(forceStopSignal);
         complete(false, tr("Экспорт отменён."));
     } else if (status != QProcess::NormalExit || exitCode != 0) {
         complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
