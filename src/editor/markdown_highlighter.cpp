@@ -1,4 +1,5 @@
 #include "markdown_highlighter.h"
+#include "document/markdown_math.h"
 
 #include <QColor>
 #include <QFont>
@@ -62,6 +63,10 @@ QTextCharFormat MarkdownHighlighter::formatFor(Kind kind) const
         result.setForeground(QColor(m_dark ? "#fcd34d" : "#895800"));
         result.setBackground(QColor(m_dark ? "#25322b" : "#edf5ee"));
         break;
+    case Math:
+        result.setForeground(QColor(m_dark ? "#f9a8d4" : "#973374"));
+        result.setBackground(QColor(m_dark ? "#302333" : "#f8edf5"));
+        break;
     }
     return result;
 }
@@ -73,6 +78,16 @@ void MarkdownHighlighter::highlightBlock(const QString& text)
     static const QRegularExpression openingFence(QStringLiteral("^ {0,3}(`{3,}|~{3,})(.*)$"));
     static const QRegularExpression closingFence(QStringLiteral("^ {0,3}([`~]+)[ \\t]*$"));
     const int previous = previousBlockState();
+    if (previous == 1) {
+        qsizetype close = 0;
+        while ((close = text.indexOf(QStringLiteral("$$"), close)) >= 0) {
+            if (!isEscaped(text, static_cast<int>(close))) { break; }
+            close += 2;
+        }
+        setFormat(0, close < 0 ? length : static_cast<int>(close + 2), formatFor(Math));
+        if (close < 0) { setCurrentBlockState(1); }
+        return;
+    }
     if (previous >= 6) {
         const int fenceLength = previous / 2;
         const QChar character = previous % 2 == 1 ? QLatin1Char('~') : QLatin1Char('`');
@@ -186,4 +201,8 @@ void MarkdownHighlighter::highlightBlock(const QString& text)
     applyMatches(strong, Strong);
     applyMatches(emphasis, Emphasis);
     applyMatches(strike, Strike);
+    for (const auto& expression : MarkdownMath::parse(text)) {
+        setFormat(static_cast<int>(expression.start), static_cast<int>(expression.length), formatFor(Math));
+        if (expression.display && !expression.closed) { setCurrentBlockState(1); }
+    }
 }

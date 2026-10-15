@@ -525,6 +525,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         arguments.append(QStringLiteral("--embed-resources"));
     }
     m_process.setWorkingDirectory(resourceDirectory);
+    if (source.contains(QLatin1Char('$'))) {
+        const QString filterPath = m_temporary->filePath(QStringLiteral("math_images.lua"));
+        QFile resource(QStringLiteral(":/export/math_images.lua"));
+        QSaveFile file(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление формул."));
+            m_temporary.reset();
+            return false;
+        }
+        const auto script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать оформление формул."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
     m_arguments = arguments;
     m_warnings.clear();
     m_log.clear();
@@ -560,6 +577,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
             return;
+        }
+        if (QFileInfo::exists(m_temporary->filePath(QStringLiteral("math_images.lua")))) {
+            QSaveFile manifest(m_temporary->filePath(QStringLiteral("math-images.tsv")));
+            if (!manifest.open(QIODevice::WriteOnly)
+                || manifest.write(prepared.mathManifest) != prepared.mathManifest.size()
+                || !manifest.commit()) {
+                complete(false, tr("Не удалось записать размеры формул."));
+                return;
+            }
         }
         m_figures = static_cast<int>(prepared.figureManifest.count('\n'));
         if (writeFigureManifest) {

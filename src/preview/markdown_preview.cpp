@@ -52,6 +52,7 @@ bool asynchronous(const QString& source)
 {
     // Any possible Mermaid fence is offloaded; the Markdown parser decides validity.
     return source.size() >= asynchronousThreshold
+        || source.contains(QLatin1Char('$'))
         || source.contains(QStringLiteral("mermaid"), Qt::CaseInsensitive);
 }
 }

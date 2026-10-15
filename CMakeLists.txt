@@ -55,6 +55,12 @@ add_library(mdgui_core STATIC
     src/document/document_session.h
     src/document/document_statistics.cpp
     src/document/document_statistics.h
+    src/document/markdown_math.cpp
+    src/document/markdown_math.h
+    src/preview/math_renderer.cpp
+    src/preview/math_renderer.h
+    src/preview/math_markup.cpp
+    src/preview/math_markup.h
     src/document/markdown_fences.cpp
     src/document/markdown_fences.h
     src/editor/markdown_editor.cpp
@@ -140,7 +146,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
-    docs/WINDOWS_BUILD.md
+    docs/WINDOWS_BUILD.md docs/MATH.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -183,6 +189,16 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_math_tests tests/unit/math_tests.cpp)
+    target_link_libraries(mdgui_math_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_math_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
+    add_test(NAME mdgui_math_tests COMMAND mdgui_math_tests)
+    add_test(NAME mdgui_math_hidpi_tests COMMAND mdgui_math_tests preview editing)
+    set_tests_properties(mdgui_math_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_math_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_tests tests/unit/editor_tests.cpp)
     target_link_libraries(mdgui_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_tests PRIVATE
@@ -249,6 +265,9 @@ if(BUILD_TESTING)
             COMMAND ${DESKTOP_FILE_VALIDATE} ${CMAKE_CURRENT_SOURCE_DIR}/assets/mdgui.desktop)
     endif()
     add_executable(mdgui_fake_converter tests/helpers/fake_converter.cpp)
+    target_compile_definitions(mdgui_math_tests PRIVATE
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
+    add_dependencies(mdgui_math_tests mdgui_fake_converter)
     target_link_libraries(mdgui_fake_converter PRIVATE Qt6::Core)
     add_executable(mdgui_export_tests tests/unit/export_tests.cpp)
     target_link_libraries(mdgui_export_tests PRIVATE mdgui_core Qt6::Test)
@@ -256,6 +275,9 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
     add_dependencies(mdgui_export_tests mdgui_fake_converter)
     add_executable(mdgui_fake_mermaid tests/helpers/fake_mermaid.cpp)
+    target_compile_definitions(mdgui_math_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_math_tests mdgui_fake_mermaid)
     target_compile_definitions(mdgui_fake_mermaid PRIVATE
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(mdgui_fake_mermaid PRIVATE Qt6::Core)

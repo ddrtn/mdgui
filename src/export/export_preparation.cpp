@@ -1,6 +1,8 @@
 #include "export_preparation.h"
 #include "diagram_pages.h"
 #include "document/markdown_fences.h"
+#include "document/markdown_math.h"
+#include "preview/math_renderer.h"
 #include "preview/mermaid_renderer.h"
 #include "preview/svg_text.h"
 
@@ -13,6 +15,7 @@
 #include <QUrl>
 #include <QtMath>
 #include <cmath>
+#include <algorithm>
 
 ExportPreparation::ExportPreparation(QString source, QString directory, bool vector,
                                      QString program, DiagramOptions options, bool reflowable)
@@ -38,6 +41,53 @@ void ExportPreparation::run()
     QList<Replacement> replacements;
     int index = 0;
     qint64 remainingPixels = 32 * 1024 * 1024;
+    const auto math = MarkdownMath::parse(m_source);
+    if (math.size() > MarkdownMath::MaximumExpressions) {
+        result.error = QStringLiteral("Формула: лимит 128 формул на документ.");
+        return;
+    }
+    int mathIndex = 0;
+    for (const auto& expression : math) {
+        if (cancelled()) { return; }
+        if (!expression.closed) {
+            result.error = QStringLiteral("Формула: не закрыт блок $$.");
+            return;
+        }
+        // Fixed screen typography; PNG density keeps its physical size in paged formats.
+        constexpr qreal ratio = 300.0 / 96;
+        auto rendered = MathRenderer::render(expression.tex, expression.display, 16,
+            Qt::black, ratio, m_options.maximumWidthMm / 25.4 * 96);
+        if (!rendered.error.isEmpty()) { result.error = rendered.error; return; }
+        const qint64 pixels = qint64(rendered.image.width()) * rendered.image.height();
+        if (pixels > remainingPixels) {
+            result.error = QStringLiteral("Формула: лимит памяти экспорта."); return;
+        }
+        remainingPixels -= pixels;
+        QImage image(rendered.image.size(), QImage::Format_RGB32);
+        image.fill(Qt::white);
+        QPainter painter(&image);
+        painter.drawImage(0, 0, rendered.image);
+        painter.end();
+        image.setDotsPerMeterX(qRound(300 / 0.0254));
+        image.setDotsPerMeterY(qRound(300 / 0.0254));
+        const QString path = QDir(m_directory).filePath(QStringLiteral("math-%1.png").arg(++mathIndex));
+        QSaveFile file(path);
+        if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
+            result.error = QStringLiteral("Формула: не удалось записать изображение."); return;
+        }
+        QString alternative = expression.tex.simplified();
+        alternative.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));
+        alternative.replace(QStringLiteral("["), QStringLiteral("\\["));
+        alternative.replace(QStringLiteral("]"), QStringLiteral("\\]"));
+        alternative.replace(QStringLiteral("|"), QStringLiteral("\\|"));
+        const QString replacement = QStringLiteral("![%1](<%2>)").arg(alternative,
+            QUrl::fromLocalFile(path).path(QUrl::FullyEncoded));
+        result.mathManifest += (QUrl::fromLocalFile(path).path(QUrl::FullyEncoded)
+            + QStringLiteral("\t%1\t%2\t%3\t%4\n")
+                .arg(rendered.size.width(), 0, 'f', 3).arg(rendered.size.height(), 0, 'f', 3)
+                .arg(rendered.descent, 0, 'f', 3).arg(expression.display ? 1 : 0)).toUtf8();
+        replacements.append({expression.start, expression.length, replacement});
+    }
     QHash<QString, double> screenWidths;
     const auto saveRaster = [&](QSvgRenderer& svg, const QString& path, const QRectF& region,
                                 double scale, QString* error) {
@@ -224,6 +274,9 @@ void ExportPreparation::run()
             "При мелком тексте откройте изображение с увеличением."));
     }
     result.markdown = m_source;
+    std::sort(replacements.begin(), replacements.end(), [](const auto& left, const auto& right) {
+        return left.start < right.start;
+    });
     for (auto it = replacements.crbegin(); it != replacements.crend(); ++it) {
         result.markdown.replace(it->start, it->length, it->text);
     }

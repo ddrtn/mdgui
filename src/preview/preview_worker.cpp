@@ -1,6 +1,7 @@
 #include "preview_worker.h"
 #include "mermaid_renderer.h"
 #include "preview_markup.h"
+#include "math_markup.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QDir>
@@ -55,7 +56,8 @@ std::unique_ptr<QTextDocument> preparePreview(const PreviewRequest& request,
     rendered->setBaseUrl(QUrl::fromLocalFile(directory + QDir::separator()));
     QTextDocument::MarkdownFeatures features(QTextDocument::MarkdownDialectGitHub);
     features.setFlag(QTextDocument::MarkdownNoHTML);
-    const auto source = PreviewMarkup::annotateFences(request.source);
+    const auto math = MathMarkup::annotate(request.source);
+    const auto source = PreviewMarkup::annotateFences(math.markdown);
     rendered->setMarkdown(source.markdown, features);
     if (cancelled()) {
         return {};
@@ -69,6 +71,7 @@ std::unique_ptr<QTextDocument> preparePreview(const PreviewRequest& request,
                                 *mermaidRenderer, cancelled)) {
         return {};
     }
+    if (!MathMarkup::decorate(*rendered, request, math, cancelled)) { return {}; }
     QSet<QString> usedAnchors;
     QHash<QString, int> nextSuffix;
     QTextCursor anchorBatch(rendered.get());

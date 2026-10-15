@@ -25,6 +25,8 @@ struct PreparedExport {
     // Exact generated URLs, plain captions and (ebooks only) CSS pixel widths.
     // Data, never executable code.
     QByteArray figureManifest;
+    // Generated math URLs, CSS-pixel width/height/descent and display flag; never code.
+    QByteArray mathManifest;
 };
 
 // Owns its renderer and temporary resources; no GUI work is performed here.

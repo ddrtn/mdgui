@@ -7,7 +7,7 @@ class MarkdownHighlighter : public QSyntaxHighlighter {
     Q_OBJECT
 
 public:
-    enum Kind { Heading = 1, Strong, Emphasis, Strike, Link, Marker, Code, Fence };
+    enum Kind { Heading = 1, Strong, Emphasis, Strike, Link, Marker, Code, Fence, Math };
     static constexpr int KindProperty = QTextFormat::UserProperty + 1;
 
     explicit MarkdownHighlighter(QTextDocument* document);

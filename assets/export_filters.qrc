@@ -1,5 +1,6 @@
 <RCC>
   <qresource prefix="/export">
+    <file alias="math_images.lua">export/math_images.lua</file>
     <file alias="diagram_figures.lua">export/diagram_figures.lua</file>
     <file alias="diagram_ebook.css">export/diagram_ebook.css</file>
     <file alias="html_paragraphs.lua">export/html_paragraphs.lua</file>
