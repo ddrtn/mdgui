@@ -417,7 +417,7 @@ void PreviewTests::actionIcons()
             }
         }
     }
-    QCOMPARE(count, 41);
+    QCOMPARE(count, 42);
     for (auto* toolbar : window.findChildren<QToolBar*>()) {
         QCOMPARE(toolbar->toolButtonStyle(), Qt::ToolButtonIconOnly);
         for (auto* action : toolbar->actions()) {

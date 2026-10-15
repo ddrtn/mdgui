@@ -10,6 +10,7 @@
 #include "interface_theme.h"
 
 #include "document/document_session.h"
+#include "document/document_statistics.h"
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
 #include "preview/markdown_preview.h"
@@ -20,6 +21,7 @@
 #include <QActionGroup>
 #include <QCloseEvent>
 #include <QComboBox>
+#include <QCoreApplication>
 #include <QDialog>
 #include <QDialogButtonBox>
 #include <QDesktopServices>
@@ -60,7 +62,8 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
       m_workspace(new WorkspaceController(this, settings.format() == QSettings::IniFormat
           ? QFileInfo(settings.fileName()).absolutePath() + QStringLiteral("/workspaces") : QString())),
       m_export(new ExportService(this)),
-      m_previewTimer(new QTimer(this)), m_positionLabel(new QLabel(this)),
+      m_previewTimer(new QTimer(this)), m_statisticsTimer(new QTimer(this)),
+      m_statisticsLabel(new QLabel(this)), m_positionLabel(new QLabel(this)),
       m_encodingLabel(new QLabel(this)), m_searchBar(new QWidget(this)),
       m_searchInput(new QLineEdit(this))
 {
@@ -166,6 +169,9 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     m_previewTimer->setSingleShot(true);
     m_previewTimer->setInterval(250);
     connect(m_previewTimer, &QTimer::timeout, this, &MainWindow::updatePreview);
+    m_statisticsTimer->setSingleShot(true);
+    m_statisticsTimer->setInterval(200);
+    connect(m_statisticsTimer, &QTimer::timeout, this, &MainWindow::updateDocumentStatistics);
     connect(m_editor, &QPlainTextEdit::textChanged, this, &MainWindow::documentChanged);
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::updateStatus);
     connect(m_session->document(), &QTextDocument::modificationChanged, this,
@@ -176,6 +182,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
         m_preview->verticalScrollBar()->setValue(0);
         updatePreview();
         updateStatus();
+        updateDocumentStatistics();
         m_workspace->setActiveDocument(m_session->filePath());
         selectActiveDocument();
     });
@@ -204,6 +211,12 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
         (m_mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview)
                                        : static_cast<QWidget*>(m_editor))->setFocus();
     });
+    m_statisticsLabel->setObjectName(QStringLiteral("documentStatistics"));
+    m_statisticsLabel->setAccessibleName(tr("Статистика документа"));
+    m_statisticsLabel->setToolTip(tr("Статистика исходного Markdown, включая разметку. "
+        "Слова — группы букв и цифр; символы — кодовые точки Unicode, "
+        "включая пробелы и переводы строк. Пустой документ содержит одну строку."));
+    statusBar()->addPermanentWidget(m_statisticsLabel);
     statusBar()->addPermanentWidget(m_positionLabel);
     statusBar()->addPermanentWidget(m_encodingLabel);
     auto* previewStatus = new QLabel(tr("Превью: обновление…"), this);
@@ -277,6 +290,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     setActionIcon(dock->toggleViewAction(), QStringLiteral("sidebar"));
     restoreSettings();
     updateStatus();
+    updateDocumentStatistics();
 }
 
 DocumentSession* MainWindow::session() const { return m_session; }
@@ -403,6 +417,36 @@ void MainWindow::createActions()
     createThemeMenu(viewMenu);
     createDocumentActions(fileMenu);
     createFormattingActions();
+    auto* helpMenu = menuBar()->addMenu(tr("&Помощь"));
+    helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    auto* about = helpMenu->addAction(tr("О программе…"));
+    about->setObjectName(QStringLiteral("aboutAction"));
+    about->setMenuRole(QAction::AboutRole);
+    about->setIcon(style()->standardIcon(QStyle::SP_MessageBoxInformation));
+    connect(about, &QAction::triggered, this, &MainWindow::showAbout);
+}
+
+void MainWindow::showAbout()
+{
+    if (auto* existing = findChild<QMessageBox*>(QStringLiteral("aboutDialog"))) {
+        existing->raise();
+        existing->activateWindow();
+        return;
+    }
+    auto* dialog = new QMessageBox(QMessageBox::Information, tr("О программе"),
+        tr("<h3>MDGUI %1</h3>"
+           "<p>Markdown-редактор на Qt Widgets без веб-движка.</p>"
+           "<p>Редактирование и превью, рабочие каталоги с ручным порядком документов, "
+           "экспорт в PDF, ODT, HTML, EPUB и FB2 через внешние инструменты.</p>"
+           "<p>Версия Qt: %2</p>"
+           "<p><a href=\"https://gitflic.ru/project/egbobryshev/mdgui\">"
+           "Репозиторий проекта</a></p>")
+            .arg(QCoreApplication::applicationVersion().toHtmlEscaped(),
+                 QString::fromLatin1(qVersion()).toHtmlEscaped()), QMessageBox::Ok, this);
+    dialog->setObjectName(QStringLiteral("aboutDialog"));
+    dialog->setTextFormat(Qt::RichText);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->open();
 }
 
 void MainWindow::createThemeMenu(QMenu* viewMenu)
@@ -681,12 +725,21 @@ void MainWindow::setDisplayMode(DisplayMode mode)
 
 void MainWindow::documentChanged()
 {
+    m_statisticsTimer->start();
     m_previewDirty = true;
     m_preview->invalidate();
     if (m_mode != DisplayMode::Editor) {
         m_previewTimer->start();
     }
     updateStatus();
+}
+
+void MainWindow::updateDocumentStatistics()
+{
+    m_statisticsTimer->stop();
+    const auto statistics = DocumentStatistics::fromText(m_session->sourceText());
+    m_statisticsLabel->setText(tr("Слов: %1 · Символов: %2 · Строк: %3")
+        .arg(statistics.words).arg(statistics.characters).arg(statistics.lines));
 }
 
 void MainWindow::updatePreview()

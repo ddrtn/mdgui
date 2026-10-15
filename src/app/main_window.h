@@ -54,6 +54,8 @@ private:
     void restoreSettings();
     void updatePreview();
     void updateStatus();
+    void updateDocumentStatistics();
+    void showAbout();
     void documentChanged();
     bool maybeSave();
     bool saveDocument(bool saveAs = false);
@@ -78,6 +80,8 @@ private:
     ExportService* m_export;
     QProgressDialog* m_exportProgress = nullptr;
     QTimer* m_previewTimer;
+    QTimer* m_statisticsTimer;
+    QLabel* m_statisticsLabel;
     QLabel* m_positionLabel;
     QLabel* m_encodingLabel;
     QWidget* m_searchBar;

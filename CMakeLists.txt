@@ -53,6 +53,8 @@ add_library(mdgui_core STATIC
     src/app/main_window.h
     src/document/document_session.cpp
     src/document/document_session.h
+    src/document/document_statistics.cpp
+    src/document/document_statistics.h
     src/document/markdown_fences.cpp
     src/document/markdown_fences.h
     src/editor/markdown_editor.cpp
@@ -212,6 +214,14 @@ if(BUILD_TESTING)
     set_tests_properties(mdgui_workflow_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_workflow_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
+    add_executable(mdgui_document_info_tests tests/unit/document_info_tests.cpp)
+    target_link_libraries(mdgui_document_info_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_document_info_tests COMMAND mdgui_document_info_tests)
+    add_test(NAME mdgui_document_info_hidpi_tests COMMAND mdgui_document_info_tests appearance)
+    set_tests_properties(mdgui_document_info_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_document_info_hidpi_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_preview_tests tests/unit/preview_tests.cpp)
     target_link_libraries(mdgui_preview_tests PRIVATE mdgui_core Qt6::Test)
