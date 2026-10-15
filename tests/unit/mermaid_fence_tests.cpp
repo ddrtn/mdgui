@@ -165,6 +165,7 @@ private slots:
     void listTabQuote_data();
     void listTabQuote();
     void listTabQuoteBoundaries();
+    void mixedTabQuoteBoundaries();
     void tabbedQuote_data();
     void tabbedQuote();
     void tabbedQuoteBoundaries();
@@ -269,6 +270,10 @@ void MermaidFenceTests::editing_data()
         << QStringLiteral("\t>\t");
     QTest::newRow("wide-list-tab-quotes") << QStringLiteral("123.\t>\t>\t")
         << QStringLiteral("\t\t>\t>\t");
+    QTest::newRow("mixed-tab-quotes") << QStringLiteral(">\t-\t>\t")
+        << QStringLiteral(">\t\t>\t");
+    QTest::newRow("mixed-wide-tab-quotes") << QStringLiteral(">\t123.\t>\t")
+        << QStringLiteral(">\t\t\t>\t");
 }
 
 void MermaidFenceTests::editing()
@@ -466,30 +471,54 @@ void MermaidFenceTests::listTabQuote_data()
     QTest::addColumn<int>("depth");
     QTest::addColumn<bool>("ordered");
     QTest::addColumn<bool>("crlf");
+    QTest::addColumn<int>("outerDepth");
     QTest::newRow("minus-tab") << QStringLiteral("-\t> ") << QStringLiteral("\t> ")
-        << QStringLiteral("    > ") << 1 << false << false;
+        << QStringLiteral("    > ") << 1 << false << false << 0;
     QTest::newRow("plus-quote-tab") << QStringLiteral("+\t>\t") << QStringLiteral("    >\t")
-        << QStringLiteral("    >   ") << 1 << false << false;
+        << QStringLiteral("    >   ") << 1 << false << false << 0;
     QTest::newRow("star-mixed") << QStringLiteral("*\t> \t") << QStringLiteral("\t>\t")
-        << QStringLiteral("    >   ") << 1 << false << false;
+        << QStringLiteral("    >   ") << 1 << false << false << 0;
     QTest::newRow("ordered-period") << QStringLiteral("1.\t> ") << QStringLiteral("\t> ")
-        << QStringLiteral("    > ") << 1 << true << false;
+        << QStringLiteral("    > ") << 1 << true << false << 0;
     QTest::newRow("ordered-paren") << QStringLiteral("12)\t>\t") << QStringLiteral("\t>\t")
-        << QStringLiteral("    >   ") << 1 << true << false;
+        << QStringLiteral("    >   ") << 1 << true << false << 0;
     QTest::newRow("wide-ordered") << QStringLiteral("123.\t>\t") << QStringLiteral("\t\t>\t")
-        << QStringLiteral("        >   ") << 1 << true << false;
+        << QStringLiteral("        >   ") << 1 << true << false << 0;
     QTest::newRow("short-space-list") << QStringLiteral("- >\t") << QStringLiteral("  >\t")
-        << QStringLiteral("  > ") << 1 << false << false;
+        << QStringLiteral("  > ") << 1 << false << false << 0;
     QTest::newRow("two-quotes") << QStringLiteral("-\t> >\t") << QStringLiteral("\t> >\t")
-        << QStringLiteral("    > > ") << 2 << false << false;
+        << QStringLiteral("    > > ") << 2 << false << false << 0;
     QTest::newRow("two-tabbed-quotes") << QStringLiteral("-\t>\t>\t")
-        << QStringLiteral("\t>\t>\t") << QStringLiteral("    >   >   ") << 2 << false << false;
+        << QStringLiteral("\t>\t>\t") << QStringLiteral("    >   >   ") << 2 << false << false << 0;
     QTest::newRow("crlf") << QStringLiteral("-\t> ") << QStringLiteral("    > ")
-        << QStringLiteral("    > ") << 1 << false << true;
+        << QStringLiteral("    > ") << 1 << false << true << 0;
     QTest::newRow("mixed-list-gap") << QStringLiteral("- \t> ") << QStringLiteral("\t> ")
-        << QStringLiteral("    > ") << 1 << false << false;
+        << QStringLiteral("    > ") << 1 << false << false << 0;
     QTest::newRow("wide-space-list") << QStringLiteral("123. >\t") << QStringLiteral("\t >\t")
-        << QStringLiteral("     >  ") << 1 << true << false;
+        << QStringLiteral("     >  ") << 1 << true << false << 0;
+    QTest::newRow("mixed-outer-space") << QStringLiteral("> -\t>\t")
+        << QStringLiteral("> \t>\t") << QStringLiteral(">   >   ") << 1 << false << false << 1;
+    QTest::newRow("mixed-outer-tab") << QStringLiteral(">\t-\t>\t")
+        << QStringLiteral(">\t\t>\t") << QStringLiteral(">       >   ") << 1 << false << false << 1;
+    QTest::newRow("mixed-plus-space") << QStringLiteral(">\t+ > ")
+        << QStringLiteral(">     > ") << QStringLiteral(">     > ") << 1 << false << false << 1;
+    QTest::newRow("mixed-star-gap") << QStringLiteral("> \t*\t> \t")
+        << QStringLiteral("> \t\t>\t") << QStringLiteral(">       >   ") << 1 << false << false << 1;
+    QTest::newRow("mixed-ordered") << QStringLiteral(">\t12)\t>\t")
+        << QStringLiteral(">       >\t") << QStringLiteral(">       >   ") << 1 << true << false << 1;
+    QTest::newRow("mixed-wide") << QStringLiteral(">\t123.\t>\t")
+        << QStringLiteral(">\t\t\t>\t") << QStringLiteral(">           >   ")
+        << 1 << true << false << 1;
+    QTest::newRow("mixed-two-outer") << QStringLiteral(">\t> -\t> ")
+        << QStringLiteral(">\t>\t> ") << QStringLiteral(">   >   > ") << 1 << false << false << 2;
+    QTest::newRow("mixed-two-inner") << QStringLiteral(">\t-\t>\t>\t")
+        << QStringLiteral(">\t\t>\t>\t") << QStringLiteral(">       >   >   ")
+        << 2 << false << false << 1;
+    QTest::newRow("mixed-leading-space") << QStringLiteral(" >\t-\t>\t")
+        << QStringLiteral(" >\t\t>\t") << QStringLiteral(" >      >   ")
+        << 1 << false << false << 1;
+    QTest::newRow("mixed-crlf") << QStringLiteral(">\t-\t>\t")
+        << QStringLiteral(">       >\t") << QStringLiteral(">       >   ") << 1 << false << true << 1;
 }
 
 void MermaidFenceTests::listTabQuote()
@@ -500,6 +529,7 @@ void MermaidFenceTests::listTabQuote()
     QFETCH(int, depth);
     QFETCH(bool, ordered);
     QFETCH(bool, crlf);
+    QFETCH(int, outerDepth);
     const QString body = QStringLiteral("flowchart LR\n%% literal\t>\n\t%% leading literal\n"
                                         " A[Кириллица] --> B  \n");
     QString source = "BeforeMarker\n\n" + prefix + "~~~~mermaid\n";
@@ -520,6 +550,7 @@ void MermaidFenceTests::listTabQuote()
         QSKIP("Pandoc is required for a real GFM list/quote comparison");
     }
     QStringList path{ordered ? QStringLiteral("OrderedList") : QStringLiteral("BulletList")};
+    for (int i = 0; i < outerDepth; ++i) { path.prepend(QStringLiteral("BlockQuote")); }
     for (int i = 0; i < depth; ++i) { path.append(QStringLiteral("BlockQuote")); }
     path.append(QStringLiteral("found"));
     QString nativeBody;
@@ -626,6 +657,73 @@ void MermaidFenceTests::listTabQuoteBoundaries()
     for (const bool closed : {false, true}) {
         const QString source = QStringLiteral("-\t>\t```mermaid\n\t>\t  \t\n")
             + (closed ? QStringLiteral("\t>\t```\n") : QStringLiteral("\nOutsideMarker\n"));
+        const auto empty = MarkdownFences::parse(source);
+        QCOMPARE(empty.size(), 1);
+        QCOMPARE(empty.first().closed, closed);
+        QVERIFY(empty.first().source.trimmed().isEmpty());
+        request.source = source;
+        const auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(images(document.get()), 0);
+        QCOMPARE(document->toPlainText().count(diagnostic(closed)), 1);
+        QVERIFY(!QFile::exists(capture));
+    }
+}
+
+void MermaidFenceTests::mixedTabQuoteBoundaries()
+{
+    const QString literal = QStringLiteral(
+        "~~~~text\n>\t-\t>\t~~~mermaid\n>\t\t>\tliteral\n~~~~\n");
+    const auto code = MarkdownFences::parse(literal);
+    QCOMPARE(code.size(), 1);
+    QVERIFY(code.first().source.contains(">\t-\t>\t~~~mermaid"));
+    const QString indented = QStringLiteral(
+        ">\t    -\t>\t~~~mermaid\n>\t\t\t>\tliteral\n>\t\t\t>\t~~~\n");
+    QVERIFY(MarkdownFences::parse(indented).isEmpty());
+    const QString extra = QStringLiteral(
+        ">\t-\t>\t~~~text\n>\t\t>\t> literal\n>\t\t>\t~~~\n");
+    const auto extraBlocks = MarkdownFences::parse(extra);
+    QCOMPARE(extraBlocks.size(), 1);
+    QVERIFY(extraBlocks.first().closed);
+    QCOMPARE(extraBlocks.first().source, QStringLiteral("> literal\n"));
+    const QString start = QStringLiteral(">\t-\t>\t~~~mermaid\n>\t\t>\tflowchart LR\n");
+    for (const auto& outside : {QString("OutsideMarker\n"), QString("> OutsideMarker\n"),
+                               QString(">\t\tOutsideMarker\n"),
+                               QString("      > > OutsideMarker\n")}) {
+        const QString source = start + outside;
+        const auto blocks = MarkdownFences::parse(source);
+        QCOMPARE(blocks.size(), 1);
+        QVERIFY(!blocks.first().closed);
+        QCOMPARE(blocks.first().source, QStringLiteral("flowchart LR\n"));
+        QCOMPARE(source.mid(blocks.first().end), outside);
+    }
+    QTemporaryDir directory;
+    const QString capture = directory.filePath(QStringLiteral("input.txt"));
+    Environment input("MDGUI_TEST_MERMAID_INPUT", capture.toUtf8());
+    PreviewRequest request;
+    request.width = 520;
+    request.mermaidProgram = QStringLiteral(MDGUI_FAKE_MERMAID);
+    for (const auto& source : {literal, indented, extra, start + "> OutsideMarker\n"}) {
+        request.source = source;
+        const auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(images(document.get()), 0);
+        QVERIFY(!QFile::exists(capture));
+        DiagramOptions options;
+        options.keepSourceOnError = true;
+        ExportPreparation worker(source, directory.path(), true,
+                                 QStringLiteral(MDGUI_FAKE_MERMAID), options);
+        QSignalSpy finished(&worker, &QThread::finished);
+        worker.start();
+        QVERIFY(!finished.isEmpty() || finished.wait(15000));
+        worker.wait();
+        QVERIFY(worker.result.error.isEmpty());
+        QCOMPARE(worker.result.markdown, source);
+        QVERIFY(!QFile::exists(capture));
+    }
+    for (const bool closed : {false, true}) {
+        const QString source = QStringLiteral(">\t-\t>\t```mermaid\n>\t\t>\t  \t\n")
+            + (closed ? QStringLiteral(">\t\t>\t```\n") : QStringLiteral("\nOutsideMarker\n"));
         const auto empty = MarkdownFences::parse(source);
         QCOMPARE(empty.size(), 1);
         QCOMPARE(empty.first().closed, closed);

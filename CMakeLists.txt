@@ -230,7 +230,8 @@ if(BUILD_TESTING)
         quotedList quotedListBoundaries tabbedQuote tabbedQuoteBoundaries
         spacedQuoteBoundaries spacedQuoteClosing
         tabbedList tabbedListBoundaries quotedTabList quotedTabListBoundaries excessiveListPadding
-        spaceListPadding outerTabListBoundaries listTabQuote listTabQuoteBoundaries)
+        spaceListPadding outerTabListBoundaries listTabQuote listTabQuoteBoundaries
+        mixedTabQuoteBoundaries)
     set_tests_properties(mdgui_mermaid_fence_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_mermaid_fence_hidpi_tests PROPERTIES

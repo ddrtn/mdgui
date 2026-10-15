@@ -27,12 +27,13 @@ struct QuoteStart {
     int padding = 0;
 };
 
-MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
-                     QChar delimiter = {}, qsizetype minimum = 0, QuoteStart origin = {})
+struct QuotePrefix {
+    QuoteStart end;
+    int depth = 0;
+};
+
+QuotePrefix scanQuotes(const QString& source, int maxDepth, QuoteStart origin = {})
 {
-    if (maxDepth == 0) {
-        return {source, {}};
-    }
     qsizetype cursor = origin.offset;
     int column = origin.column;
     int depth = 0;
@@ -65,6 +66,17 @@ MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
         }
         ++depth;
     }
+    return {{cursor, column, padding}, depth};
+}
+
+MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
+                     QChar delimiter = {}, qsizetype minimum = 0, QuoteStart origin = {})
+{
+    const auto prefix = scanQuotes(source, maxDepth, origin);
+    qsizetype cursor = prefix.end.offset;
+    int column = prefix.end.column;
+    int padding = prefix.end.padding;
+    const int depth = prefix.depth;
     if (depth == 0) {
         return {source, {}};
     }
@@ -136,17 +148,30 @@ MappedLine prefixTabs(const QString& source, qsizetype end)
 
 MappedLine openingLine(const QString& source)
 {
-    // A root list can contain quotes too. Start after its marker while retaining
-    // the global tab column; the parser still validates the actual fence.
+    // A list may sit between two quote chains. Retain the global tab column
+    // while finding its marker, then scan the inner quotes from that point.
+    const auto outer = scanQuotes(source, -1);
+    auto markerOrigin = outer.end;
+    if (outer.depth > 0) {
+        while (markerOrigin.offset < source.size()
+               && (source.at(markerOrigin.offset) == QLatin1Char(' ')
+                   || source.at(markerOrigin.offset) == QLatin1Char('\t'))) {
+            const int width = source.at(markerOrigin.offset) == QLatin1Char('\t')
+                ? 4 - markerOrigin.column % 4 : 1;
+            ++markerOrigin.offset;
+            markerOrigin.column += width;
+            markerOrigin.padding += width;
+        }
+    }
     static const QRegularExpression rootList(
         QStringLiteral("^(?:[-+*]|[0-9]{1,9}[.)])([ \\t]+)(?=>)"));
-    const auto root = rootList.match(source);
-    if (root.hasMatch()) {
-        QuoteStart start{root.capturedLength(), 0, 0};
+    const auto root = rootList.match(source.mid(markerOrigin.offset));
+    if (root.hasMatch() && markerOrigin.padding <= 3) {
+        QuoteStart start{markerOrigin.offset + root.capturedLength(), markerOrigin.column, 0};
         for (const QChar character : root.captured()) {
             start.column += character == QLatin1Char('\t') ? 4 - start.column % 4 : 1;
         }
-        if (start.column - root.capturedStart(1) <= 4) {
+        if (start.column - markerOrigin.column - root.capturedStart(1) <= 4) {
             return quoteTabs(source, -1, 0, {}, 0, start);
         }
     }
@@ -181,10 +206,15 @@ MappedLine listContinuation(const QString& source, int columns)
 }
 
 MappedLine listQuoteContinuation(const QString& source, int columns, int depth,
-                                int codeIndent, QChar delimiter, qsizetype minimum)
+                                int codeIndent, QChar delimiter, qsizetype minimum, int outerDepth)
 {
-    QuoteStart start;
-    while (start.offset < source.size() && start.column < columns) {
+    const auto outer = scanQuotes(source, outerDepth);
+    if (outer.depth != outerDepth) {
+        return {source, {}};
+    }
+    auto start = outer.end;
+    const int target = start.column - start.padding + columns;
+    while (start.offset < source.size() && start.column < target) {
         const QChar character = source.at(start.offset);
         if (character != QLatin1Char(' ') && character != QLatin1Char('\t')) {
             return {source, {}};
@@ -192,12 +222,12 @@ MappedLine listQuoteContinuation(const QString& source, int columns, int depth,
         start.column += character == QLatin1Char('\t') ? 4 - start.column % 4 : 1;
         ++start.offset;
     }
-    if (start.column < columns) {
+    if (start.column < target) {
         return {source, {}};
     }
     // A tab can also cover part of the following quote's optional indent.
-    start.padding = start.column - columns;
-    return quoteTabs(source, depth, codeIndent, delimiter, minimum, start);
+    start.padding = start.column - target;
+    return quoteTabs(source, depth - outerDepth, codeIndent, delimiter, minimum, start);
 }
 } // namespace
 
@@ -220,6 +250,7 @@ QList<Block> parse(const QString& source)
     bool listTabProfile = false;
     bool quoteListTabProfile = false;
     bool listQuoteProfile = false;
+    int listOuterDepth = 0;
     qsizetype position = 0;
     while (position < source.size()) {
         const qsizetype newline = source.indexOf(QLatin1Char('\n'), position);
@@ -230,16 +261,27 @@ QList<Block> parse(const QString& source)
         }
         auto mapped = length == 0 ? openingLine(originalLine)
             : listQuoteProfile ? listQuoteContinuation(originalLine, listIndent, quoteDepth,
-                                                       bodyIndent, character, length)
+                                                       bodyIndent, character, length, listOuterDepth)
             : listTabProfile ? listContinuation(originalLine, bodyIndent)
                              : quoteTabs(originalLine, quoteTabProfile ? quoteDepth : 0,
                                          bodyIndent, character, length);
         QString line = mapped.text;
-        const int quoteStart = length > 0 && listQuoteProfile ? listIndent : 0;
-        int quoteLength = quoteStart
-            + static_cast<int>(quotes.match(line.mid(quoteStart)).capturedLength());
+        int quoteLength = static_cast<int>(quotes.match(line).capturedLength());
         int depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
-        int activeQuoteLength = quoteStart;
+        int parentStart = quoteListStart;
+        bool missingOuterQuote = false;
+        if (length > 0 && listQuoteProfile) {
+            const auto outer = scanQuotes(line, listOuterDepth);
+            missingOuterQuote = outer.depth != listOuterDepth;
+            parentStart = static_cast<int>(outer.end.offset);
+            const int innerStart = parentStart + listIndent;
+            const int innerLength =
+                static_cast<int>(quotes.match(line.mid(innerStart)).capturedLength());
+            quoteLength = innerStart + innerLength;
+            depth = outer.depth
+                + static_cast<int>(line.mid(innerStart, innerLength).count(QLatin1Char('>')));
+        }
+        int activeQuoteLength = 0;
         if (length > 0 && depth >= quoteDepth) {
             // Strip only the known containers. Extra '>' in code must not hide
             // the parent list margin from the continuation boundary check.
@@ -254,7 +296,7 @@ QList<Block> parse(const QString& source)
             }
         }
         const bool leftQuotedList = length > 0 && quoteListStart >= 0
-            && line.mid(quoteListStart, quoteListWidth)
+            && line.mid(parentStart, quoteListWidth)
                 != QString(quoteListWidth, QLatin1Char(' '));
         const bool leftTabbedList = length > 0 && listTabProfile && !line.trimmed().isEmpty()
             && !line.startsWith(QString(listIndent, QLatin1Char(' ')));
@@ -263,7 +305,8 @@ QList<Block> parse(const QString& source)
             && !quotedContinuation.trimmed().isEmpty()
             && !quotedContinuation.startsWith(QString(listIndent, QLatin1Char(' ')));
         if (length > 0
-            && (depth < quoteDepth || leftQuotedList || leftTabbedList || leftQuotedTabbedList)) {
+            && (missingOuterQuote || depth < quoteDepth || leftQuotedList
+                || leftTabbedList || leftQuotedTabbedList)) {
             blocks.last().end = position;
             length = 0;
             mapped = openingLine(originalLine);
@@ -280,6 +323,7 @@ QList<Block> parse(const QString& source)
         int markerStart = -1;
         int markerLength = 0;
         bool quotedList = false;
+        const int outerDepth = depth;
         const auto item = list.match(content);
         // More than four columns after a marker introduce indented code,
         // with spaces as well as tab-mapped prefixes. Leave the whole source.
@@ -292,10 +336,10 @@ QList<Block> parse(const QString& source)
             offset += listIndent;
             content = content.mid(listIndent);
             // A quote can follow an inline list marker, with outer quotes too.
-            // Root lists use a separate parent margin, including wide markers.
-            // Outer-quote/list/quote mixtures retain the short space-only profile.
+            // Keep outer quotes and the parent list margin separate from the
+            // inner quote chain; tabs may contribute to any of those margins.
             const auto inner = quotes.match(content);
-            if (item.capturedLength(1) == 0 && (markerLength <= 3 || markerStart == 0)
+            if ((item.capturedLength(1) == 0 || (depth > 0 && item.capturedLength(1) <= 3))
                 && !item.captured().contains(QLatin1Char('\t')) && inner.capturedLength() > 0) {
                 const int quoted = static_cast<int>(inner.capturedLength());
                 depth += static_cast<int>(content.left(quoted).count(QLatin1Char('>')));
@@ -333,7 +377,8 @@ QList<Block> parse(const QString& source)
                 quoteDepth = depth;
                 quoteListStart = quotedList ? markerStart : -1;
                 quoteListWidth = markerLength;
-                listQuoteProfile = quotedList && markerStart == 0;
+                listQuoteProfile = quotedList;
+                listOuterDepth = quotedList ? outerDepth : 0;
                 quoteListTabProfile = markerStart >= 0 && quoteDepth > 0 && !quotedList
                     && !mapped.offsets.isEmpty();
                 quoteTabProfile = quoteDepth > 0 && (markerStart < 0 || quoteListTabProfile);
