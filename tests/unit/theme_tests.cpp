@@ -12,6 +12,8 @@
 #include <QFile>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMenuBar>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QStyle>
@@ -20,6 +22,7 @@
 #include <QTextBlock>
 #include <QTextLayout>
 #include <QToolBar>
+#include <QToolButton>
 #include <QTreeView>
 #include <cmath>
 
@@ -65,6 +68,8 @@ private slots:
     void savedTheme_data();
     void savedTheme();
     void switching();
+    void liveChrome_data();
+    void liveChrome();
     void systemPalette();
     void screenshots_data();
     void screenshots();
@@ -232,6 +237,118 @@ void ThemeTests::switching()
     QCOMPARE(window.session()->sourceText().toUtf8(), original.mid(3).replace("\r\n", "\n"));
     QVERIFY(!document->isUndoAvailable());
     QVERIFY(!window.session()->isModified());
+}
+
+void ThemeTests::liveChrome_data()
+{
+    QTest::addColumn<bool>("classPalettes");
+    QTest::addColumn<bool>("retainedPalette");
+    QTest::newRow("default") << false << false;
+    QTest::newRow("desktop-class-palettes") << true << false;
+    QTest::newRow("retained-widget-palettes") << false << true;
+}
+
+void ThemeTests::liveChrome()
+{
+    QFETCH(bool, classPalettes);
+    QFETCH(bool, retainedPalette);
+    const QList<QByteArray> classes = {"QMenuBar", "QMenu", "QToolBar", "QToolButton"};
+    QList<QPalette> originals;
+    for (const auto& name : classes) {
+        originals.append(QApplication::palette(name.constData()));
+    }
+    const auto restore = qScopeGuard([&] {
+        for (qsizetype i = 0; i < classes.size(); ++i) {
+            QApplication::setPalette(originals.at(i), classes.at(i).constData());
+        }
+    });
+    if (classPalettes) {
+        QPalette desktop = QApplication::palette();
+        desktop.setColor(QPalette::Window, QColor("#c8b49a"));
+        desktop.setColor(QPalette::Button, QColor("#c8b49a"));
+        desktop.setColor(QPalette::WindowText, QColor("#31251e"));
+        desktop.setColor(QPalette::ButtonText, QColor("#31251e"));
+        for (const auto& name : classes) {
+            QApplication::setPalette(desktop, name.constData());
+        }
+    }
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.show();
+    QTest::qWait(100);
+    QList<QWidget*> chrome = {window.menuBar()};
+    for (auto* widget : window.findChildren<QToolBar*>()) chrome.append(widget);
+    for (auto* widget : window.findChildren<QToolButton*>()) chrome.append(widget);
+    for (auto* widget : window.findChildren<QMenu*>()) chrome.append(widget);
+    QVERIFY(chrome.size() > 20);
+    if (retainedPalette) {
+        for (auto* widget : chrome) {
+            // Model a palette pinned by desktop/style integration on an existing widget.
+            QPalette pinned = widget->palette();
+            for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+                for (const auto role : {QPalette::Window, QPalette::WindowText, QPalette::Button,
+                                       QPalette::ButtonText, QPalette::Highlight}) {
+                    pinned.setColor(group, role, pinned.color(group, role));
+                }
+            }
+            widget->setPalette(pinned);
+        }
+    }
+    auto* menu = window.findChild<QMenu*>("themeMenu");
+    QVERIFY(menu);
+    for (const char* id : {"light", "dark", "acid", "light", "dark", "system"}) {
+        auto* action = window.findChild<QAction*>(QString("themeAction_%1").arg(id));
+        QVERIFY(action);
+        menu->popup(window.mapToGlobal(QPoint(200, 120)));
+        QTest::qWait(20);
+        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                         menu->actionGeometry(action).center());
+        QCoreApplication::processEvents();
+        QVERIFY(action->isChecked());
+        const auto palette = QApplication::palette();
+        for (auto* widget : chrome) {
+            // System may intentionally have a different native palette per widget class.
+            const auto expected = QString::fromLatin1(id) == "system"
+                ? QApplication::palette(widget) : palette;
+            for (const auto group : {QPalette::Active, QPalette::Inactive, QPalette::Disabled}) {
+                for (const auto role : {QPalette::Window, QPalette::WindowText, QPalette::Button,
+                                       QPalette::ButtonText, QPalette::Highlight}) {
+                    QVERIFY2(widget->palette().color(group, role) == expected.color(group, role),
+                        qPrintable(QString("%1/%2: %3 role %4: %5 != %6")
+                            .arg(QString::fromLatin1(QTest::currentDataTag()), id,
+                                 QString::fromLatin1(widget->metaObject()->className()))
+                            .arg(static_cast<int>(role))
+                            .arg(widget->palette().color(group, role).name(),
+                                 expected.color(group, role).name())));
+                }
+            }
+        }
+        if (QString::fromLatin1(id) != "system") {
+            QList<QWidget*> panels = {window.menuBar()};
+            for (auto* toolbar : window.findChildren<QToolBar*>()) panels.append(toolbar);
+            for (auto* panel : panels) {
+                const auto image = panel->grab().toImage();
+                QVERIFY(!image.isNull());
+                const QColor background = image.pixelColor(image.width() - 16, image.height() / 2);
+                const QColor expected = palette.color(QPalette::Window);
+                QVERIFY(qAbs(background.red() - expected.red()) < 16);
+                QVERIFY(qAbs(background.green() - expected.green()) < 16);
+                QVERIFY(qAbs(background.blue() - expected.blue()) < 16);
+            }
+        }
+        const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+        if (!output.isEmpty()) {
+            QVERIFY(QDir().mkpath(output));
+            const QString name = QString("/live-%1-%2")
+                .arg(QString::fromLatin1(QTest::currentDataTag()), id);
+            QVERIFY(window.grab().save(output + name + ".png"));
+            menu->popup(window.mapToGlobal(QPoint(200, 120)));
+            QTest::qWait(20);
+            QVERIFY(menu->grab().save(output + name + "-menu.png"));
+            menu->hide();
+        }
+    }
 }
 
 void ThemeTests::systemPalette()

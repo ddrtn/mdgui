@@ -2,9 +2,13 @@
 
 #include <QApplication>
 #include <QColor>
+#include <QMenu>
+#include <QMenuBar>
 #include <QPalette>
 #include <QStyle>
 #include <QStyleFactory>
+#include <QToolBar>
+#include <QToolButton>
 
 namespace {
 QPalette themePalette(InterfaceTheme::Theme theme)
@@ -43,6 +47,20 @@ QPalette themePalette(InterfaceTheme::Theme theme)
         palette.setColor(QPalette::Disabled, role, disabled);
     }
     return palette;
+}
+
+void updateChrome(const QPalette& palette)
+{
+    // Desktop/style integration can leave an explicit palette on existing chrome.
+    // Such widgets do not inherit later application palette changes. Clear the
+    // override in System mode; do not change window-manager decorations or editors.
+    for (auto* widget : QApplication::allWidgets()) {
+        if (qobject_cast<QMenuBar*>(widget) || qobject_cast<QMenu*>(widget)
+            || qobject_cast<QToolBar*>(widget) || qobject_cast<QToolButton*>(widget)) {
+            widget->setPalette(palette);
+            widget->update();
+        }
+    }
 }
 } // namespace
 
@@ -92,5 +110,6 @@ void InterfaceTheme::setTheme(Theme theme)
         }
     }
     QApplication::setPalette(theme == Theme::System ? QPalette() : themePalette(theme));
+    updateChrome(theme == Theme::System ? QPalette() : QApplication::palette());
     emit themeChanged(theme);
 }

@@ -167,7 +167,7 @@ if(BUILD_TESTING)
     add_executable(mdgui_theme_tests tests/unit/theme_tests.cpp)
     target_link_libraries(mdgui_theme_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_theme_tests COMMAND mdgui_theme_tests)
-    add_test(NAME mdgui_theme_hidpi_tests COMMAND mdgui_theme_tests switching screenshots)
+    add_test(NAME mdgui_theme_hidpi_tests COMMAND mdgui_theme_tests switching liveChrome screenshots)
     set_tests_properties(mdgui_theme_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_theme_hidpi_tests PROPERTIES
