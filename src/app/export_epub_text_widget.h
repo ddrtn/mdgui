@@ -6,7 +6,7 @@
 
 class QSettings;
 class QCheckBox;
-class QLineEdit;
+class FontFamilyPicker;
 class QDoubleSpinBox;
 
 class ExportEpubTextWidget : public QWidget {
@@ -22,7 +22,7 @@ public:
 private:
     void updateFields();
     QCheckBox* m_enabled;
-    QLineEdit* m_family;
+    FontFamilyPicker* m_family;
     QDoubleSpinBox* m_size;
     bool m_supported = false;
 };

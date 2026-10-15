@@ -1,10 +1,10 @@
 #include "export_epub_text_widget.h"
+#include "font_family_picker.h"
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QSettings>
 
 ExportEpubTextWidget::ExportEpubTextWidget(QSettings& settings, QWidget* parent) : QWidget(parent)
@@ -13,9 +13,7 @@ ExportEpubTextWidget::ExportEpubTextWidget(QSettings& settings, QWidget* parent)
     m_enabled = new QCheckBox(tr("Применить шрифт обычных абзацев EPUB"), this);
     m_enabled->setObjectName(QStringLiteral("exportEpubTextEnabled"));
     form->addRow(m_enabled);
-    m_family = new QLineEdit(this);
-    m_family->setObjectName(QStringLiteral("exportEpubTextFamily"));
-    m_family->setMaxLength(120);
+    m_family = new FontFamilyPicker(QStringLiteral("exportEpubTextFamily"), this);
     form->addRow(tr("Семейство:"), m_family);
     m_size = new QDoubleSpinBox(this);
     m_size->setObjectName(QStringLiteral("exportEpubTextSize"));
@@ -36,7 +34,7 @@ ExportEpubTextWidget::ExportEpubTextWidget(QSettings& settings, QWidget* parent)
     setOptions(EpubTextOptions::load(settings));
     const auto notify = [this] { if (changed) { changed(); } };
     connect(m_enabled, &QCheckBox::toggled, this, [this, notify] { updateFields(); notify(); });
-    connect(m_family, &QLineEdit::textChanged, this, notify);
+    connect(m_family, &FontFamilyPicker::textChanged, this, notify);
     connect(m_size, &QDoubleSpinBox::valueChanged, this, notify);
 }
 

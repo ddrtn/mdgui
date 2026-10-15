@@ -1,10 +1,10 @@
 #include "export_odt_text_widget.h"
+#include "font_family_picker.h"
 
 #include <QCheckBox>
 #include <QDoubleSpinBox>
 #include <QFormLayout>
 #include <QLabel>
-#include <QLineEdit>
 #include <QSettings>
 
 ExportOdtTextWidget::ExportOdtTextWidget(QSettings& settings, QWidget* parent) : QWidget(parent)
@@ -13,9 +13,7 @@ ExportOdtTextWidget::ExportOdtTextWidget(QSettings& settings, QWidget* parent) :
     m_enabled = new QCheckBox(tr("Применить шрифт обычных абзацев ODT"), this);
     m_enabled->setObjectName(QStringLiteral("exportOdtTextEnabled"));
     form->addRow(m_enabled);
-    m_family = new QLineEdit(this);
-    m_family->setObjectName(QStringLiteral("exportOdtTextFamily"));
-    m_family->setMaxLength(120);
+    m_family = new FontFamilyPicker(QStringLiteral("exportOdtTextFamily"), this);
     form->addRow(tr("Семейство:"), m_family);
     m_size = new QDoubleSpinBox(this);
     m_size->setObjectName(QStringLiteral("exportOdtTextSize"));
@@ -33,7 +31,7 @@ ExportOdtTextWidget::ExportOdtTextWidget(QSettings& settings, QWidget* parent) :
     setOptions(OdtTextOptions::load(settings));
     const auto notify = [this] { if (changed) { changed(); } };
     connect(m_enabled, &QCheckBox::toggled, this, [this, notify] { updateFields(); notify(); });
-    connect(m_family, &QLineEdit::textChanged, this, notify);
+    connect(m_family, &FontFamilyPicker::textChanged, this, notify);
     connect(m_size, &QDoubleSpinBox::valueChanged, this, notify);
 }
 

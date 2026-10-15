@@ -26,6 +26,8 @@ add_library(mdgui_core STATIC
     assets/export_filters.qrc
     src/app/action_icons.cpp
     src/app/action_icons.h
+    src/app/font_family_picker.cpp
+    src/app/font_family_picker.h
     src/app/export_page_widget.cpp
     src/app/export_page_widget.h
     src/app/export_paragraph_widget.cpp
@@ -160,6 +162,14 @@ if(BUILD_TESTING)
     add_executable(mdgui_workspace_tests tests/unit/workspace_tests.cpp)
     target_link_libraries(mdgui_workspace_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_workspace_tests COMMAND mdgui_workspace_tests)
+    add_executable(mdgui_font_picker_tests tests/unit/font_picker_tests.cpp)
+    target_link_libraries(mdgui_font_picker_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_font_picker_tests COMMAND mdgui_font_picker_tests)
+    add_test(NAME mdgui_font_picker_hidpi_tests COMMAND mdgui_font_picker_tests exportDialog)
+    set_tests_properties(mdgui_font_picker_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_font_picker_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_workflow_tests tests/unit/workflow_tests.cpp)
     target_link_libraries(mdgui_workflow_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_workflow_tests COMMAND mdgui_workflow_tests)

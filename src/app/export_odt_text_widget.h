@@ -6,7 +6,7 @@
 
 class QSettings;
 class QCheckBox;
-class QLineEdit;
+class FontFamilyPicker;
 class QDoubleSpinBox;
 class QLabel;
 
@@ -23,7 +23,7 @@ public:
 private:
     void updateFields();
     QCheckBox* m_enabled;
-    QLineEdit* m_family;
+    FontFamilyPicker* m_family;
     QDoubleSpinBox* m_size;
     QLabel* m_note;
     bool m_supported = false;

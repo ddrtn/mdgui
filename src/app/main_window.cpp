@@ -6,6 +6,7 @@
 #include "export_odt_text_widget.h"
 #include "export_html_text_widget.h"
 #include "export_epub_text_widget.h"
+#include "font_family_picker.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -912,12 +913,12 @@ void MainWindow::chooseExport()
     titleInput->setObjectName(QStringLiteral("exportTitle"));
     auto* authorInput = new QLineEdit(m_settings.value(QStringLiteral("export/author")).toString(), &dialog);
     authorInput->setObjectName(QStringLiteral("exportAuthor"));
-    auto* fontInput = new QLineEdit(m_settings.value(QStringLiteral("export/pdfFont"),
-                                                    QStringLiteral("DejaVu Serif")).toString(), &dialog);
-    fontInput->setObjectName(QStringLiteral("exportPdfFont"));
-    auto* monoFontInput = new QLineEdit(m_settings.value(QStringLiteral("export/pdfMonoFont"),
-        QStringLiteral("DejaVu Sans Mono")).toString(), &dialog);
-    monoFontInput->setObjectName(QStringLiteral("exportPdfMonoFont"));
+    auto* fontInput = new FontFamilyPicker(QStringLiteral("exportPdfFont"), &dialog);
+    fontInput->setText(m_settings.value(QStringLiteral("export/pdfFont"),
+                                      QStringLiteral("DejaVu Serif")).toString());
+    auto* monoFontInput = new FontFamilyPicker(QStringLiteral("exportPdfMonoFont"), &dialog, true);
+    monoFontInput->setText(m_settings.value(QStringLiteral("export/pdfMonoFont"),
+                                          QStringLiteral("DejaVu Sans Mono")).toString());
     auto* sizeInput = new QComboBox(&dialog);
     sizeInput->setObjectName(QStringLiteral("exportPdfSize"));
     sizeInput->addItem(tr("По умолчанию"), 0);
