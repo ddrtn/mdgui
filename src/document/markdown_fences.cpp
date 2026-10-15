@@ -21,16 +21,22 @@ struct MappedLine {
 
 MappedLine prefixTabs(const QString& source, qsizetype end);
 
+struct QuoteStart {
+    qsizetype offset = 0;
+    int column = 0;
+    int padding = 0;
+};
+
 MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
-                     QChar delimiter = {}, qsizetype minimum = 0)
+                     QChar delimiter = {}, qsizetype minimum = 0, QuoteStart origin = {})
 {
     if (maxDepth == 0) {
         return {source, {}};
     }
-    qsizetype cursor = 0;
-    int column = 0;
+    qsizetype cursor = origin.offset;
+    int column = origin.column;
     int depth = 0;
-    int padding = 0;
+    int padding = origin.padding;
     while (maxDepth < 0 || depth < maxDepth) {
         qsizetype marker = cursor;
         int markerColumn = column;
@@ -130,6 +136,20 @@ MappedLine prefixTabs(const QString& source, qsizetype end)
 
 MappedLine openingLine(const QString& source)
 {
+    // A root list can contain quotes too. Start after its marker while retaining
+    // the global tab column; the parser still validates the actual fence.
+    static const QRegularExpression rootList(
+        QStringLiteral("^(?:[-+*]|[0-9]{1,9}[.)])([ \\t]+)(?=>)"));
+    const auto root = rootList.match(source);
+    if (root.hasMatch()) {
+        QuoteStart start{root.capturedLength(), 0, 0};
+        for (const QChar character : root.captured()) {
+            start.column += character == QLatin1Char('\t') ? 4 - start.column % 4 : 1;
+        }
+        if (start.column - root.capturedStart(1) <= 4) {
+            return quoteTabs(source, -1, 0, {}, 0, start);
+        }
+    }
     auto result = quoteTabs(source, -1);
     if (!result.offsets.isEmpty()) {
         return result;
@@ -159,6 +179,26 @@ MappedLine listContinuation(const QString& source, int columns)
     }
     return prefixTabs(source, cursor);
 }
+
+MappedLine listQuoteContinuation(const QString& source, int columns, int depth,
+                                int codeIndent, QChar delimiter, qsizetype minimum)
+{
+    QuoteStart start;
+    while (start.offset < source.size() && start.column < columns) {
+        const QChar character = source.at(start.offset);
+        if (character != QLatin1Char(' ') && character != QLatin1Char('\t')) {
+            return {source, {}};
+        }
+        start.column += character == QLatin1Char('\t') ? 4 - start.column % 4 : 1;
+        ++start.offset;
+    }
+    if (start.column < columns) {
+        return {source, {}};
+    }
+    // A tab can also cover part of the following quote's optional indent.
+    start.padding = start.column - columns;
+    return quoteTabs(source, depth, codeIndent, delimiter, minimum, start);
+}
 } // namespace
 
 namespace MarkdownFences {
@@ -179,6 +219,7 @@ QList<Block> parse(const QString& source)
     bool quoteTabProfile = false;
     bool listTabProfile = false;
     bool quoteListTabProfile = false;
+    bool listQuoteProfile = false;
     qsizetype position = 0;
     while (position < source.size()) {
         const qsizetype newline = source.indexOf(QLatin1Char('\n'), position);
@@ -188,13 +229,17 @@ QList<Block> parse(const QString& source)
             originalLine.chop(1);
         }
         auto mapped = length == 0 ? openingLine(originalLine)
+            : listQuoteProfile ? listQuoteContinuation(originalLine, listIndent, quoteDepth,
+                                                       bodyIndent, character, length)
             : listTabProfile ? listContinuation(originalLine, bodyIndent)
                              : quoteTabs(originalLine, quoteTabProfile ? quoteDepth : 0,
                                          bodyIndent, character, length);
         QString line = mapped.text;
-        int quoteLength = static_cast<int>(quotes.match(line).capturedLength());
+        const int quoteStart = length > 0 && listQuoteProfile ? listIndent : 0;
+        int quoteLength = quoteStart
+            + static_cast<int>(quotes.match(line.mid(quoteStart)).capturedLength());
         int depth = static_cast<int>(line.left(quoteLength).count(QLatin1Char('>')));
-        int activeQuoteLength = 0;
+        int activeQuoteLength = quoteStart;
         if (length > 0 && depth >= quoteDepth) {
             // Strip only the known containers. Extra '>' in code must not hide
             // the parent list margin from the continuation boundary check.
@@ -247,10 +292,10 @@ QList<Block> parse(const QString& source)
             offset += listIndent;
             content = content.mid(listIndent);
             // A quote can follow an inline list marker, with outer quotes too.
-            // Limit this profile to unindented, short space-only markers: the
-            // existing quote scanner can then recognise every continuation.
+            // Root lists use a separate parent margin, including wide markers.
+            // Outer-quote/list/quote mixtures retain the short space-only profile.
             const auto inner = quotes.match(content);
-            if (item.capturedLength(1) == 0 && markerLength <= 3
+            if (item.capturedLength(1) == 0 && (markerLength <= 3 || markerStart == 0)
                 && !item.captured().contains(QLatin1Char('\t')) && inner.capturedLength() > 0) {
                 const int quoted = static_cast<int>(inner.capturedLength());
                 depth += static_cast<int>(content.left(quoted).count(QLatin1Char('>')));
@@ -275,19 +320,20 @@ QList<Block> parse(const QString& source)
             const QString info = match.captured(3).trimmed();
             if (length > 0) {
                 if (run.at(0) == character && run.size() >= length && info.isEmpty()
-                    && match.capturedLength(1) <= listIndent + 3) {
+                    && match.capturedLength(1) <= (quoteListStart >= 0 ? 3 : listIndent + 3)) {
                     blocks.last().end = end;
                     blocks.last().closed = true;
                     length = 0;
                     delimiter = true;
                 }
-            } else if (match.capturedLength(1) <= listIndent + 3
+            } else if (match.capturedLength(1) <= (quotedList ? 3 : listIndent + 3)
                        && (run.at(0) != QLatin1Char('`') || !info.contains(QLatin1Char('`')))) {
                 character = run.at(0);
                 length = run.size();
                 quoteDepth = depth;
                 quoteListStart = quotedList ? markerStart : -1;
                 quoteListWidth = markerLength;
+                listQuoteProfile = quotedList && markerStart == 0;
                 quoteListTabProfile = markerStart >= 0 && quoteDepth > 0 && !quotedList
                     && !mapped.offsets.isEmpty();
                 quoteTabProfile = quoteDepth > 0 && (markerStart < 0 || quoteListTabProfile);
