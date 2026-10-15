@@ -7,6 +7,7 @@
 #include "export_html_text_widget.h"
 #include "export_epub_text_widget.h"
 #include "font_family_picker.h"
+#include "interface_theme.h"
 
 #include "document/document_session.h"
 #include "editor/markdown_editor.h"
@@ -64,6 +65,8 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
       m_searchInput(new QLineEdit(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
+    InterfaceTheme::instance()->setTheme(InterfaceTheme::fromId(
+        m_settings.value(QStringLiteral("interface/theme"), QStringLiteral("system")).toString()));
     resize(1000, 650);
     m_editor->attachDocument(m_session->document());
     m_documentSplitter->setObjectName(QStringLiteral("documentSplitter"));
@@ -397,8 +400,40 @@ void MainWindow::createActions()
     decorate(fileMenu, {"new", "open", "folder", "save", "save-as", "export", "quit"});
     decorate(editMenu, {"undo", "redo", "search", "next", "previous", "line", "up", "down"});
     decorate(viewMenu, {"editor", "preview", "split", "wrap"});
+    createThemeMenu(viewMenu);
     createDocumentActions(fileMenu);
     createFormattingActions();
+}
+
+void MainWindow::createThemeMenu(QMenu* viewMenu)
+{
+    auto* menu = viewMenu->addMenu(tr("Тема"));
+    menu->setObjectName(QStringLiteral("themeMenu"));
+    setActionIcon(menu->menuAction(), QStringLiteral("theme"));
+    auto* group = new QActionGroup(menu);
+    group->setExclusive(true);
+    using Theme = InterfaceTheme::Theme;
+    const QString labels[] = {tr("Системная"), tr("Светлая"), tr("Тёмная"),
+                              tr("Вырвиглазно-кислотная (just for lulz)")};
+    const Theme themes[] = {Theme::System, Theme::Light, Theme::Dark, Theme::Acid};
+    auto* controller = InterfaceTheme::instance();
+    for (int i = 0; i < 4; ++i) {
+        const Theme theme = themes[i];
+        auto* action = menu->addAction(labels[i]);
+        action->setObjectName(QStringLiteral("themeAction_%1").arg(InterfaceTheme::id(theme)));
+        setActionIcon(action, QStringLiteral("theme-%1").arg(InterfaceTheme::id(theme)));
+        action->setCheckable(true);
+        action->setChecked(controller->theme() == theme);
+        group->addAction(action);
+        connect(action, &QAction::triggered, this, [this, controller, theme] {
+            controller->setTheme(theme);
+            m_settings.setValue(QStringLiteral("interface/theme"), InterfaceTheme::id(theme));
+            m_settings.sync();
+        });
+        connect(controller, &InterfaceTheme::themeChanged, action, [action, theme](Theme current) {
+            action->setChecked(current == theme);
+        });
+    }
 }
 
 void MainWindow::createDocumentActions(QMenu* fileMenu)

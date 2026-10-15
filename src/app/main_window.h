@@ -45,6 +45,7 @@ protected:
 
 private:
     void createActions();
+    void createThemeMenu(QMenu* viewMenu);
     void createDocumentActions(QMenu* fileMenu);
     void createFormattingActions();
     void rememberPath(const QString& path, bool directory);

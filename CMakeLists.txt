@@ -26,6 +26,8 @@ add_library(mdgui_core STATIC
     assets/export_filters.qrc
     src/app/action_icons.cpp
     src/app/action_icons.h
+    src/app/interface_theme.cpp
+    src/app/interface_theme.h
     src/app/font_family_picker.cpp
     src/app/font_family_picker.h
     src/app/export_page_widget.cpp
@@ -162,6 +164,14 @@ if(BUILD_TESTING)
     add_executable(mdgui_workspace_tests tests/unit/workspace_tests.cpp)
     target_link_libraries(mdgui_workspace_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_workspace_tests COMMAND mdgui_workspace_tests)
+    add_executable(mdgui_theme_tests tests/unit/theme_tests.cpp)
+    target_link_libraries(mdgui_theme_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_theme_tests COMMAND mdgui_theme_tests)
+    add_test(NAME mdgui_theme_hidpi_tests COMMAND mdgui_theme_tests switching screenshots)
+    set_tests_properties(mdgui_theme_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_theme_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_font_picker_tests tests/unit/font_picker_tests.cpp)
     target_link_libraries(mdgui_font_picker_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_font_picker_tests COMMAND mdgui_font_picker_tests)

@@ -17,6 +17,11 @@
     <file alias="preview.svg">icons/actions/preview.svg</file>
     <file alias="split.svg">icons/actions/split.svg</file>
     <file alias="wrap.svg">icons/actions/wrap.svg</file>
+    <file alias="theme.svg">icons/actions/theme.svg</file>
+    <file alias="theme-system.svg">icons/actions/theme-system.svg</file>
+    <file alias="theme-light.svg">icons/actions/theme-light.svg</file>
+    <file alias="theme-dark.svg">icons/actions/theme-dark.svg</file>
+    <file alias="theme-acid.svg">icons/actions/theme-acid.svg</file>
     <file alias="up.svg">icons/actions/up.svg</file>
     <file alias="down.svg">icons/actions/down.svg</file>
     <file alias="refresh.svg">icons/actions/refresh.svg</file>
