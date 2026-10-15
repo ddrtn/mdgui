@@ -138,6 +138,7 @@ private slots:
     void preview_data();
     void preview();
     void neighbours();
+    void editing_data();
     void editing();
     void exportPolicy_data();
     void exportPolicy();
@@ -155,6 +156,7 @@ private slots:
     void quotedTabList_data();
     void quotedTabList();
     void quotedTabListBoundaries();
+    void outerTabListBoundaries();
     void excessiveListPadding();
     void spaceListPadding_data();
     void spaceListPadding();
@@ -234,17 +236,31 @@ void MermaidFenceTests::neighbours()
     QCOMPARE(read(capture), body.toUtf8());
 }
 
+void MermaidFenceTests::editing_data()
+{
+    QTest::addColumn<QString>("prefix");
+    QTest::addColumn<QString>("continuation");
+    QTest::newRow("root") << QString() << QString();
+    QTest::newRow("outer-tab-list") << QStringLiteral(">\t-\t")
+        << QStringLiteral(">\t\t");
+    QTest::newRow("nested-tab-list") << QStringLiteral(">\t> \t1)\t")
+        << QStringLiteral(">\t>\t\t");
+}
+
 void MermaidFenceTests::editing()
 {
+    QFETCH(QString, prefix);
+    QFETCH(QString, continuation);
     Environment renderer("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
     Environment input("MDGUI_TEST_MERMAID_INPUT", {});
     QTemporaryDir directory;
     QSettings settings(directory.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
     MainWindow window(settings);
     window.setDisplayMode(MainWindow::DisplayMode::Split);
-    const QString opening = QStringLiteral("```mermaid\n");
-    const QString closing = QStringLiteral("```\n");
-    const QString body = QStringLiteral("flowchart LR\nA[Исходник] --> B\n");
+    const QString opening = prefix + QStringLiteral("```mermaid\n");
+    const QString closing = continuation + QStringLiteral("```\n");
+    const QString body = continuation + QStringLiteral("flowchart LR\n")
+        + continuation + QStringLiteral("A[Исходник] --> B\n");
     window.editor()->insertPlainText(opening);
     QTRY_VERIFY(window.preview()->toPlainText().contains(diagnostic(false)));
     QTextCursor cursor = window.editor()->textCursor();
@@ -939,6 +955,28 @@ void MermaidFenceTests::quotedTabList_data()
         << QStringLiteral(" >      ") << 1 << false << false;
     QTest::newRow("crlf") << QStringLiteral("> +\t") << QStringLiteral("> \t")
         << QStringLiteral(">   ") << 1 << false << true;
+    QTest::newRow("outer-tab-minus-tabs") << QStringLiteral(">\t-\t")
+        << QStringLiteral(">\t\t") << QStringLiteral(">       ") << 1 << false << false;
+    QTest::newRow("outer-tab-plus-space") << QStringLiteral(">\t+ ")
+        << QStringLiteral(">     ") << QStringLiteral(">     ") << 1 << false << false;
+    QTest::newRow("outer-mixed-star-tab") << QStringLiteral("> \t*\t")
+        << QStringLiteral("> \t\t") << QStringLiteral(">       ") << 1 << false << false;
+    QTest::newRow("outer-tab-ordered-period") << QStringLiteral(">\t1.\t")
+        << QStringLiteral(">\t    ") << QStringLiteral(">       ") << 1 << true << false;
+    QTest::newRow("outer-tab-ordered-paren") << QStringLiteral(">\t12)\t")
+        << QStringLiteral(">       ") << QStringLiteral(">       ") << 1 << true << false;
+    QTest::newRow("outer-tab-nested-quotes") << QStringLiteral(">\t> -\t")
+        << QStringLiteral(">\t>\t") << QStringLiteral(">   >   ") << 2 << false << false;
+    QTest::newRow("inner-tab-nested-quotes") << QStringLiteral("> >\t-\t")
+        << QStringLiteral("> >\t\t") << QStringLiteral("> >     ") << 2 << false << false;
+    QTest::newRow("outer-tab-leading-space") << QStringLiteral(" >\t-\t")
+        << QStringLiteral(" >\t\t") << QStringLiteral(" >      ") << 1 << false << false;
+    QTest::newRow("outer-tab-crlf") << QStringLiteral(">\t+\t")
+        << QStringLiteral(">       ") << QStringLiteral(">       ") << 1 << false << true;
+    QTest::newRow("outer-spaces-tab") << QStringLiteral(">  \t-\t")
+        << QStringLiteral(">\t\t") << QStringLiteral(">       ") << 1 << false << false;
+    QTest::newRow("both-quotes-tab-ordered") << QStringLiteral(">\t> \t1)\t")
+        << QStringLiteral(">\t>\t\t") << QStringLiteral(">   >       ") << 2 << true << false;
 }
 
 void MermaidFenceTests::quotedTabList()
@@ -978,9 +1016,20 @@ void MermaidFenceTests::quotedTabList()
     path.append(QStringLiteral("found"));
     QString nativeBody;
     QCOMPARE(containerPath(pandoc(source), QStringLiteral("CodeBlock"), &nativeBody), path);
-    QString pandocBody = body.left(body.size() - 1);
-    pandocBody.replace(QStringLiteral("literal\t>"), QStringLiteral("literal  >"));
-    pandocBody.replace(QStringLiteral("\n\t%%"), QStringLiteral("\n    %%"));
+    // Pandoc expands literal tabs at global columns before removing containers.
+    // The renderer deliberately keeps the author's original tabs instead.
+    QString pandocBody;
+    qsizetype column = canonical.size();
+    for (const QChar character : body.left(body.size() - 1)) {
+        if (character == QLatin1Char('\t')) {
+            const qsizetype width = 4 - column % 4;
+            pandocBody += QString(width, QLatin1Char(' '));
+            column += width;
+        } else {
+            pandocBody += character;
+            column = character == QLatin1Char('\n') ? canonical.size() : column + 1;
+        }
+    }
     QCOMPARE(nativeBody, pandocBody);
     const auto blocks = MarkdownFences::parse(source);
     QCOMPARE(blocks.size(), 1);
@@ -1073,6 +1122,98 @@ void MermaidFenceTests::quotedTabListBoundaries()
         QCOMPARE(images(document.get()), 0);
         QCOMPARE(document->toPlainText().count(diagnostic(closed)), 1);
         QVERIFY(!QFile::exists(capture));
+    }
+}
+
+void MermaidFenceTests::outerTabListBoundaries()
+{
+    const QString literal = QStringLiteral("~~~~text\n>\t-\t~~~mermaid\n>\t\tliteral\n~~~~\n");
+    const auto code = MarkdownFences::parse(literal);
+    QCOMPARE(code.size(), 1);
+    QCOMPARE(code.first().source, QStringLiteral(">\t-\t~~~mermaid\n>\t\tliteral\n"));
+    const QString indented = QStringLiteral(
+        ">\t    -\t~~~mermaid\n>\t       literal\n>\t       ~~~\n");
+    QVERIFY(MarkdownFences::parse(indented).isEmpty());
+    const QString padding = QStringLiteral(
+        ">\t-\t   ~~~mermaid\n>\t\t  literal\n>\t\t  ~~~\n");
+    QVERIFY(MarkdownFences::parse(padding).isEmpty());
+    const QString extra = QStringLiteral(
+        ">\t-\t~~~text\n>\t\t> literal\n>\t\t~~~\n");
+    const auto extraBlocks = MarkdownFences::parse(extra);
+    QCOMPARE(extraBlocks.size(), 1);
+    QVERIFY(extraBlocks.first().closed);
+    QCOMPARE(extraBlocks.first().source, QStringLiteral("> literal\n"));
+    const QString outside = QStringLiteral(
+        ">\t1.\t~~~mermaid\n>\t\tflowchart LR\n> OutsideMarker\n");
+    const auto open = MarkdownFences::parse(outside);
+    QCOMPARE(open.size(), 1);
+    QVERIFY(!open.first().closed);
+    QCOMPARE(open.first().source, QStringLiteral("flowchart LR\n"));
+    QVERIFY(outside.mid(open.first().end).startsWith("> OutsideMarker"));
+    const QString delimiters = QStringLiteral(
+        ">\t-\t~~~~text\n>\t\t~~~\n>\t\t~~~~ tail\n>\t\t\t~~~~\n>\t\t~~~~\n");
+    const auto closing = MarkdownFences::parse(delimiters);
+    QCOMPARE(closing.size(), 1);
+    QVERIFY(closing.first().closed);
+    QCOMPARE(closing.first().source, QStringLiteral("~~~\n~~~~ tail\n\t~~~~\n"));
+    QTemporaryDir directory;
+    const QString capture = directory.filePath(QStringLiteral("input.txt"));
+    Environment input("MDGUI_TEST_MERMAID_INPUT", capture.toUtf8());
+    PreviewRequest request;
+    request.width = 520;
+    request.mermaidProgram = QStringLiteral(MDGUI_FAKE_MERMAID);
+    for (const auto& source : {literal, indented, padding, extra, outside, delimiters}) {
+        request.source = source;
+        const auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(images(document.get()), 0);
+        QVERIFY(!QFile::exists(capture));
+        QCOMPARE(request.source, source);
+        for (const bool vector : {false, true}) {
+            DiagramOptions options;
+            options.keepSourceOnError = true;
+            ExportPreparation worker(source, directory.path(), vector,
+                                     QStringLiteral(MDGUI_FAKE_MERMAID), options);
+            QSignalSpy finished(&worker, &QThread::finished);
+            worker.start();
+            QVERIFY(!finished.isEmpty() || finished.wait(15000));
+            worker.wait();
+            QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+            QCOMPARE(worker.result.markdown, source);
+            QVERIFY(!QFile::exists(capture));
+        }
+    }
+    for (const bool closed : {false, true}) {
+        const QString source = QStringLiteral(">\t1.\t```mermaid\n>\t\t  \t\n")
+            + (closed ? QStringLiteral(">\t\t```\n") : QStringLiteral("\nOutsideMarker\n"));
+        const auto empty = MarkdownFences::parse(source);
+        QCOMPARE(empty.size(), 1);
+        QCOMPARE(empty.first().closed, closed);
+        QVERIFY(empty.first().source.trimmed().isEmpty());
+        request.source = source;
+        const auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(images(document.get()), 0);
+        QCOMPARE(document->toPlainText().count(diagnostic(closed)), 1);
+        QVERIFY(!QFile::exists(capture));
+        for (const bool keep : {false, true}) {
+            DiagramOptions options;
+            options.keepSourceOnError = keep;
+            ExportPreparation worker(source, directory.path(), true,
+                                     QStringLiteral(MDGUI_FAKE_MERMAID), options);
+            QSignalSpy finished(&worker, &QThread::finished);
+            worker.start();
+            QVERIFY(!finished.isEmpty() || finished.wait(15000));
+            worker.wait();
+            if (keep) {
+                QVERIFY(worker.result.error.isEmpty());
+                QCOMPARE(worker.result.markdown, source);
+                QCOMPARE(worker.result.warnings.size(), 1);
+            } else {
+                QVERIFY(worker.result.error.contains(diagnostic(closed)));
+            }
+            QVERIFY(!QFile::exists(capture));
+        }
     }
 }
 

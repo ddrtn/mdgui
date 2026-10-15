@@ -92,9 +92,16 @@ MappedLine quoteTabs(const QString& source, int maxDepth, int codeIndent = 0,
     const QString remainder = source.mid(cursor);
     if (maxDepth < 0 && !remainder.startsWith(QStringLiteral("```"))
         && !remainder.startsWith(QStringLiteral("~~~"))) {
-        return {source, {}};
+        // A single list marker may follow the initial quote chain. Map both
+        // prefixes together so tabs keep their global four-column stops.
+        static const QRegularExpression listFence(QStringLiteral(
+            "^(?:[-+*]|[0-9]{1,9}[.)])[ \\t]+(?=(?:`{3,}|~{3,}))"));
+        const auto item = listFence.match(remainder);
+        if (!item.hasMatch()) {
+            return {source, {}};
+        }
+        cursor += item.capturedLength();
     }
-    // Lists inside a quote chain are deliberately not normalised here.
     return prefixTabs(source, cursor);
 }
 
@@ -295,9 +302,10 @@ QList<Block> parse(const QString& source)
                 block.prefix = originalLine.left(mapped.originalOffset(offset + fenceIndent));
                 block.continuationPrefix = block.prefix;
                 if (markerStart >= 0) {
-                    const qsizetype originalStart = mapped.originalOffset(markerStart);
-                    const qsizetype originalEnd = mapped.originalOffset(markerStart + markerLength);
-                    block.continuationPrefix.replace(originalStart, originalEnd - originalStart,
+                    // A tab may span the optional quote space and list margin.
+                    // Build the caption prefix in columns, not source offsets.
+                    block.continuationPrefix = line.left(offset + fenceIndent);
+                    block.continuationPrefix.replace(markerStart, markerLength,
                                                      QString(markerLength, QLatin1Char(' ')));
                 }
                 block.language = info.section(QRegularExpression(QStringLiteral("\\s+")), 0, 0);
