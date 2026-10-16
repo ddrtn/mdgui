@@ -5,6 +5,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
 #include <QProcess>
 #include <QRectF>
 #include <QSignalSpy>
@@ -102,6 +103,68 @@ QString compact(QString text)
     }
     return result;
 }
+
+const QString listPrefix = QStringLiteral("\\begingroup\\setlength{\\emergencystretch}{\\linewidth}");
+const QString listSuffix = QStringLiteral("\\par\\endgroup");
+
+QJsonValue withoutListBoundaries(const QJsonValue& value, int* prefixes, int* suffixes)
+{
+    if (value.isObject()) {
+        auto object = value.toObject();
+        for (auto it = object.begin(); it != object.end(); ++it) {
+            it.value() = withoutListBoundaries(it.value(), prefixes, suffixes);
+        }
+        return object;
+    }
+    if (value.isArray()) {
+        QJsonArray result;
+        for (const auto& child : value.toArray()) {
+            const auto object = child.toObject();
+            const auto content = object.value("c").toArray();
+            if (object.value("t") == "RawInline" && content == QJsonArray({"latex", listPrefix})) {
+                ++*prefixes;
+            } else if (object.value("t") == "RawInline" && content == QJsonArray({"latex", listSuffix})) {
+                ++*suffixes;
+            } else {
+                result.append(withoutListBoundaries(child, prefixes, suffixes));
+            }
+        }
+        return result;
+    }
+    return value;
+}
+
+QString inlineText(const QJsonArray& inlines)
+{
+    QString result;
+    for (const auto& value : inlines) {
+        const auto node = value.toObject();
+        const QString type = node.value("t").toString();
+        const auto content = node.value("c");
+        if (type == "Str") { result += content.toString(); }
+        else if (type == "Code") { result += content.toArray().at(1).toString(); }
+        else if (type == "Space" || type == "SoftBreak" || type == "LineBreak") { result += ' '; }
+        else if (type == "Link") { result += inlineText(content.toArray().at(1).toArray()); }
+        else { result += inlineText(content.toArray()); }
+    }
+    return result;
+}
+
+QStringList paragraphs(const QJsonValue& value)
+{
+    QStringList result;
+    if (value.isObject()) {
+        const auto object = value.toObject();
+        if (object.value("t") == "Plain" || object.value("t") == "Para") {
+            result.append(inlineText(object.value("c").toArray()));
+        } else {
+            for (auto it = object.begin(); it != object.end(); ++it) { result += paragraphs(it.value()); }
+        }
+    } else if (value.isArray()) {
+        for (const auto& child : value.toArray()) { result += paragraphs(child); }
+    }
+    return result;
+}
 } // namespace
 
 class TextWrapTests : public QObject {
@@ -115,6 +178,15 @@ private slots:
     void negativeControl();
     void realPdf_data();
     void realPdf();
+    void listFilter_data();
+    void listFilter();
+    void listManifestFailures_data();
+    void listManifestFailures();
+    void listDepthLimit();
+    void listFailurePreservesTarget();
+    void listNegativeControl();
+    void realListPdf_data();
+    void realListPdf();
 };
 
 void TextWrapTests::defaultFilterPreservesDocument()
@@ -156,7 +228,10 @@ void TextWrapTests::defaultFilterPreservesDocument()
     QCOMPARE(prefixes, 2);
     QCOMPARE(suffixes, 2);
     result["blocks"] = blocks;
-    QCOMPARE(result, original); // All original nodes, including Unicode, remain exact.
+    int listPrefixes = 0, listSuffixes = 0;
+    QCOMPARE(withoutListBoundaries(result, &listPrefixes, &listSuffixes), original);
+    QCOMPARE(listPrefixes, 2);
+    QCOMPARE(listSuffixes, 2); // Only two paragraphs directly inside the list.
     QVERIFY(!after.output.contains("\\linespread"));
     QVERIFY(!after.output.contains("\\hspace*"));
 }
@@ -317,6 +392,271 @@ void TextWrapTests::realPdf()
     QString expected = QString::fromUtf8(fixture());
     expected.remove('`').remove('*');
     QVERIFY2(compact(all).contains(compact(expected)), qPrintable(all));
+}
+
+void TextWrapTests::listFilter_data()
+{
+    QTest::addColumn<bool>("styled");
+    QTest::newRow("default") << false;
+    QTest::newRow("prose-profile-not-inherited") << true;
+}
+
+void TextWrapTests::listFilter()
+{
+    if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Pandoc unavailable"); }
+    QFETCH(bool, styled);
+    QTemporaryDir directory;
+    const QString filter = directory.filePath("latex_paragraphs.lua");
+    QVERIFY(QFile::copy(QStringLiteral(MDGUI_WRAP_FILTER), filter));
+    QVERIFY(writeBytes(directory.filePath("paragraph-style.tsv"), styled
+        ? QByteArray("right\t20.000\t30.000\t40.000\t2.500\n") : QByteArray("disabled\n")));
+    QVERIFY(writeBytes(directory.filePath("diagram-figures.tsv"),
+        "figure.png\tExact caption\nfigure-tight.png\tTight caption\n"));
+    const QByteArray source = readBytes(QStringLiteral(MDGUI_FIXTURE_DIR) + "/pdf-list-wrap.md")
+        + "\n## Exclusions\n\n- BeforeBlocks\n\n  ```text\n  CodeBlockUnchanged\n  ```\n\n"
+          "  > Quoted paragraph\n  >\n  > - Quoted list unchanged\n\n"
+          "  | A | B |\n  |---|---|\n  | Cell | `code` |\n\n"
+          "  ![Image](image.png)\n\n  ![Diagram](figure.png)\n\n  *Exact caption*\n";
+    const auto parsed = runTool("pandoc", {"--from=gfm", "--to=json"}, source);
+    QCOMPARE(parsed.code, 0);
+    auto original = QJsonDocument::fromJson(parsed.output).object();
+    QJsonArray blocks;
+    for (const auto& value : original.value("blocks").toArray()) {
+        if (value.toObject().value("t") != "Para") { blocks.append(value); }
+    }
+    // Generated figures can also contain adjacent Plain nodes in tight items.
+    const auto figure = runTool("pandoc", {"--from=gfm", "--to=json"},
+                                "![Diagram](figure-tight.png)\n\n*Tight caption*\n");
+    QCOMPARE(figure.code, 0);
+    QJsonArray tight;
+    for (const auto& value : QJsonDocument::fromJson(figure.output).object().value("blocks").toArray()) {
+        auto block = value.toObject();
+        block["t"] = "Plain";
+        tight.append(block);
+    }
+    QCOMPARE(tight.size(), 2);
+    blocks.append(QJsonObject{{"t", "BulletList"}, {"c", QJsonArray{tight}}});
+    original["blocks"] = blocks;
+    const auto after = runTool("pandoc", {"--from=json", "--to=latex", "--lua-filter=" + filter,
+        QStringLiteral("--lua-filter=") + MDGUI_AST_INSPECTOR}, QJsonDocument(original).toJson());
+    QVERIFY2(after.code == 0, after.error.constData());
+    const auto result = QJsonDocument::fromJson(after.error).object();
+    QVERIFY(!result.isEmpty());
+    int prefixes = 0, suffixes = 0;
+    QCOMPARE(withoutListBoundaries(result, &prefixes, &suffixes), original);
+    QCOMPARE(prefixes, 9);
+    QCOMPARE(suffixes, prefixes);
+    QVERIFY(!after.output.contains("\\linespread"));
+    QVERIFY(!after.output.contains("\\hspace*"));
+    QVERIFY(!after.output.contains("\\raggedleft"));
+    QVERIFY(after.output.contains("\\setcounter{enumi}{6}"));
+    QVERIFY(after.output.contains("\\tightlist"));
+}
+
+void TextWrapTests::listManifestFailures_data()
+{
+    QTest::addColumn<QByteArray>("caption");
+    QTest::newRow("missing") << QByteArray();
+    QTest::newRow("wrong-text") << QByteArray("*Wrong caption*");
+    QTest::newRow("wrong-style") << QByteArray("Exact caption");
+}
+
+void TextWrapTests::listManifestFailures()
+{
+    if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Pandoc unavailable"); }
+    QFETCH(QByteArray, caption);
+    QTemporaryDir directory;
+    const QString filter = directory.filePath("latex_paragraphs.lua");
+    QVERIFY(QFile::copy(QStringLiteral(MDGUI_WRAP_FILTER), filter));
+    QVERIFY(writeBytes(directory.filePath("paragraph-style.tsv"), "disabled\n"));
+    QVERIFY(writeBytes(directory.filePath("diagram-figures.tsv"), "figure.png\tExact caption\n"));
+    const auto result = runTool("pandoc", {"--from=gfm", "--to=latex", "--lua-filter=" + filter},
+        "- ![Diagram](figure.png)\n\n  " + caption + "\n");
+    QVERIFY(result.code != 0);
+    QVERIFY(result.error.contains("figure caption is missing or changed"));
+}
+
+void TextWrapTests::listDepthLimit()
+{
+    if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Pandoc unavailable"); }
+    QTemporaryDir directory;
+    const QString filter = directory.filePath("latex_paragraphs.lua");
+    QVERIFY(QFile::copy(QStringLiteral(MDGUI_WRAP_FILTER), filter));
+    QVERIFY(writeBytes(directory.filePath("paragraph-style.tsv"), "disabled\n"));
+    QVERIFY(writeBytes(directory.filePath("diagram-figures.tsv"), {}));
+    const auto parsed = runTool("pandoc", {"--from=gfm", "--to=json"}, "- Leaf\n");
+    QCOMPARE(parsed.code, 0);
+    for (const int depth : {32, 33}) {
+        auto document = QJsonDocument::fromJson(parsed.output).object();
+        QJsonValue block = document.value("blocks").toArray().first();
+        for (int index = 1; index < depth; ++index) {
+            block = QJsonObject{{"t", "BulletList"}, {"c", QJsonArray{QJsonArray{block}}}};
+        }
+        document["blocks"] = QJsonArray{block};
+        const auto result = runTool("pandoc", {"--from=json", "--to=latex", "--lua-filter=" + filter},
+                                    QJsonDocument(document).toJson());
+        if (depth == 32) { QVERIFY2(result.code == 0, result.error.constData()); }
+        else {
+            QVERIFY(result.code != 0);
+            QVERIFY(result.error.contains("list nesting exceeds the wrapping limit"));
+        }
+    }
+}
+
+void TextWrapTests::listFailurePreservesTarget()
+{
+    if (QStandardPaths::findExecutable("pandoc").isEmpty()
+        || QStandardPaths::findExecutable("xelatex").isEmpty()) {
+        QSKIP("Pandoc and XeLaTeX required");
+    }
+    QTemporaryDir directory;
+    const QString target = directory.filePath("previous.pdf");
+    QVERIFY(writeBytes(target, "previous"));
+    QString source;
+    for (int depth = 0; depth < 33; ++depth) { source += QString(depth * 2, ' ') + "- Node\n"; }
+    ExportOptions options;
+    options.overwrite = true;
+    ExportService service(nullptr, {}, QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(source, {}, target, ExportService::Format::Pdf, options));
+    QVERIFY(!finished.isEmpty() || finished.wait(10000));
+    QVERIFY(!finished.first().at(0).toBool());
+    QVERIFY(finished.first().at(1).toString().contains("list nesting exceeds the wrapping limit"));
+    QCOMPARE(readBytes(target), QByteArray("previous"));
+    QVERIFY(QDir(directory.path()).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+}
+
+void TextWrapTests::listNegativeControl()
+{
+    for (const QString& tool : {"pandoc", "xelatex", "pdftotext"}) {
+        if (QStandardPaths::findExecutable(tool).isEmpty()) { QSKIP(qPrintable(tool + " unavailable")); }
+    }
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_WRAP_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("list-before.pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto baseline = runTool("pandoc", {"--from=gfm", "--standalone", "--pdf-engine=xelatex",
+        "--variable=mainfont:DejaVu Serif", "--variable=monofont:DejaVu Sans Mono",
+        "--variable=geometry:paperwidth=210mm,paperheight=297mm,left=25mm,right=25mm,top=25mm,bottom=25mm",
+        "--output=" + target}, readBytes(QStringLiteral(MDGUI_FIXTURE_DIR) + "/pdf-list-wrap.md"));
+    QVERIFY2(baseline.code == 0, baseline.error.constData());
+    const auto bbox = runTool("pdftotext", {"-bbox", target, "-"});
+    QCOMPARE(bbox.code, 0);
+    const auto extracted = words(bbox.output);
+    QVERIFY(!extracted.isEmpty());
+    QVERIFY(std::any_of(extracted.cbegin(), extracted.cend(), [](const Word& word) {
+        return word.box.right() > (210 - 25) * 72 / 25.4 + 10;
+    }));
+}
+
+void TextWrapTests::realListPdf_data()
+{
+    QTest::addColumn<int>("profile");
+    QTest::newRow("a4-default") << 0;
+    QTest::newRow("a5-12pt-prose-profile") << 1;
+    QTest::newRow("a4-sans11") << 2;
+    QTest::newRow("long-item-across-pages") << 3;
+}
+
+void TextWrapTests::realListPdf()
+{
+    for (const QString& tool : {"pandoc", "xelatex", "pdftotext"}) {
+        if (QStandardPaths::findExecutable(tool).isEmpty()) { QSKIP(qPrintable(tool + " unavailable")); }
+    }
+    QFETCH(int, profile);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_WRAP_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(QStringLiteral("list-%1.pdf").arg(profile));
+    ExportOptions options;
+    if (profile == 1) {
+        options.page.paper = PageOptions::Paper::A5;
+        options.page.leftMm = options.page.rightMm = 15;
+        options.pdfText.size = PdfTextOptions::Size::Pt12;
+        options.paragraph.enabled = true;
+        options.paragraph.alignment = ParagraphOptions::Alignment::Right;
+        options.paragraph.firstLineMm = 20;
+        options.paragraph.beforePt = 10;
+        options.paragraph.afterPt = 12;
+        options.paragraph.lineSpacing = 2.5;
+    } else if (profile == 2) {
+        options.pdfFont = "DejaVu Sans";
+        options.pdfText.size = PdfTextOptions::Size::Pt11;
+    }
+    QByteArray source = readBytes(QStringLiteral(MDGUI_FIXTURE_DIR) + "/pdf-list-wrap.md");
+    QVERIFY(!source.isEmpty());
+    if (profile == 3) {
+        source += "\n## Long item\n\n1. ДлинныйПункт ";
+        for (int index = 0; index < 200; ++index) {
+            source += QStringLiteral("Проверка состояния сохраняет порядок уведомлений и представление документа. ").toUtf8();
+        }
+        source += QStringLiteral("ДлинныйКонец\n").toUtf8();
+    }
+    ExportService service(nullptr, {}, QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QString error;
+    QVERIFY2(service.start(QString::fromUtf8(source), {}, target, ExportService::Format::Pdf,
+                           options, &error), qPrintable(error));
+    QVERIFY(!finished.isEmpty() || finished.wait(60000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    const auto bbox = runTool("pdftotext", {"-bbox", target, "-"});
+    QCOMPARE(bbox.code, 0);
+    const auto extracted = words(bbox.output);
+    QVERIFY(extracted.size() > 100);
+    const qreal left = options.page.leftMm * 72 / 25.4;
+    const qreal right = (options.page.sizeMm().width() - options.page.rightMm) * 72 / 25.4;
+    const qreal bottom = (options.page.sizeMm().height() - options.page.bottomMm) * 72 / 25.4;
+    QString all, joined;
+    QMap<QString, Word> anchors;
+    for (qsizetype index = 0; index < extracted.size(); ++index) {
+        const auto& word = extracted[index];
+        if (word.box.top() >= bottom) { continue; } // Page-number footers, not list text.
+        const qreal tolerance = !word.text.isEmpty() && word.text.back().isPunct() ? 3 : 1;
+        QVERIFY2(word.box.left() >= left - tolerance && word.box.right() <= right + tolerance,
+                 qPrintable(QStringLiteral("%1 [%2, %3], page [%4, %5]")
+                     .arg(word.text).arg(word.box.left()).arg(word.box.right()).arg(left).arg(right)));
+        all += word.text;
+        QString text = word.text;
+        if (text.endsWith('-') && index + 1 < extracted.size()
+            && (extracted[index + 1].page != word.page
+                || extracted[index + 1].box.top() > word.box.top() + 2)) {
+            text.chop(1); // Only the native writer's discretionary line-end hyphen.
+        }
+        joined += text;
+        anchors.insert(word.text, word);
+    }
+    const auto parsed = runTool("pandoc", {"--from=gfm", "--to=json"}, source);
+    QCOMPARE(parsed.code, 0);
+    const auto expected = paragraphs(QJsonDocument::fromJson(parsed.output).object().value("blocks"));
+    QVERIFY(expected.size() >= 9);
+    for (const auto& paragraph : expected) {
+        QVERIFY2(compact(all).contains(compact(paragraph)) || compact(joined).contains(compact(paragraph)),
+                 qPrintable(paragraph));
+    }
+    for (const QString& marker : {"ПервыйПункт", "ВложенныйПункт", "СвободныйПункт",
+                                  "ПродолжениеПункта", "7.", "8.", "9."}) {
+        QVERIFY2(anchors.contains(marker), qPrintable(marker));
+    }
+    const auto first = anchors.value("ПервыйПункт");
+    QVERIFY(first.box.left() > left + 15);
+    QVERIFY(anchors.value("ВложенныйПункт").box.left() > first.box.left() + 15);
+    QVERIFY(qAbs(anchors.value("СвободныйПункт").box.left()
+                 - anchors.value("ПродолжениеПункта").box.left()) < 1);
+    QVERIFY(qAbs(anchors.value("7.").box.left() - anchors.value("9.").box.left()) < 1);
+    const int size = profile == 1 ? 12 : profile == 2 ? 11 : 10;
+    QVERIFY(qAbs(first.box.height() - size) < 0.3);
+    qreal nextLine = bottom;
+    for (const auto& word : extracted) {
+        if (word.page == first.page && word.box.top() > first.box.top() + 5) {
+            nextLine = qMin(nextLine, word.box.top());
+        }
+    }
+    const qreal lineStep = nextLine - first.box.top();
+    QVERIFY2(lineStep > size * 1.1 && lineStep < size * 1.4,
+             "List text must not inherit the prose profile's 2.5 line spacing");
+    if (profile == 3) {
+        QVERIFY(anchors.contains("ДлинныйПункт") && anchors.contains("ДлинныйКонец"));
+        QVERIFY(anchors.value("ДлинныйКонец").page >= anchors.value("ДлинныйПункт").page + 2);
+    }
 }
 
 QTEST_MAIN(TextWrapTests)

@@ -305,7 +305,7 @@ if(BUILD_TESTING)
     add_dependencies(mdgui_text_wrap_tests mdgui_fake_converter)
     add_test(NAME mdgui_text_wrap_tests COMMAND mdgui_text_wrap_tests)
     set_tests_properties(mdgui_text_wrap_tests PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240 RUN_SERIAL TRUE)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 360 RUN_SERIAL TRUE)
     add_executable(mdgui_export_tests tests/unit/export_tests.cpp)
     target_link_libraries(mdgui_export_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_export_tests PRIVATE

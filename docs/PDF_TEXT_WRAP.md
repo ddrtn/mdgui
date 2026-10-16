@@ -22,9 +22,27 @@ the application. With an enabled profile, the existing validated numeric
 settings are applied inside the same local group. User text remains in original
 AST nodes escaped by Pandoc, never interpolated into raw TeX.
 
-Headings, lists, quotes, tables, code blocks, image paragraphs and exact generated
+Headings, quotes, tables, code blocks, image paragraphs and exact generated
 diagram captions are excluded. Other export formats and Typst do not receive
 the filter. Table wrapping uses the separate [table filter](PDF_TABLES.md).
+
+## Lists (FT-JAVA-09)
+
+Top-level bullet/ordered lists and their directly nested lists receive the same
+local emergency stretch, without inheriting the optional prose profile.
+Only text directly in an item is wrapped, using fixed raw inline boundaries:
+`\begingroup\setlength{\emergencystretch}{\linewidth}` and `\par\endgroup`.
+The paragraph ends before the group closes, retaining the current list width.
+No item is boxed, renumbered or converted between `Plain` and `Para`, so the
+writer retains tight/loose spacing and indentation. See the
+[Pandoc Lua block API](https://pandoc.org/lua-filters.html#type-block).
+
+The traversal does not enter quotes, tables or other containers, even when they
+contain lists. Code blocks and image-containing paragraphs remain unchanged.
+Exact generated image/caption pairs are excluded in both `Plain` and `Para`;
+missing or changed captions fail the export rather than losing figure grouping.
+Recursion is bounded at 32 list levels. This is a processing limit, not a promise
+that the selected TeX document class supports that many nested lists.
 
 ## Limits and verification
 
@@ -41,3 +59,9 @@ four alignments without shrinking glyphs. Coordinate checks allow small optical
 punctuation protrusion from microtype, not entire overflowing words. Set
 `MDGUI_WRAP_ARTIFACTS` to a new existing directory to retain the PDFs. Inspect the
 current lecture separately, including all normal paragraphs and code lines.
+List regressions additionally compare complete ASTs with a disabled/enabled
+prose profile, check captions and the recursion boundary, and reproduce overflow
+without the filter. Real PDFs check numbering, nesting, font size, line spacing,
+continuation indentation and a single long item spanning multiple pages.
+Failure at the recursion limit preserves an existing PDF and cleans temporary
+job files. The depth boundary is a filter test, not a TeX typesetting guarantee.
