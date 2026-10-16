@@ -295,6 +295,17 @@ if(BUILD_TESTING)
     add_test(NAME mdgui_table_tests COMMAND mdgui_table_tests)
     set_tests_properties(mdgui_table_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    add_executable(mdgui_text_wrap_tests tests/unit/text_wrap_tests.cpp)
+    target_link_libraries(mdgui_text_wrap_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_text_wrap_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        MDGUI_WRAP_FILTER="${CMAKE_CURRENT_SOURCE_DIR}/assets/export/latex_paragraphs.lua"
+        MDGUI_AST_INSPECTOR="${CMAKE_CURRENT_SOURCE_DIR}/tests/helpers/table_ast.lua"
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
+    add_dependencies(mdgui_text_wrap_tests mdgui_fake_converter)
+    add_test(NAME mdgui_text_wrap_tests COMMAND mdgui_text_wrap_tests)
+    set_tests_properties(mdgui_text_wrap_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 240 RUN_SERIAL TRUE)
     add_executable(mdgui_export_tests tests/unit/export_tests.cpp)
     target_link_libraries(mdgui_export_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_export_tests PRIVATE

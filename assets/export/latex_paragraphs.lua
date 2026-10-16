@@ -12,19 +12,20 @@ local function readLimited(name, limit)
   return bytes
 end
 local settings = readLimited('paragraph-style.tsv', 256)
+local styled = settings ~= 'disabled\n'
 local alignment, indent, before, after, spacing = settings:match(
   '^(%a+)\t(%d+%.%d+)\t(%d+%.%d+)\t(%d+%.%d+)\t(%d+%.%d+)\n$')
 local commands = {
   left = '\\raggedright', center = '\\centering', right = '\\raggedleft',
   justify = '\\leftskip=0pt\\rightskip=0pt\\parfillskip=0pt plus 1fil'
 }
-assert(commands[alignment], 'Invalid MDGUI paragraph alignment')
+assert(not styled or commands[alignment], 'Invalid MDGUI paragraph alignment')
 local function bounded(value, minimum, maximum)
   local number = tonumber(value)
   return number and number >= minimum and number <= maximum
 end
-assert(bounded(indent, 0, 30) and bounded(before, 0, 72)
-  and bounded(after, 0, 72) and bounded(spacing, 1, 3), 'Invalid MDGUI paragraph numbers')
+assert(not styled or (bounded(indent, 0, 30) and bounded(before, 0, 72)
+  and bounded(after, 0, 72) and bounded(spacing, 1, 3)), 'Invalid MDGUI paragraph numbers')
 local expected, count = {}, 0
 for line in readLimited('diagram-figures.tsv', 1024 * 1024):gmatch('[^\n]+') do
   local url, caption = line:match('^([^\t]+)\t([^\t]+)$')
@@ -52,15 +53,26 @@ function Pandoc(document)
       if not hasImage and not skipCaption[index] then
         -- Not a minipage/vbox: long paragraphs may flow across physical pages.
         -- Explicit horizontal space also works immediately after a heading.
-        blocks:insert(pandoc.RawBlock('latex', '\\par\\begingroup\n' .. commands[alignment]
-          .. '\n\\setlength{\\parindent}{0pt}\\setlength{\\parskip}{0pt}\n'
-          .. '\\linespread{' .. spacing .. '}\\selectfont\n'
-          .. '\\vspace{' .. before .. 'pt}'))
+        -- TeX's last line-breaking pass may stretch spaces instead of letting
+        -- an ordinary word escape the margin. Keep earlier passes unchanged;
+        -- do not guess a document language or insert arbitrary word hyphens.
+        local prefix = '\\par\\begingroup\n\\setlength{\\emergencystretch}{\\linewidth}'
+        local suffix = '\\par\\endgroup'
+        if styled then
+          prefix = prefix .. '\n' .. commands[alignment]
+            .. '\n\\setlength{\\parindent}{0pt}\\setlength{\\parskip}{0pt}\n'
+            .. '\\linespread{' .. spacing .. '}\\selectfont\n'
+            .. '\\vspace{' .. before .. 'pt}'
+          suffix = '\\par\\vspace{' .. after .. 'pt}\\endgroup'
+        end
+        blocks:insert(pandoc.RawBlock('latex', prefix))
         -- An inline prefix cannot be separated from the text by the writer's
         -- blank lines between RawBlock and Para nodes.
-        block.content:insert(1, pandoc.RawInline('latex', '\\noindent\\hspace*{' .. indent .. 'mm}'))
+        if styled then
+          block.content:insert(1, pandoc.RawInline('latex', '\\noindent\\hspace*{' .. indent .. 'mm}'))
+        end
         blocks:insert(block)
-        blocks:insert(pandoc.RawBlock('latex', '\\par\\vspace{' .. after .. 'pt}\\endgroup'))
+        blocks:insert(pandoc.RawBlock('latex', suffix))
       else
         blocks:insert(block)
       end

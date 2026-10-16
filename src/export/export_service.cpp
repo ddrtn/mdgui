@@ -383,7 +383,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         arguments.append(QStringLiteral("--lua-filter=") + path);
     }
-    if (latexParagraphs && options.paragraph.enabled) {
+    if (latexParagraphs) {
         const QString settingsPath = m_temporary->filePath(QStringLiteral("paragraph-style.tsv"));
         const QString filterPath = m_temporary->filePath(QStringLiteral("latex_paragraphs.lua"));
         QFile resource(QStringLiteral(":/export/latex_paragraphs.lua"));
@@ -395,7 +395,8 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             m_temporary.reset();
             return false;
         }
-        const QByteArray settings = LatexStyles::paragraphSettings(options.paragraph);
+        const QByteArray settings = options.paragraph.enabled
+            ? LatexStyles::paragraphSettings(options.paragraph) : QByteArray("disabled\n");
         const QByteArray script = resource.readAll();
         if (settingsFile.write(settings) != settings.size() || !settingsFile.commit()
             || filterFile.write(script) != script.size() || !filterFile.commit()) {
