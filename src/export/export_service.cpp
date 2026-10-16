@@ -366,6 +366,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
                 .arg(page.topMm, 0, 'f', 1).arg(page.bottomMm, 0, 'f', 1));
         }
     }
+    if (latexParagraphs) {
+        const QString path = m_temporary->filePath(QStringLiteral("latex_tables.lua"));
+        QFile resource(QStringLiteral(":/export/latex_tables.lua"));
+        QSaveFile file(path);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление PDF-таблиц."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать оформление PDF-таблиц."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + path);
+    }
     if (latexParagraphs && options.paragraph.enabled) {
         const QString settingsPath = m_temporary->filePath(QStringLiteral("paragraph-style.tsv"));
         const QString filterPath = m_temporary->filePath(QStringLiteral("latex_paragraphs.lua"));

@@ -284,6 +284,17 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
     add_dependencies(mdgui_math_tests mdgui_fake_converter)
     target_link_libraries(mdgui_fake_converter PRIVATE Qt6::Core)
+    add_executable(mdgui_table_tests tests/unit/table_tests.cpp)
+    target_link_libraries(mdgui_table_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_table_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        MDGUI_TABLE_FILTER="${CMAKE_CURRENT_SOURCE_DIR}/assets/export/latex_tables.lua"
+        MDGUI_TABLE_INSPECTOR="${CMAKE_CURRENT_SOURCE_DIR}/tests/helpers/table_ast.lua"
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>")
+    add_dependencies(mdgui_table_tests mdgui_fake_converter)
+    add_test(NAME mdgui_table_tests COMMAND mdgui_table_tests)
+    set_tests_properties(mdgui_table_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
     add_executable(mdgui_export_tests tests/unit/export_tests.cpp)
     target_link_libraries(mdgui_export_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_export_tests PRIVATE
