@@ -4,7 +4,9 @@
 #include "preview/mermaid_renderer.h"
 
 #include <QApplication>
+#include <QDateTime>
 #include <QDirIterator>
+#include <QElapsedTimer>
 #include <QEventLoop>
 #include <QFile>
 #include <QFileInfo>
@@ -38,20 +40,79 @@ int main(int argc, char* argv[])
         exportOptions.page.landscape = true;
     }
     const bool singleFile = QFileInfo(root).isFile();
-    if ((!singleFile && !QFileInfo(root).isDir()) || MermaidRenderer::findProgram().isEmpty()) {
-        std::fputs("Corpus directory or native Mermaid renderer unavailable\n", stderr);
+    const bool validInput = singleFile || QFileInfo(root).isDir();
+    // Reserve a fresh report, including when FILE and REPORT name the same file.
+    // Corpus inputs and reports from previous checks must never be overwritten.
+    QFile reservation(app.arguments().at(2));
+    if (QFileInfo(reservation).isSymLink()
+        || !reservation.open(QIODevice::WriteOnly | QIODevice::NewOnly)) {
+        std::fputs("Report must be a new writable file; existing reports are preserved\n", stderr);
         return 2;
     }
+    reservation.close();
     QJsonArray report;
+    QJsonObject stage;
+    QString fatalError;
+    const QString startedAt = QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs);
+    QElapsedTimer elapsed;
+    elapsed.start();
     int files = 0;
     int diagrams = 0;
     int failures = 0;
     const auto saveReport = [&](bool complete) {
+        const QFileInfo destination(app.arguments().at(2));
+        if (destination.isSymLink() || !destination.isFile()) {
+            std::fputs("Could not save report: destination is no longer a regular file\n", stderr);
+            std::fflush(stderr);
+            return false;
+        }
         const QByteArray bytes = QJsonDocument(QJsonObject{{"files", files}, {"diagrams", diagrams},
-            {"failures", failures}, {"complete", complete}, {"checks", report}}).toJson();
+            {"failures", failures}, {"complete", complete}, {"checks", report},
+            {"pid", QCoreApplication::applicationPid()}, {"startedAt", startedAt},
+            {"updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
+            {"elapsedMs", elapsed.elapsed()}, {"stage", stage}, {"fatalError", fatalError}}).toJson();
         QSaveFile output(app.arguments().at(2));
-        return output.open(QIODevice::WriteOnly) && output.write(bytes) == bytes.size() && output.commit();
+        const bool saved = output.open(QIODevice::WriteOnly)
+            && output.write(bytes) == bytes.size() && output.commit();
+        if (!saved) {
+            std::fprintf(stderr, "Could not save report: %s\n", qPrintable(output.errorString()));
+            std::fflush(stderr);
+        }
+        return saved;
     };
+    const auto checkpoint = [&](QJsonObject next) {
+        stage = std::move(next);
+        stage.insert("status", "running");
+        const QByteArray description = QJsonDocument(stage).toJson(QJsonDocument::Compact);
+        std::fprintf(stderr, "[%lld ms] %s\n", static_cast<long long>(elapsed.elapsed()),
+                     description.constData());
+        std::fflush(stderr);
+        return saveReport(false);
+    };
+    const auto finishStage = [&] {
+        stage.insert("status", "finished");
+        return saveReport(false);
+    };
+    const auto abort = [&](const QString& error) {
+        ++failures;
+        fatalError = error;
+        stage.insert("status", "failed");
+        std::fprintf(stderr, "%s\n", qPrintable(error));
+        std::fflush(stderr);
+        saveReport(false);
+        return 2;
+    };
+    if (!checkpoint({{"name", "input"}, {"file", root}})) {
+        return 2;
+    }
+    if (!validInput) {
+        return abort(QStringLiteral("Corpus file or directory unavailable"));
+    }
+    const QString mermaidProgram = MermaidRenderer::findProgram();
+    const QFileInfo rendererInfo(mermaidProgram);
+    if (!rendererInfo.isFile() || !rendererInfo.isExecutable()) {
+        return abort(QStringLiteral("Native Mermaid renderer unavailable"));
+    }
     MermaidRenderer renderer;
     QStringList paths;
     if (singleFile) {
@@ -64,13 +125,24 @@ int main(int argc, char* argv[])
         }
     }
     for (const QString& path : paths) {
+        if (!checkpoint({{"name", "read"}, {"file", path}})) {
+            return 2;
+        }
         QFile file(path);
         if (!file.open(QIODevice::ReadOnly)) {
             ++failures;
+            report.append(QJsonObject{{"file", path}, {"read", false}, {"error", file.errorString()}});
+            if (!finishStage()) {
+                return 2;
+            }
             continue;
         }
         ++files;
-        const QString source = QString::fromUtf8(file.readAll());
+        const QByteArray bytes = file.readAll();
+        if (file.error() != QFileDevice::NoError) {
+            return abort(QStringLiteral("Could not read %1: %2").arg(path, file.errorString()));
+        }
+        const QString source = QString::fromUtf8(bytes);
         int index = 0;
         for (const auto& block : MarkdownFences::parse(source)) {
             if (block.language.compare(QStringLiteral("mermaid"), Qt::CaseInsensitive) != 0) {
@@ -80,12 +152,18 @@ int main(int argc, char* argv[])
             ++diagrams;
             QJsonObject row{{"file", path}, {"block", index},
                 {"type", block.source.trimmed().section(QLatin1Char('\n'), 0, 0)}};
+            const qsizetype rowIndex = report.size();
+            report.append(row);
             for (bool dark : {false, true}) {
+                if (!checkpoint({{"name", "diagram-preview"}, {"file", path},
+                                 {"block", index}, {"dark", dark}})) {
+                    return 2;
+                }
                 PreviewRequest request;
                 request.width = 800;
                 request.font = QApplication::font();
                 request.dark = dark;
-                request.mermaidProgram = MermaidRenderer::findProgram();
+                request.mermaidProgram = mermaidProgram;
                 request.source = QStringLiteral("```mermaid\n") + block.source + QStringLiteral("```\n");
                 const auto document = preparePreview(request, [] { return false; }, &renderer);
                 bool image = false;
@@ -101,8 +179,13 @@ int main(int argc, char* argv[])
                 if (!image) {
                     ++failures;
                 }
+                report.replace(rowIndex, row);
                 const QString artifacts = qEnvironmentVariable("MDGUI_CORPUS_ARTIFACTS");
                 if (image && !artifacts.isEmpty()) {
+                    if (!checkpoint({{"name", "diagram-artifacts"}, {"file", path},
+                                     {"block", index}, {"dark", dark}})) {
+                        return 2;
+                    }
                     const auto diagram = renderer.render(block.source, request.mermaidProgram,
                                                           dark, [] { return false; });
                     const QString name = QFileInfo(path).completeBaseName()
@@ -134,10 +217,10 @@ int main(int argc, char* argv[])
                         ++failures;
                     }
                 }
-            }
-            report.append(row);
-            if (!saveReport(false)) {
-                return 2;
+                report.replace(rowIndex, row);
+                if (!finishStage()) {
+                    return 2;
+                }
             }
         }
         // Exercise the five selected documents using temporary snapshots only.
@@ -149,11 +232,14 @@ int main(int argc, char* argv[])
             continue;
         }
         for (bool dark : {false, true}) {
+            if (!checkpoint({{"name", "full-preview"}, {"file", path}, {"dark", dark}})) {
+                return 2;
+            }
             PreviewRequest request;
             request.width = 800;
             request.font = QApplication::font();
             request.dark = dark;
-            request.mermaidProgram = MermaidRenderer::findProgram();
+            request.mermaidProgram = mermaidProgram;
             request.source = source;
             const auto document = preparePreview(request, [] { return false; }, &renderer);
             int images = 0;
@@ -170,39 +256,75 @@ int main(int argc, char* argv[])
             if (!success) {
                 ++failures;
             }
-            if (!saveReport(false)) {
+            if (!finishStage()) {
                 return 2;
             }
         }
         if (!selected) {
             continue;
         }
+        if (!checkpoint({{"name", "snapshot"}, {"file", path}})) {
+            return 2;
+        }
         QTemporaryDir temporary;
         QSaveFile snapshot(temporary.filePath(QStringLiteral("source.md")));
         const QByteArray snapshotBytes = source.toUtf8();
         if (!snapshot.open(QIODevice::WriteOnly) || snapshot.write(snapshotBytes) != snapshotBytes.size()
             || !snapshot.commit()) {
-            return 2;
+            return abort(QStringLiteral("Could not create temporary source snapshot"));
         }
         for (auto format : {ExportService::Format::Pdf, ExportService::Format::Odt,
                             ExportService::Format::Html, ExportService::Format::Epub,
                             ExportService::Format::Fb2}) {
+            if (!checkpoint({{"name", "export"}, {"file", path},
+                             {"format", ExportService::extension(format)}})) {
+                return 2;
+            }
             ExportService service;
             QEventLoop loop;
             QTimer timeout;
             timeout.setSingleShot(true);
             bool success = false;
+            bool finished = false;
+            bool timedOut = false;
+            bool reportWritable = true;
             QString message;
             QObject::connect(&service, &ExportService::finished, &loop,
-                [&](bool ok, const QString& text) { success = ok; message = text; loop.quit(); });
-            QObject::connect(&timeout, &QTimer::timeout, &loop, [&] { service.cancel(); });
+                [&](bool ok, const QString& text) {
+                    finished = true;
+                    success = ok;
+                    message = text;
+                    loop.quit();
+                });
+            QObject::connect(&service, &ExportService::progress, &loop, [&](const QString& detail) {
+                QJsonObject next = stage;
+                next.insert("detail", detail);
+                reportWritable = reportWritable && checkpoint(next);
+                if (!reportWritable) {
+                    service.cancel();
+                }
+            });
+            QObject::connect(&timeout, &QTimer::timeout, &loop, [&] {
+                timedOut = true;
+                stage.insert("timedOut", true);
+                reportWritable = reportWritable && saveReport(false);
+                std::fputs("Export deadline exceeded (120000 ms); cancelling\n", stderr);
+                std::fflush(stderr);
+                service.cancel();
+            });
             const QString target = temporary.filePath("result." + ExportService::extension(format));
             if (service.start(source, snapshot.fileName(), target, format, exportOptions, &message)) {
                 timeout.start(120000);
-                loop.exec();
+                if (!finished) {
+                    loop.exec();
+                }
+            }
+            timeout.stop();
+            if (!reportWritable) {
+                return 2;
             }
             report.append(QJsonObject{{"file", path}, {"export", ExportService::extension(format)},
-                                      {"success", success}, {"message", message},
+                                      {"success", success}, {"message", message}, {"timedOut", timedOut},
                                       {"warnings", QJsonArray::fromStringList(service.warnings())}});
             const QString artifacts = qEnvironmentVariable("MDGUI_CORPUS_ARTIFACTS");
             if (success && !artifacts.isEmpty()) {
@@ -216,11 +338,12 @@ int main(int argc, char* argv[])
             if (!success) {
                 ++failures;
             }
-            if (!saveReport(false)) {
+            if (!finishStage()) {
                 return 2;
             }
         }
     }
+    stage = QJsonObject{{"name", "complete"}, {"status", "finished"}};
     if (!saveReport(true)) {
         return 2;
     }

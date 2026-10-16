@@ -296,6 +296,14 @@ if(BUILD_TESTING)
     target_compile_definitions(mdgui_fake_mermaid PRIVATE
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(mdgui_fake_mermaid PRIVATE Qt6::Core)
+    add_executable(mdgui_corpus_check_tests tests/integration/corpus_check_tests.cpp)
+    target_link_libraries(mdgui_corpus_check_tests PRIVATE Qt6::Core Qt6::Test)
+    target_compile_definitions(mdgui_corpus_check_tests PRIVATE
+        MDGUI_CORPUS_CHECK="$<TARGET_FILE:mdgui_corpus_check>"
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_corpus_check_tests mdgui_corpus_check mdgui_fake_mermaid)
+    add_test(NAME mdgui_corpus_check_tests COMMAND mdgui_corpus_check_tests)
+    set_tests_properties(mdgui_corpus_check_tests PROPERTIES TIMEOUT 90 RUN_SERIAL TRUE)
     target_compile_definitions(mdgui_preview_tests PRIVATE
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
