@@ -14,6 +14,21 @@ local header = [=[\usepackage{fvextra}[2022/11/30]
 \@ifpackagelater{fvextra}{2022/11/30}{}{%
 \PackageError{mdgui}{fvextra 1.5 or newer required}{Install a recent fvextra package.}%
 \csname @@end\endcsname}
+% This documented hook surrounds the complete physical source line, including
+% all visual wraps. Keep the original formatting and use the measured box once.
+\@ifundefined{FancyVerbFormatLine}{%
+\PackageError{mdgui}{MDGUI code line guard unavailable}{The formatting hook is unavailable.}%
+\csname @@end\endcsname}{%
+\newsavebox{\MDGUICodeLineBox}
+\let\MDGUICodeFormatLine\FancyVerbFormatLine
+\renewcommand{\FancyVerbFormatLine}[1]{%
+\sbox{\MDGUICodeLineBox}{\MDGUICodeFormatLine{#1}}%
+\ifdim\dimexpr\ht\MDGUICodeLineBox+\dp\MDGUICodeLineBox\relax>\textheight
+\PackageError{mdgui}{MDGUI code line exceeds page height}%
+{Split the source line or select a larger page. The font was not reduced.}%
+\csname @@end\endcsname
+\fi
+\usebox{\MDGUICodeLineBox}}}
 \makeatother
 ]=]
   .. '\\DefineVerbatimEnvironment{Highlighting}{Verbatim}{commandchars=\\\\\\{\\},'

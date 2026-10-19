@@ -36,6 +36,24 @@ follows the [fvextra documentation](https://mirrors.ctan.org/macros/latex/contri
 HTML, ODT, EPUB, FB2 and Typst do not receive this filter. Diagram replacement
 and the separate paragraph/table filters keep their existing responsibilities.
 
+## Oversized physical lines
+
+fvextra cannot split one physical source line between pages: all its visual
+wraps form a single box. A successful unchecked conversion can therefore clip
+the end of a long line, even though a block of many short lines spans pages.
+
+The documented `\FancyVerbFormatLine` hook now measures the complete formatted
+line once, including its wraps, and reuses that same box. Its height **plus
+depth** must not exceed the current `\textheight`. Equality is allowed; there is
+no character-count budget, paper-size guess or font-size reduction. An absent
+formatting hook fails closed rather than silently disabling the check.
+
+An oversized line fails before publishing a PDF. The GUI explains in Russian
+that the user may split the physical line manually or enlarge the printable
+area, and retains the original converter diagnostic. Markdown and an existing
+destination are not rewritten; temporary job files are cleaned up. The filter
+does not split a source line automatically or add new code syntax.
+
 ## Verification and limits
 
 `mdgui_code_wrap_tests` compares complete ASTs and existing metadata, format
@@ -49,6 +67,14 @@ equal to the base text size. An intentionally old package verifies failure
 without overwriting the destination. Set `MDGUI_CODE_ARTIFACTS` to a fresh existing
 directory to retain before/after PDFs.
 
+`mdgui_code_limit_tests` additionally demonstrates silent truncation with only
+the guard disabled, tests sufficient/insufficient printable areas, font size,
+orientation, plain/highlighted/nested code, destination preservation and cleanup.
+Trusted synthetic boxes test height plus depth at exactly the limit and one
+scaled point (1/65536 pt) on either side. A simulated package without the public
+hook verifies fail-closed behavior. Set `MDGUI_CODE_LIMIT_ARTIFACTS` to a fresh
+existing directory to retain its PDFs and generated Markdown examples.
+
 PDF extraction may introduce whitespace at visual wraps; the Markdown remains
 the authoritative source for exact whitespace and physical lines. Text checks
 allow Unicode NFC canonical equivalence for combining accents; copying from a
@@ -56,7 +82,7 @@ PDF is not a byte-exact source transport. Original code points remain in the
 Markdown. A tested combining accent does not establish support for every
 emoji/grapheme cluster.
 fvextra can split a block between source lines, but all visual fragments of a
-single source line must fit on one page. Extremely long individual lines need
-another rendering strategy; a multi-page block test does not cover that case.
+single source line must fit on one page. Such oversized lines are now rejected,
+not rendered across pages. A multi-page block test does not cover that case.
 Extreme indentation, containers narrower than one glyph and arbitrary TeX
 templates require separate cases; no font-size reduction is used as a fallback.

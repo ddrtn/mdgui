@@ -733,7 +733,14 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
         killProcessGroup(forceStopSignal);
         complete(false, tr("Экспорт отменён."));
     } else if (status != QProcess::NormalExit || exitCode != 0) {
-        complete(false, tr("Ошибка конвертера (%1):\n%2").arg(exitCode).arg(QString::fromUtf8(m_log)));
+        QString message = tr("Ошибка конвертера (%1):\n%2")
+            .arg(exitCode).arg(QString::fromUtf8(m_log));
+        if (m_log.contains("! Package mdgui Error: MDGUI code line exceeds page height.")) {
+            message = tr("PDF: одна строка кода после переноса превышает высоту области печати. "
+                         "Разбейте эту строку вручную или увеличьте область печати. "
+                         "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
+        }
+        complete(false, message);
     } else if (m_isOdt) {
         int spans = -1;
         if (m_odtText.enabled) {
