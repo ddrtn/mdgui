@@ -367,6 +367,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
     }
     if (latexParagraphs) {
+        const QString path = m_temporary->filePath(QStringLiteral("latex_code.lua"));
+        QFile resource(QStringLiteral(":/export/latex_code.lua"));
+        QSaveFile file(path);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить перенос строк PDF-кода."));
+            m_temporary.reset();
+            return false;
+        }
+        const QByteArray script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать настройки переноса PDF-кода."));
+            m_temporary.reset();
+            return false;
+        }
+        arguments.append(QStringLiteral("--lua-filter=") + path);
+    }
+    if (latexParagraphs) {
         const QString path = m_temporary->filePath(QStringLiteral("latex_tables.lua"));
         QFile resource(QStringLiteral(":/export/latex_tables.lua"));
         QSaveFile file(path);
