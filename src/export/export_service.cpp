@@ -743,6 +743,10 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
             message = tr("PDF: область кода слишком узкая для отступа продолжения и одного символа. "
                          "Увеличьте область печати или уменьшите вложенность списка/цитаты. "
                          "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
+        } else if (m_log.contains("! Missing character:")) {
+            message = tr("PDF: выбранный шрифт не содержит один из символов кода. "
+                         "Выберите моноширинный шрифт с нужными символами. "
+                         "Исходник не изменён; прежний результат не заменён.\n\n%1").arg(message);
         }
         complete(false, message);
     } else if (m_isOdt) {

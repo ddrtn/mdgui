@@ -9,12 +9,22 @@ local options = 'breaklines,breakanywhere,breaknonspaceingroup,'
   -- Code spaces are cells, not stretchable/shrinkable prose glue. In particular
   -- TeX must not compress leading spaces to squeeze one more glyph on a line.
   .. 'formatcom={\\spaceskip=\\fontdimen2\\font\\relax\\xspaceskip=0pt\\relax'
-  .. '\\MDGUICodeCheckWidth}'
+  .. '\\MDGUICodeCheckWidth\\MDGUICodeCheckGlyphs}'
 local header = [=[\usepackage{fvextra}[2022/11/30]
 \makeatletter
 \@ifpackagelater{fvextra}{2022/11/30}{}{%
 \PackageError{mdgui}{fvextra 1.5 or newer required}{Install a recent fvextra package.}%
 \csname @@end\endcsname}
+% XeTeX in TeX Live 2021 supports fatal missing-glyph diagnostics. Do not
+% silently fall back to warnings on an older engine with a newer fvextra.
+\ifnum\XeTeXversion=0
+\ifnum\strcmp{\XeTeXrevision}{.999993}<0
+\PackageError{mdgui}{XeTeX 0.999993 or newer required}%
+{Use a recent XeTeX engine for strict missing-character diagnostics.}%
+\csname @@end\endcsname
+\fi\fi
+% Local to each code environment, including its unwrapped measurement pass.
+\newcommand{\MDGUICodeCheckGlyphs}{\tracinglostchars=3\relax}
 % formatcom runs after font setup and container margins. Reserve the fixed
 % continuation indent plus one actual mono cell, not a guessed character count.
 \newcommand{\MDGUICodeCheckWidth}{%

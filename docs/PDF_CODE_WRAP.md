@@ -6,7 +6,8 @@ Pandoc's verbatim code environments.
 
 The embedded `latex_code.lua` filter adds a trusted header only when the source
 AST contains a `CodeBlock`. It requires **fvextra 1.5 or newer** (2022-11-30),
-including its `breaknonspaceingroup` support. No additional dependency is needed
+including its `breaknonspaceingroup` support, and **XeTeX 0.999993 or newer**
+for strict missing-glyph errors. No additional dependency is needed
 for a document containing only prose and inline code. The package is part of
 TeX distributions, not bundled with MDGUI; a missing or older version fails the
 export without replacing an existing result.
@@ -86,6 +87,44 @@ page bounds and unchanged Markdown, not reconstruction of all leading spaces
 from PDF. An excessively tall physical line is still subject to the height guard.
 
 ## Verification and limits
+
+### Missing code glyphs
+
+XeTeX can finish successfully while omitting code characters absent from the
+selected font. Missing components in an emoji/ZWJ, flag, modifier or keycap
+sequence are not a successful rendering. The local `formatcom` hook now sets
+`\tracinglostchars=3`, making a missing glyph an error before PDF publication.
+The setting applies to both plain and highlighted code, including measurement
+passes, and is restored when the environment ends. It does not change prose,
+inline code, other export formats or the Markdown source.
+
+Code exports now require **XeTeX 0.999993 or newer** (TeX Live 2021 baseline),
+in addition to fvextra. Older engines fail closed instead of potentially
+interpreting the strict setting as an ordinary warning. The documented behavior
+is described in the [XeTeX reference](https://ctan.math.washington.edu/tex-archive/info/xetexref/xetex-reference.pdf)
+and the [TeX Live release history](https://tug.org/texlive/doc/texlive-en/texlive-en.html).
+
+The GUI explains in Russian that the chosen code font lacks a character and
+retains the original converter message with its character/font details. An
+existing result and source remain untouched, no bad new result is published,
+and temporary files are removed. No font is silently substituted or reduced;
+the user can choose a font covering the required characters.
+
+`mdgui_code_glyph_tests` demonstrates success with missing emoji when only this
+guard is disabled. It tests font-dependent failures, supported Cyrillic and a
+short combining sequence, nested/plain/highlighted code, file preservation,
+restoration of the local setting and the engine-version gate. Version tests
+simulate the reported revision on the installed engine, not actual old engines.
+Set `MDGUI_CODE_GLYPH_ARTIFACTS` to a fresh existing directory to retain PDFs and
+generated Markdown.
+
+This guard is **not grapheme-aware wrapping or emoji support**. A font can cover
+each code point without shaping the cluster correctly. Breaks must also avoid
+cluster interiors; see [UAX #29](https://www.unicode.org/reports/tr29/). This
+separate task remains open, including visual verification with a covering font.
+The short combining test does not prove safe wrapping at a cluster boundary.
+
+### Regression checks
 
 `mdgui_code_wrap_tests` compares complete ASTs and existing metadata, format
 scoping and a negative control without the fix. Real PDFs cover A4/A5, base sizes
