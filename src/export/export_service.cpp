@@ -739,6 +739,10 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
             message = tr("PDF: одна строка кода после переноса превышает высоту области печати. "
                          "Разбейте эту строку вручную или увеличьте область печати. "
                          "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
+        } else if (m_log.contains("! Package mdgui Error: MDGUI code area too narrow.")) {
+            message = tr("PDF: область кода слишком узкая для отступа продолжения и одного символа. "
+                         "Увеличьте область печати или уменьшите вложенность списка/цитаты. "
+                         "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
         }
         complete(false, message);
     } else if (m_isOdt) {

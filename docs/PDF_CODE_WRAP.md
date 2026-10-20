@@ -54,6 +54,37 @@ area, and retains the original converter diagnostic. Markdown and an existing
 destination are not rewritten; temporary job files are cleaned up. The filter
 does not split a source line automatically or add new code syntax.
 
+## Narrow containers
+
+The local `formatcom` hook runs after font setup and container margins. It now
+requires `\linewidth` to be at least `1em + \fontdimen2\font`: the configured
+continuation indent plus one cell in the current monospaced font. Equality is
+accepted. This is a conservative minimum for the entire code environment, even
+if its current text would not need a continuation. It is not a character-count
+limit and does not change the selected font, margins or source indentation.
+
+Insufficient width fails before PDF publication with a Russian explanation to
+enlarge the printable area or reduce list/quote nesting. An existing destination
+and Markdown remain unchanged, and temporary files are removed. Page-profile
+validation still requires a 20 mm body, but nested containers can be narrower.
+The check uses that actual container, not the page's original body width.
+
+`mdgui_code_width_tests` demonstrates a successful unchecked conversion whose
+complete text crosses the right boundary, tests 200 leading spaces and 40 tabs,
+valid page profiles with narrow quotes/lists, highlighted code and safe failure.
+Trusted synthetic contexts test the exact threshold and one scaled point on
+either side. Set `MDGUI_CODE_WIDTH_ARTIFACTS` to a fresh existing directory to
+retain its generated Markdown and PDFs. The negative control deliberately uses
+direct Pandoc with a body narrower than the application's allowed page minimum;
+real service tests exercise valid 20 mm bodies reduced further by nesting.
+
+This minimum is not a general overflow detector for arbitrary TeX templates or
+glyphs wider than a monospaced cell. Complex grapheme sequences remain separate
+work. Large source whitespace is subject to visual wrapping and whitespace at
+breaks is not a byte-exact source transport. These tests check the visible token,
+page bounds and unchanged Markdown, not reconstruction of all leading spaces
+from PDF. An excessively tall physical line is still subject to the height guard.
+
 ## Verification and limits
 
 `mdgui_code_wrap_tests` compares complete ASTs and existing metadata, format
@@ -84,5 +115,5 @@ emoji/grapheme cluster.
 fvextra can split a block between source lines, but all visual fragments of a
 single source line must fit on one page. Such oversized lines are now rejected,
 not rendered across pages. A multi-page block test does not cover that case.
-Extreme indentation, containers narrower than one glyph and arbitrary TeX
-templates require separate cases; no font-size reduction is used as a fallback.
+Extreme indentation beyond the tested cases, unusually wide glyphs and arbitrary
+TeX templates require separate cases; no font-size reduction is used as a fallback.

@@ -8,12 +8,21 @@ local options = 'breaklines,breakanywhere,breaknonspaceingroup,'
   .. 'breakanywheresymbolpre={},breakanywheresymbolpost={},'
   -- Code spaces are cells, not stretchable/shrinkable prose glue. In particular
   -- TeX must not compress leading spaces to squeeze one more glyph on a line.
-  .. 'formatcom={\\spaceskip=\\fontdimen2\\font\\relax\\xspaceskip=0pt\\relax}'
+  .. 'formatcom={\\spaceskip=\\fontdimen2\\font\\relax\\xspaceskip=0pt\\relax'
+  .. '\\MDGUICodeCheckWidth}'
 local header = [=[\usepackage{fvextra}[2022/11/30]
 \makeatletter
 \@ifpackagelater{fvextra}{2022/11/30}{}{%
 \PackageError{mdgui}{fvextra 1.5 or newer required}{Install a recent fvextra package.}%
 \csname @@end\endcsname}
+% formatcom runs after font setup and container margins. Reserve the fixed
+% continuation indent plus one actual mono cell, not a guessed character count.
+\newcommand{\MDGUICodeCheckWidth}{%
+\ifdim\linewidth<\dimexpr1em+\fontdimen2\font\relax
+\PackageError{mdgui}{MDGUI code area too narrow}%
+{Enlarge the code area or reduce nesting. The font was not reduced.}%
+\csname @@end\endcsname
+\fi}
 % This documented hook surrounds the complete physical source line, including
 % all visual wraps. Keep the original formatting and use the measured box once.
 \@ifundefined{FancyVerbFormatLine}{%
