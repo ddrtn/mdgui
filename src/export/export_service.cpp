@@ -743,6 +743,11 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
             message = tr("PDF: область кода слишком узкая для отступа продолжения и одного символа. "
                          "Увеличьте область печати или уменьшите вложенность списка/цитаты. "
                          "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
+        } else if (m_log.contains("MDGUI code text mapper unavailable")
+                   || m_log.contains("MDGUI code break scanner unavailable")) {
+            message = tr("PDF: недоступен механизм безопасного переноса Unicode в коде. "
+                         "Нужны актуальные LaTeX3 и fvextra. "
+                         "Исходник не изменён; прежний результат не заменён.\n\n%1").arg(message);
         } else if (m_log.contains("! Missing character:")) {
             message = tr("PDF: выбранный шрифт не содержит один из символов кода. "
                          "Выберите моноширинный шрифт с нужными символами. "

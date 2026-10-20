@@ -57,14 +57,92 @@ local header = [=[\usepackage{fvextra}[2022/11/30]
   .. '\\RecustomVerbatimEnvironment{verbatim}{Verbatim}{commandchars=none,'
   .. options .. '}\n'
 
+local clusterHeader = [=[\makeatletter
+% fvextra inserts a discretionary between code points, which also interrupts
+% combining-mark shaping. Segment literal runs before adding discretionaries.
+% Commands and groups remain with fvextra: never expand source-owned tokens.
+\ExplSyntaxOn
+\cs_if_exist:NF \text_map_inline:nn
+  { \PackageError{mdgui}{MDGUI~code~text~mapper~unavailable}
+      {Install~a~recent~LaTeX3~kernel.} \csname @@end\endcsname }
+\cs_if_exist:NF \FV@Break@AnyToken
+  { \PackageError{mdgui}{MDGUI~code~break~scanner~unavailable}
+      {The~fvextra~scanner~is~unavailable.} \csname @@end\endcsname }
+% This adapter touches a private scanner entry point. Reject an incompatible
+% implementation rather than guessing its token/space contract.
+\def\MDGUICodeExpectedAnyToken#1{%
+  \ifx\FV@FVSpaceToken#1\relax
+    \expandafter\@firstoftwo
+  \else
+    \expandafter\@secondoftwo
+  \fi
+    {\let\FV@LastToken=#1\FV@BreakBuffer@Append{#1}\FV@Break@Scan}%
+    {\ifx\FV@LastToken\FV@FVSpaceToken
+       \expandafter\@firstoftwo
+     \else
+       \expandafter\@secondoftwo
+     \fi
+       {\let\FV@LastToken=#1\FV@BreakBuffer@Append{#1}\FV@Break@Scan}%
+       {\let\FV@LastToken=#1%
+        \FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak#1}\FV@Break@Scan}}}
+\cs_if_eq:NNF \FV@Break@AnyToken \MDGUICodeExpectedAnyToken
+  { \PackageError{mdgui}{MDGUI~code~break~scanner~unavailable}
+      {The~fvextra~scanner~contract~has~changed.} \csname @@end\endcsname }
+\cs_new_eq:NN \MDGUICodeOriginalAnyToken \FV@Break@AnyToken
+\tl_new:N \l_mdgui_code_run_tl
+\cs_new_protected:Npn \mdgui_code_cluster:n #1
+  {
+    \ifx\FV@LastToken\FV@FVSpaceToken
+      \FV@BreakBuffer@Append{#1}
+    \else
+      \FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak#1}
+    \fi
+    \let\FV@LastToken\FV@Undefined
+  }
+\cs_new_protected:Npn \mdgui_code_flush:
+  {
+    \exp_args:NV \text_map_inline:nn \l_mdgui_code_run_tl
+      { \mdgui_code_cluster:n {##1} }
+    \FV@Break@Scan
+  }
+\cs_new_protected:Npn \mdgui_code_collect:
+  {
+    \peek_N_type:TF { \mdgui_code_collect_token:N } { \mdgui_code_flush: }
+  }
+\cs_new_protected:Npn \mdgui_code_collect_token:N #1
+  {
+    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
+      { \mdgui_code_flush: #1 }
+      { \tl_put_right:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
+  }
+\cs_new_protected:Npn \MDGUICodeAnyToken #1
+  {
+    % Fancyvrb's active spaces/quotes are formatting tokens, not literal text.
+    % Passing them to text_expand would expand their numeric/font arguments.
+    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
+      { \MDGUICodeOriginalAnyToken #1 }
+      { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
+  }
+\newcommand{\MDGUICodeEnableClusters}{%
+  \cs_set_eq:NN \FV@Break@AnyToken \MDGUICodeAnyToken}
+\ExplSyntaxOff
+\makeatother
+\MDGUICodeEnableClusters
+]=]
+
 function Pandoc(document)
   local found = false
-  document:walk { CodeBlock = function() found = true end }
+  local unicode = false
+  document:walk { CodeBlock = function(block)
+    found = true
+    unicode = unicode or block.text:find('[\128-\255]') ~= nil
+  end }
   if not found then return document end
   local existing = document.meta['header-includes']
   local includes = not existing and pandoc.MetaList{}
     or (pandoc.utils.type(existing) == 'List' and existing or pandoc.MetaList{existing})
-  includes:insert(pandoc.MetaBlocks{pandoc.RawBlock('latex', header)})
+  includes:insert(pandoc.MetaBlocks{pandoc.RawBlock('latex', header
+    .. (unicode and clusterHeader or ''))})
   document.meta['header-includes'] = includes
   return document
 end

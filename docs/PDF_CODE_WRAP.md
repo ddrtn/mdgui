@@ -11,6 +11,9 @@ for strict missing-glyph errors. No additional dependency is needed
 for a document containing only prose and inline code. The package is part of
 TeX distributions, not bundled with MDGUI; a missing or older version fails the
 export without replacing an existing result.
+Non-ASCII code also requires the public LaTeX3 text-mapping API and a supported
+fvextra scanner contract, checked before rendering; see the combining-mark
+section below.
 
 ## Rendering and safety
 
@@ -123,6 +126,40 @@ each code point without shaping the cluster correctly. Breaks must also avoid
 cluster interiors; see [UAX #29](https://www.unicode.org/reports/tr29/). This
 separate task remains open, including visual verification with a covering font.
 The short combining test does not prove safe wrapping at a cluster boundary.
+
+### Combining-mark runs (FT-PDF-CODE-04a)
+
+For documents with non-ASCII code, a scanner adapter collects literal runs and
+uses the public LaTeX3 `\text_map_inline:nn` before inserting discretionary
+breaks. A base and its combining marks stay together inside a run; commands and
+groups retain fvextra/Pandoc handling. Active whitespace and quote tokens are
+also delegated, never text-expanded. No source text enters the trusted header,
+command characters remain disabled in plain verbatim, and Markdown/AST content
+is unchanged. ASCII-only code does not load the adapter. The text-mapping API
+is described in the [LaTeX3 interface manual](https://mirrors.ctan.org/macros/latex/required/l3kernel/interface3.pdf).
+
+The adapter necessarily uses fvextra's private token-scanner entry point. Its
+original definition is checked against the supported token/space contract;
+an incompatible definition or absent public text-mapping API fails closed.
+The GUI explains the dependency problem in Russian and preserves the old PDF.
+This check is not a claim of compatibility with every TeX distribution.
+
+`mdgui_code_cluster_tests` compares the previous scanner with the new one using
+a font-covered double-accent sequence in a 20 mm text area. The independent Qt
+grapheme oracle checks **each extracted visual line boundary**, not just joined
+text: the old PDF retains all characters but splits clusters. Tests cover plain
+and unknown-language blocks, Python highlighting, two monospaced fonts,
+canonical composition, Cyrillic accents and unavailable/incompatible APIs.
+Bash/plain cases with spaces, tabs, quotes and literal TeX commands additionally
+guard against expanding active formatting tokens in the text mapper.
+Set `MDGUI_CODE_CLUSTER_ARTIFACTS` to a fresh existing directory to retain PDFs.
+
+This is a **bounded combining-mark fix, not complete UAX #29 support**. Escaped
+characters and syntax-macro/group boundaries still delimit runs. Emoji/ZWJ,
+Indic/Hangul, clusters wider than the available area and cross-token clusters
+need dedicated coverage and implementation. A font's italic accent positioning
+can remain poor even when no line break divides the cluster; glyph shaping,
+font coverage and line-break safety are separate acceptance checks.
 
 ### Regression checks
 
