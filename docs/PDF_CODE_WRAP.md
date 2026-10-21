@@ -214,7 +214,7 @@ line boundary using Qt, cover the seven signs, Python/Bash, two fonts and plain/
 unknown-language controls. Trusted test macros detect expansion inside the
 mapper; a deliberately triggered canary proves that this detector is active.
 
-This is not cross-style grapheme support. Active quotes, other macros and
+This does not imply general cross-style grapheme support. Active quotes, other macros and
 characters preceding an escape still need separate handling. Correct accent
 positioning remains a separate check.
 
@@ -234,11 +234,34 @@ Plain and unknown-language code keep command characters disabled.
 
 Python/Bash comments keep the backslash and marks in one token for regression
 tests. A Python quoted string can put the backslash in `ErrorTok` and its marks
-in a different `CommentTok`; **that cross-style case is not fixed here**.
+in a different `CommentTok`; that case was not part of FT-PDF-CODE-04b3.
 Tests include a negative control disabling only this adapter, two fonts,
 plain/unknown languages, empty/missing/nested groups, aliases, following macros,
 macro-expansion canaries and an oversized restored cluster. These checks do not
 establish correct positioning of italic marks or general Unicode shaping.
+
+### Exact ErrorTok/CommentTok pair (FT-PDF-CODE-04b4)
+
+The scanner now recognizes exactly `\ErrorTok{\textbackslash{}}` followed by
+`\CommentTok` whose argument starts with literal extending marks. It reads only
+the leading literal run, segments a dummy base with that run, and takes the
+first cluster's tail. Commands, groups and active tokens never enter the mapper.
+If the shape does not match, the consumed tokens are replayed through fvextra
+without expansion. Command aliases are not recognized by their meanings.
+
+The matched backslash and marks are typeset together in a single box at the
+two styles' **common parent**, with both original formatting commands. That
+same box is checked against the actual continuation width and reused for output;
+it cannot break between styles. Any remaining argument is replayed under
+`CommentTok`, with its original tokens intact. This is a deliberate, narrowly
+scoped exception to unboxed literal-run output. The width is the box's advance,
+not its ink bounds. Oversized pairs fail with the existing cluster diagnostic
+and do not replace the destination or shrink the font.
+
+This is **not a general syntax-macro parser**. Different style pairs, arbitrary
+arguments/macros, nested groups and active tokens are not joined. It does not
+repair accent positioning across different fonts or establish full Unicode
+shaping. Markdown, the source AST and plain verbatim remain unchanged.
 
 ### Regression checks
 

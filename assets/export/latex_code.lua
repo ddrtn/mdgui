@@ -69,12 +69,26 @@ local clusterHeader = [=[\makeatletter
 {Enlarge the code area or reduce nesting. The cluster was not split.}%
 \csname @@end\endcsname
 \fi}
+% A narrowly recognized cross-style cluster must retain both original styles.
+% Typeset it once at their common parent, check that same box, then reuse it.
+\newsavebox{\MDGUICodeStyledClusterBox}
+\newcommand{\MDGUICodeStyledCluster}[1]{%
+\sbox{\MDGUICodeStyledClusterBox}{#1}%
+\ifdim\wd\MDGUICodeStyledClusterBox>\linewidth
+\PackageError{mdgui}{MDGUI code cluster exceeds line width}%
+{Enlarge the code area or reduce nesting. The cluster was not split.}%
+\csname @@end\endcsname
+\fi
+\usebox{\MDGUICodeStyledClusterBox}}
 % fvextra inserts a discretionary between code points, which also interrupts
 % combining-mark shaping. Segment literal runs before adding discretionaries.
 % Only the explicit writer escapes below are adapted. Other commands/groups
 % remain with fvextra: never expand source-owned tokens.
 \ExplSyntaxOn
 \cs_if_exist:NF \text_map_inline:nn
+  { \PackageError{mdgui}{MDGUI~code~text~mapper~unavailable}
+      {Install~a~recent~LaTeX3~kernel.} \csname @@end\endcsname }
+\cs_if_exist:NF \text_map_break:
   { \PackageError{mdgui}{MDGUI~code~text~mapper~unavailable}
       {Install~a~recent~LaTeX3~kernel.} \csname @@end\endcsname }
 \cs_if_exist:NF \FV@Break@AnyToken
@@ -179,6 +193,87 @@ local clusterHeader = [=[\makeatletter
       }
       { \MDGUICodeOriginalAnyToken \textbackslash {#1} }
   }
+% Python strings can split a backslash and its marks into ErrorTok/CommentTok.
+% Match only this exact writer-owned pair, without expanding either command.
+\tl_new:N \l_mdgui_code_style_arg_tl
+\tl_new:N \l_mdgui_code_style_run_tl
+\tl_new:N \l_mdgui_code_style_marks_tl
+\tl_new:N \l_mdgui_code_style_rest_tl
+\tl_new:N \l_mdgui_code_style_output_tl
+\cs_new_protected:Npn \mdgui_code_style_pair:
+  {
+    \peek_catcode:NTF \c_group_begin_token
+      { \mdgui_code_style_error:n }
+      { \MDGUICodeOriginalAnyToken \ErrorTok }
+  }
+\cs_new_protected:Npn \mdgui_code_style_error:n #1
+  {
+    \tl_if_eq:nnTF {#1} {\textbackslash{}}
+      {
+        \peek_N_type:TF { \mdgui_code_style_next:N }
+          { \MDGUICodeOriginalAnyToken \ErrorTok {#1} }
+      }
+      { \MDGUICodeOriginalAnyToken \ErrorTok {#1} }
+  }
+\cs_new_protected:Npn \mdgui_code_style_next:N #1
+  {
+    \str_if_eq:nnTF {#1} {\CommentTok}
+      {
+        \peek_catcode:NTF \c_group_begin_token
+          { \mdgui_code_style_comment:n }
+          { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} #1 }
+      }
+      { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} #1 }
+  }
+\cs_new_protected:Npn \mdgui_code_style_comment:n #1
+  {
+    \tl_set:Nn \l_mdgui_code_style_arg_tl {#1}
+    \tl_set:Nn \l_mdgui_code_style_run_tl {a}
+    \mdgui_code_style_collect: #1 \q_stop
+  }
+\cs_new_protected:Npn \mdgui_code_style_collect:
+  {
+    \peek_N_type:TF { \mdgui_code_style_token:N }
+      { \mdgui_code_style_finish:w }
+  }
+\cs_new_protected:Npn \mdgui_code_style_token:N #1
+  {
+    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
+      { \mdgui_code_style_finish:w #1 }
+      { \tl_put_right:Nn \l_mdgui_code_style_run_tl {#1} \mdgui_code_style_collect: }
+  }
+\cs_new_protected:Npn \mdgui_code_style_finish:w #1 \q_stop
+  {
+    % Only the leading literal run enters the mapper. The dummy cluster's tail
+    % is nonempty precisely when it starts with extending marks, not a base.
+    \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_run_tl
+      {
+        \tl_set:Nx \l_mdgui_code_style_marks_tl { \tl_tail:n {##1} }
+        \text_map_break:
+      }
+    \tl_if_empty:NTF \l_mdgui_code_style_marks_tl
+      { \exp_args:NV \mdgui_code_style_fallback:n \l_mdgui_code_style_arg_tl }
+      {
+        \tl_set:Nx \l_mdgui_code_style_rest_tl
+          { \tl_range:Nnn \l_mdgui_code_style_arg_tl
+              { \tl_count:N \l_mdgui_code_style_marks_tl + 1 } {-1} }
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          {
+            \exp_not:N \MDGUICodeStyledCluster
+              { \exp_not:N \ErrorTok {\exp_not:N \textbackslash{}}
+                \exp_not:N \CommentTok {\exp_not:V \l_mdgui_code_style_marks_tl} }
+          }
+        \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
+        \exp_args:NV \mdgui_code_style_resume:n \l_mdgui_code_style_rest_tl
+      }
+  }
+\cs_new_protected:Npn \mdgui_code_style_fallback:n #1
+  { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} \CommentTok {#1} }
+\cs_new_protected:Npn \mdgui_code_style_resume:n #1
+  {
+    \tl_if_empty:nTF {#1} { \FV@Break@Scan }
+      { \MDGUICodeOriginalAnyToken \CommentTok {#1} }
+  }
 \cs_new_protected:Npn \MDGUICodeAnyToken #1
   {
     % Fancyvrb's active spaces/quotes are formatting tokens, not literal text.
@@ -194,7 +289,11 @@ local clusterHeader = [=[\makeatletter
           {
             \str_if_eq:nnTF {#1} {\textbackslash}
               { \mdgui_code_backslash: }
-              { \MDGUICodeOriginalAnyToken #1 }
+              {
+                \str_if_eq:nnTF {#1} {\ErrorTok}
+                  { \mdgui_code_style_pair: }
+                  { \MDGUICodeOriginalAnyToken #1 }
+              }
           }
       }
       { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }

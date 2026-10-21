@@ -1,0 +1,486 @@
+#include "export/export_service.h"
+
+#include <QDir>
+#include <QFile>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QSignalSpy>
+#include <QStandardPaths>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTextBoundaryFinder>
+#include <QXmlStreamReader>
+
+namespace {
+struct Result {
+    int code = -1;
+    QByteArray output;
+    QByteArray error;
+};
+
+Result run(const QString& tool, const QStringList& arguments, const QByteArray& input = {})
+{
+    QProcess process;
+    process.start(QStandardPaths::findExecutable(tool), arguments);
+    if (!process.waitForStarted(5000)) { return {}; }
+    process.write(input);
+    process.closeWriteChannel();
+    if (!process.waitForFinished(60000)) {
+        process.kill();
+        process.waitForFinished(1000);
+        return {};
+    }
+    return {process.exitCode(), process.readAllStandardOutput(), process.readAllStandardError()};
+}
+
+QByteArray readBytes(const QString& path)
+{
+    QFile file(path);
+    return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+}
+
+bool writeBytes(const QString& path, const QByteArray& bytes)
+{
+    QFile file(path);
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size();
+}
+
+QString code(const QString& cluster = QStringLiteral("\\̣́"))
+{
+    return QStringLiteral("\"Start_") + cluster.repeated(20) + QStringLiteral("_End\"");
+}
+
+QString source(const QString& text, const QString& language = QStringLiteral("python"))
+{
+    return QStringLiteral("~~~%1\n%2\n~~~\n").arg(language, text);
+}
+
+QString canonical(const QString& text)
+{
+    QString result;
+    for (const auto character : text.normalized(QString::NormalizationForm_D)) {
+        if (!character.isSpace()) { result += character; }
+    }
+    return result;
+}
+
+struct Breaks {
+    bool complete = false;
+    int interior = 0;
+    int total = 0;
+};
+
+Breaks inspectBreaks(const QByteArray& raw, const QString& expected)
+{
+    QString flattened;
+    QList<qsizetype> ends;
+    for (const auto& line : QString::fromUtf8(raw).split(u'\n')) {
+        flattened += canonical(line);
+        ends.append(flattened.size());
+    }
+    const QString normalized = canonical(expected);
+    const auto start = flattened.indexOf(normalized);
+    if (start < 0) { return {}; }
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, normalized);
+    Breaks result{true, 0, 0};
+    for (const auto end : ends) {
+        const auto offset = end - start;
+        if (offset <= 0 || offset >= normalized.size()) { continue; }
+        ++result.total;
+        finder.setPosition(offset);
+        if (!finder.isAtBoundary()) { ++result.interior; }
+    }
+    return result;
+}
+
+QByteArray trustedDocument(const QString& markdown, const QString& trustedTex)
+{
+    const auto parsed = run("pandoc", {"--from=gfm", "--to=json"}, markdown.toUtf8());
+    if (parsed.code != 0) { return {}; }
+    auto document = QJsonDocument::fromJson(parsed.output).object();
+    auto blocks = document.value("blocks").toArray();
+    // Trusted controls only. Application Markdown never becomes raw TeX.
+    blocks.prepend(QJsonObject{{"t", "RawBlock"}, {"c", QJsonArray{"latex", trustedTex}}});
+    document["blocks"] = blocks;
+    return QJsonDocument(document).toJson();
+}
+
+QString disablePair()
+{
+    return QStringLiteral("\\makeatletter\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_style_pair: "
+        "{\\MDGUICodeOriginalAnyToken \\ErrorTok}\\ExplSyntaxOff\\makeatother");
+}
+
+QStringList pdfArguments(const QString& target)
+{
+    return {"--from=json", "--standalone", "--pdf-engine=xelatex",
+        "--pdf-engine-opt=-halt-on-error", "--variable=mainfont:DejaVu Serif",
+        "--variable=monofont:DejaVu Sans Mono",
+        "--variable=geometry:paperwidth=70mm,paperheight=140mm,margin=25mm",
+        QStringLiteral("--lua-filter=") + MDGUI_CODE_FILTER, "--output=" + target};
+}
+
+QString wideText()
+{
+    // The eight spacing marks fit alone in the continuation area. Together
+    // with their backslash they do not; the font covers all these code points.
+    return QStringLiteral("\"\\") + QString(QChar(0x0eb3)).repeated(8) + u'"';
+}
+} // namespace
+
+class CodeStyleClusterTests : public QObject {
+    Q_OBJECT
+private slots:
+    void initTestCase();
+    void negativeControl();
+    void realPdf_data();
+    void realPdf();
+    void stylePreservation();
+    void replay();
+    void isolation_data();
+    void isolation();
+    void wideNegativeControl();
+    void failurePreservesTarget_data();
+    void failurePreservesTarget();
+    void widthBoundary_data();
+    void widthBoundary();
+    void unavailableMapper();
+};
+
+void CodeStyleClusterTests::initTestCase()
+{
+    for (const QString& tool : {"pandoc", "xelatex", "pdftotext", "pdftohtml", "pdffonts"}) {
+        if (QStandardPaths::findExecutable(tool).isEmpty()) { QSKIP(qPrintable(tool + " unavailable")); }
+    }
+}
+
+void CodeStyleClusterTests::negativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto input = trustedDocument(source(code()), disablePair());
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, code());
+    QVERIFY(breaks.complete);
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeStyleClusterTests::realPdf_data()
+{
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<QString>("cluster");
+    QTest::addColumn<QString>("font");
+    const QString dejaVu = QStringLiteral("DejaVu Sans Mono");
+    QTest::newRow("python-two-marks") << QStringLiteral("python") << QStringLiteral("\\̣́") << dejaVu;
+    QTest::newRow("python-liberation") << QStringLiteral("python") << QStringLiteral("\\̣́")
+        << QStringLiteral("Liberation Mono");
+    QTest::newRow("python-one-mark") << QStringLiteral("python") << QStringLiteral("\\́") << dejaVu;
+    QTest::newRow("plain-control") << QString() << QStringLiteral("\\̣́") << dejaVu;
+    QTest::newRow("unknown-control") << QStringLiteral("mdgui-unknown")
+        << QStringLiteral("\\̣́") << dejaVu;
+}
+
+void CodeStyleClusterTests::realPdf()
+{
+    QFETCH(QString, language);
+    QFETCH(QString, cluster);
+    QFETCH(QString, font);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString target = QDir(root).filePath(name + ".pdf");
+    const QString path = QDir(root).filePath(name + ".md");
+    QVERIFY(!QFile::exists(target));
+    const QString text = code(cluster);
+    const QString markdown = source(text, language);
+    QVERIFY(writeBytes(path, markdown.toUtf8()));
+    ExportOptions options;
+    options.pdfMonoFont = font;
+    options.page.paper = PageOptions::Paper::Custom;
+    options.page.widthMm = 70;
+    options.page.heightMm = 140;
+    ExportService service(nullptr, {}, QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QString error;
+    QVERIFY2(service.start(markdown, path, target, ExportService::Format::Pdf, options, &error),
+             qPrintable(error));
+    QVERIFY(!finished.isEmpty() || finished.wait(60000));
+    QVERIFY2(finished.first().at(0).toBool(), qPrintable(finished.first().at(1).toString()));
+    QCOMPARE(readBytes(path), markdown.toUtf8());
+    QVERIFY(readBytes(target).startsWith("%PDF-"));
+    QVERIFY(QDir(root).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+    QVERIFY(breaks.total >= 2);
+}
+
+void CodeStyleClusterTests::stylePreservation()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("styles.pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto input = trustedDocument(source(code()), QStringLiteral(
+        "\\renewcommand{\\ErrorTok}[1]{{\\color[rgb]{1,0,0}\\bfseries #1}}"
+        "\\renewcommand{\\CommentTok}[1]{{\\color[rgb]{0,0,1}\\itshape #1}}"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, code());
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+    const auto html = run("pdftohtml", {"-xml", "-stdout", "-i", target});
+    QCOMPARE(html.code, 0);
+    QHash<QString, QString> colors;
+    bool redBase = false;
+    bool blueMark = false;
+    QXmlStreamReader xml(html.output);
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (!xml.isStartElement()) { continue; }
+        if (xml.name() == "fontspec") {
+            colors.insert(xml.attributes().value("id").toString(),
+                          xml.attributes().value("color").toString());
+        } else if (xml.name() == "text") {
+            const QString color = colors.value(xml.attributes().value("font").toString());
+            const QString text = xml.readElementText(QXmlStreamReader::IncludeChildElements);
+            redBase |= color == "#ff0000" && text.contains(u'\\');
+            blueMark |= color == "#0000ff" && text.contains(QChar(0x0301));
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QVERIFY(redBase);
+    QVERIFY(blueMark);
+    const auto fonts = run("pdffonts", {target});
+    QCOMPARE(fonts.code, 0);
+    QVERIFY2(fonts.output.contains("DejaVuSansMono-Bold"), fonts.output.constData());
+    QVERIFY2(fonts.output.contains("DejaVuSansMono-Oblique"), fonts.output.constData());
+    QVERIFY(!fonts.output.contains("DejaVuSansMono-BoldOblique"));
+}
+
+void CodeStyleClusterTests::replay()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("replay.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString trustedTex = QString::fromUtf8(R"tex(
+\def\MDGUICodeStyledCluster#1{\PackageError{mdgui-test}{Unexpected style pair}{}}
+\let\MDGUICommentAlias\CommentTok
+\let\MDGUIBackslashAlias\textbackslash
+\newcommand{\MDGUIOpaque}{Opaque}
+\begin{Highlighting}[]
+StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{X}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUICommentAlias{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
+\end{Highlighting}
+)tex");
+    const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const QString expected = QStringLiteral("StartAAAAAAAAAAAAAAAAAAAAX̣́\\A\\\\̣́\\̣́\\̣́N"
+        "\\'Q\\OpaqueN\\ZEndZZZZZZZZZZZZZZZZZZZZ");
+    QVERIFY2(inspectBreaks(extracted.output, expected).complete, extracted.output.constData());
+}
+
+void CodeStyleClusterTests::isolation_data()
+{
+    QTest::addColumn<bool>("poison");
+    QTest::newRow("commands-remain-unexpanded") << false;
+    QTest::newRow("canary-detects-expansion") << true;
+}
+
+void CodeStyleClusterTests::isolation()
+{
+    QFETCH(bool, poison);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    QString trustedTex = QString::fromUtf8(R"tex(
+\newif\ifMDGUITestMapping
+\newcount\MDGUITestMaps
+\let\MDGUITestError\ErrorTok
+\let\MDGUITestComment\CommentTok
+\let\MDGUITestSlash\textbackslash
+\newif\ifMDGUITestTypesetting
+\newcommand{\MDGUITestCheck}{\ifMDGUITestMapping
+\PackageError{mdgui-test}{Style command expanded in mapper}{}\fi}
+\renewcommand{\ErrorTok}[1]{\MDGUITestCheck\MDGUITestError{#1}}
+\renewcommand{\CommentTok}[1]{\MDGUITestCheck
+\MDGUITestTypesettingtrue\MDGUITestComment{#1}\MDGUITestTypesettingfalse}
+\renewcommand{\textbackslash}{\MDGUITestCheck\MDGUITestSlash}
+\newcommand{\MDGUIOpaque}{\ifMDGUITestTypesetting Opaque\else
+\PackageError{mdgui-test}{Opaque command expanded while scanning}{}\fi}
+\ExplSyntaxOn
+\cs_new_eq:NN \MDGUITestMapper \text_map_inline:nn
+\cs_set_protected:Npn \text_map_inline:nn #1#2
+  { \MDGUITestMappingtrue \global\advance\MDGUITestMaps by1\relax
+)tex");
+    if (poison) { trustedTex += QStringLiteral("\\ErrorTok{}\n"); }
+    trustedTex += QString::fromUtf8(R"tex(
+    \MDGUITestMapper {#1}{#2} \MDGUITestMappingfalse }
+\ExplSyntaxOff
+\AtEndDocument{\ifnum\MDGUITestMaps=0\relax
+\PackageError{mdgui-test}{Mapper canary was not exercised}{}\fi}
+\begin{Highlighting}[]
+\CommentTok{"StartLongPrefixForWrapping}\ErrorTok{\textbackslash{}}\CommentTok{̣́\MDGUIOpaque{}Tail"}
+\end{Highlighting}
+)tex");
+    const auto input = trustedDocument(source(code()), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    if (poison) {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("Style command expanded in mapper"), result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    } else {
+        QVERIFY2(result.code == 0, result.error.constData());
+        const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+        QCOMPARE(extracted.code, 0);
+        const auto breaks = inspectBreaks(extracted.output, code());
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QCOMPARE(breaks.interior, 0);
+        QVERIFY(breaks.total >= 2);
+        QVERIFY(canonical(QString::fromUtf8(extracted.output)).contains("OpaqueTail"));
+    }
+}
+
+void CodeStyleClusterTests::wideNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("wide-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto input = trustedDocument(source(wideText()), disablePair());
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, wideText());
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeStyleClusterTests::failurePreservesTarget_data()
+{
+    QTest::addColumn<bool>("previous");
+    QTest::newRow("previous-pdf-preserved") << true;
+    QTest::newRow("new-target-not-published") << false;
+}
+
+void CodeStyleClusterTests::failurePreservesTarget()
+{
+    QFETCH(bool, previous);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString target = QDir(root).filePath(name + ".pdf");
+    const QString path = QDir(root).filePath(name + ".md");
+    QVERIFY(!QFile::exists(target));
+    if (previous) { QVERIFY(writeBytes(target, "previous PDF")); }
+    const QString markdown = source(wideText());
+    QVERIFY(writeBytes(path, markdown.toUtf8()));
+    ExportOptions options;
+    options.overwrite = previous;
+    options.page.paper = PageOptions::Paper::Custom;
+    options.page.widthMm = 70;
+    options.page.heightMm = 140;
+    ExportService service(nullptr, {}, QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QString error;
+    QVERIFY2(service.start(markdown, path, target, ExportService::Format::Pdf, options, &error),
+             qPrintable(error));
+    QVERIFY(!finished.isEmpty() || finished.wait(60000));
+    QVERIFY(!finished.first().at(0).toBool());
+    const QString message = finished.first().at(1).toString();
+    QVERIFY2(message.contains(QStringLiteral("кластер")), qPrintable(message));
+    QCOMPARE(readBytes(path), markdown.toUtf8());
+    if (previous) { QCOMPARE(readBytes(target), QByteArray("previous PDF")); }
+    else { QVERIFY(!QFile::exists(target)); }
+    QVERIFY(QDir(root).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+}
+
+void CodeStyleClusterTests::widthBoundary_data()
+{
+    QTest::addColumn<int>("delta");
+    QTest::newRow("below-one-sp") << -1;
+    QTest::newRow("exact") << 0;
+    QTest::newRow("above-one-sp") << 1;
+}
+
+void CodeStyleClusterTests::widthBoundary()
+{
+    QFETCH(int, delta);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString offset = delta < 0 ? "-1sp" : delta > 0 ? "+1sp" : "";
+    // One reference box and one actual output box. Measuring then re-typesetting
+    // the output would execute the style a third time.
+    const QString trustedTex = QStringLiteral(
+        "\\newcount\\MDGUICalls\\let\\MDGUIError\\ErrorTok"
+        "\\renewcommand{\\ErrorTok}[1]{\\global\\advance\\MDGUICalls by1\\relax\\MDGUIError{#1}}"
+        "\\begingroup\\ttfamily\\setbox0=\\hbox{\\ErrorTok{\\textbackslash{}}\\CommentTok{̣́}}"
+        "\\linewidth=\\dimexpr\\wd0%1\\relax"
+        "\\MDGUICodeStyledCluster{\\ErrorTok{\\textbackslash{}}\\CommentTok{̣́}}\\endgroup"
+        "\\ifnum\\MDGUICalls=2\\relax\\else"
+        "\\PackageError{mdgui-test}{Styled cluster was typeset twice}{}\\fi").arg(offset);
+    const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    if (delta < 0) {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("MDGUI code cluster exceeds line width"),
+                 result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    } else {
+        QVERIFY2(result.code == 0, result.error.constData());
+        QVERIFY(readBytes(target).startsWith("%PDF-"));
+    }
+}
+
+void CodeStyleClusterTests::unavailableMapper()
+{
+    QTemporaryDir directory;
+    const QString stub = directory.filePath("unavailable.lua");
+    QVERIFY(writeBytes(stub, R"lua(function Pandoc(doc)
+doc.meta['header-includes'] = pandoc.MetaBlocks{pandoc.RawBlock('latex',
+[=[\ExplSyntaxOn\cs_undefine:N \text_map_break:\ExplSyntaxOff]=])}
+return doc
+end
+)lua"));
+    const QString target = directory.filePath("previous.pdf");
+    QVERIFY(writeBytes(target, "previous PDF"));
+    auto arguments = pdfArguments(target);
+    arguments.prepend("--lua-filter=" + stub);
+    const auto input = trustedDocument(source(code()), {});
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", arguments, input);
+    QVERIFY(result.code != 0);
+    QVERIFY2(result.error.contains("MDGUI code text mapper unavailable"), result.error.constData());
+    QCOMPARE(readBytes(target), QByteArray("previous PDF"));
+}
+
+QTEST_MAIN(CodeStyleClusterTests)
+#include "code_style_cluster_tests.moc"
