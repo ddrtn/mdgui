@@ -214,9 +214,31 @@ line boundary using Qt, cover the seven signs, Python/Bash, two fonts and plain/
 unknown-language controls. Trusted test macros detect expansion inside the
 mapper; a deliberately triggered canary proves that this detector is active.
 
-This is not cross-style grapheme support. `\textbackslash{}` and its empty
-group, active quotes, other macros and characters preceding an escape still
-need separate handling. Correct accent positioning remains a separate check.
+This is not cross-style grapheme support. Active quotes, other macros and
+characters preceding an escape still need separate handling. Correct accent
+positioning remains a separate check.
+
+### Backslash with an empty group (FT-PDF-CODE-04b3)
+
+The same dummy-base approach handles Pandoc's `\textbackslash{}` followed by
+literal combining marks **inside one syntax token**. Only this exact command
+with an immediately empty group is recognized. Both the original command and
+group are restored before output; neither enters the text mapper. A missing or
+nonempty group is replayed unchanged through fvextra's normal scanner. Aliases
+and arbitrary macros are not expanded to identify them.
+
+Logical characters, not TeX token counts, determine whether the additional
+cluster-width check is needed: a lone `\textbackslash{}` is still one character.
+An escape with marks retains the existing actual-font/continuation-width guard.
+Plain and unknown-language code keep command characters disabled.
+
+Python/Bash comments keep the backslash and marks in one token for regression
+tests. A Python quoted string can put the backslash in `ErrorTok` and its marks
+in a different `CommentTok`; **that cross-style case is not fixed here**.
+Tests include a negative control disabling only this adapter, two fonts,
+plain/unknown languages, empty/missing/nested groups, aliases, following macros,
+macro-expansion canaries and an oversized restored cluster. These checks do not
+establish correct positioning of italic marks or general Unicode shaping.
 
 ### Regression checks
 

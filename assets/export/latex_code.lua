@@ -71,7 +71,8 @@ local clusterHeader = [=[\makeatletter
 \fi}
 % fvextra inserts a discretionary between code points, which also interrupts
 % combining-mark shaping. Segment literal runs before adding discretionaries.
-% Commands and groups remain with fvextra: never expand source-owned tokens.
+% Only the explicit writer escapes below are adapted. Other commands/groups
+% remain with fvextra: never expand source-owned tokens.
 \ExplSyntaxOn
 \cs_if_exist:NF \text_map_inline:nn
   { \PackageError{mdgui}{MDGUI~code~text~mapper~unavailable}
@@ -126,11 +127,14 @@ local clusterHeader = [=[\makeatletter
       { \mdgui_code_literal_cluster:n {#1} }
       {
         % Segment a dummy base plus literal marks, then restore the original
-        % escape token unchanged for output. The mapper never sees the macro.
+        % escape tokens unchanged for output. The mapper never sees the macro.
         \tl_set:Nx \l_mdgui_code_cluster_tl
           { \exp_not:V \l_mdgui_code_escape_tl \tl_tail:n {#1} }
         \tl_clear:N \l_mdgui_code_escape_tl
-        \exp_args:NV \mdgui_code_literal_cluster:n \l_mdgui_code_cluster_tl
+        % Count the logical characters, not the restored command/group tokens.
+        \tl_if_single_token:nTF {#1}
+          { \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_cluster_tl }
+          { \exp_args:NV \mdgui_code_literal_cluster:n \l_mdgui_code_cluster_tl }
       }
   }
 \cs_new_protected:Npn \mdgui_code_literal_cluster:n #1
@@ -157,6 +161,24 @@ local clusterHeader = [=[\makeatletter
       { \mdgui_code_flush: #1 }
       { \tl_put_right:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
   }
+% Pandoc terminates this control word with an empty group. Recognize only that
+% exact form; replay other groups unchanged through fvextra, without expansion.
+\cs_new_protected:Npn \mdgui_code_backslash:
+  {
+    \peek_catcode:NTF \c_group_begin_token
+      { \mdgui_code_backslash_group:n }
+      { \MDGUICodeOriginalAnyToken \textbackslash }
+  }
+\cs_new_protected:Npn \mdgui_code_backslash_group:n #1
+  {
+    \tl_if_empty:nTF {#1}
+      {
+        \tl_set:Nn \l_mdgui_code_escape_tl {\textbackslash{}}
+        \tl_set:Nn \l_mdgui_code_run_tl {a}
+        \mdgui_code_collect:
+      }
+      { \MDGUICodeOriginalAnyToken \textbackslash {#1} }
+  }
 \cs_new_protected:Npn \MDGUICodeAnyToken #1
   {
     % Fancyvrb's active spaces/quotes are formatting tokens, not literal text.
@@ -169,7 +191,11 @@ local clusterHeader = [=[\makeatletter
             \tl_set:Nn \l_mdgui_code_run_tl {a}
             \mdgui_code_collect:
           }
-          { \MDGUICodeOriginalAnyToken #1 }
+          {
+            \str_if_eq:nnTF {#1} {\textbackslash}
+              { \mdgui_code_backslash: }
+              { \MDGUICodeOriginalAnyToken #1 }
+          }
       }
       { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
   }

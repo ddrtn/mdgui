@@ -139,6 +139,8 @@ private slots:
     void breakOracle();
     void negativeControl();
     void escapedNegativeControl();
+    void backslashNegativeControl();
+    void backslashGroupReplay();
     void realPdf_data();
     void realPdf();
     void mapperIsolation_data();
@@ -246,6 +248,17 @@ void CodeClusterTests::realPdf_data()
         << QStringLiteral("mdgui-unknown") << QStringLiteral("{̣́") << dejaVu << false;
     QTest::newRow("escaped-brace-bash")
         << QStringLiteral("bash") << QStringLiteral("{̣́") << dejaVu << false;
+    QTest::newRow("backslash-python-comment")
+        << QStringLiteral("python") << QStringLiteral("\\̣́") << dejaVu << false;
+    QTest::newRow("backslash-liberation-comment")
+        << QStringLiteral("python") << QStringLiteral("\\̣́")
+        << QStringLiteral("Liberation Mono") << false;
+    QTest::newRow("backslash-bash-comment")
+        << QStringLiteral("bash") << QStringLiteral("\\̣́") << dejaVu << false;
+    QTest::newRow("backslash-plain")
+        << QString() << QStringLiteral("\\̣́") << dejaVu << false;
+    QTest::newRow("backslash-unknown-language")
+        << QStringLiteral("mdgui-unknown") << QStringLiteral("\\̣́") << dejaVu << false;
 }
 
 void CodeClusterTests::escapedNegativeControl()
@@ -271,16 +284,72 @@ void CodeClusterTests::escapedNegativeControl()
     QVERIFY(breaks.interior > 0);
 }
 
+void CodeClusterTests::backslashNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("backslash-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString text = "# " + code(QStringLiteral("\\̣́"));
+    // Keep the literal mapper and guards enabled; disable only the new adapter.
+    const auto input = trustedDocument(source(text, "python"), QStringLiteral(
+        "\\makeatletter\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_backslash: "
+        "{\\MDGUICodeOriginalAnyToken \\textbackslash}"
+        "\\ExplSyntaxOff\\makeatother"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY(breaks.complete);
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeClusterTests::backslashGroupReplay()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("backslash-group-replay.pdf");
+    QVERIFY(!QFile::exists(target));
+    // A bare escape is one logical character even though its TeX form has a
+    // command and group. No multi-character width check should be inserted.
+    // Nonempty/nested groups, aliases and following commands stay with fvextra.
+    const auto input = trustedDocument(source(QStringLiteral("# é"), "python"),
+        QString::fromUtf8(R"tex(
+\def\MDGUICodeCheckCluster#1{\PackageError{mdgui-test}{Unexpected cluster guard}{}}
+\let\MDGUIAlias\textbackslash
+\newcommand{\MDGUIReplayOpaque}{\{Opaque\}}
+\begin{Highlighting}[]
+\CommentTok{Start\textbackslash{}A\textbackslash B\textbackslash{C{D}}E\textbackslash{\MDGUIReplayOpaque}F\MDGUIAlias{}G\textbackslash\MDGUIReplayOpaque\textbackslash{}End}
+\end{Highlighting}
+)tex"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    QVERIFY2(inspectBreaks(extracted.output,
+        QStringLiteral("Start\\A\\B\\CDE\\{Opaque}F\\G\\{Opaque}\\End")).complete,
+        extracted.output.constData());
+}
+
 void CodeClusterTests::mapperIsolation_data()
 {
     QTest::addColumn<bool>("poison");
-    QTest::newRow("escape-and-opaque-macro-remain-unexpanded") << false;
-    QTest::newRow("canary-detects-expansion") << true;
+    QTest::addColumn<bool>("backslash");
+    QTest::newRow("escape-and-opaque-macro-remain-unexpanded") << false << false;
+    QTest::newRow("canary-detects-expansion") << true << false;
+    QTest::newRow("backslash-and-empty-group-remain-unexpanded") << false << true;
+    QTest::newRow("backslash-canary-detects-expansion") << true << true;
 }
 
 void CodeClusterTests::mapperIsolation()
 {
     QFETCH(bool, poison);
+    QFETCH(bool, backslash);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
     const QString name = QString::fromLatin1(QTest::currentDataTag());
@@ -294,6 +363,11 @@ void CodeClusterTests::mapperIsolation()
 \let\MDGUITestBrace\{
 \def\{{\ifMDGUITestMapping
 \PackageError{mdgui-test}{Escape expanded in mapper}{}\fi\MDGUITestBrace}
+\let\MDGUITestBackslash\textbackslash
+\def\textbackslash#1{\ifMDGUITestMapping
+\PackageError{mdgui-test}{Escape expanded in mapper}{}\fi
+\ifstrempty{#1}{}{\PackageError{mdgui-test}{Empty group was not preserved}{}}
+\MDGUITestBackslash}
 \newcommand{\MDGUIOpaque}{\ifMDGUITestMapping
 \PackageError{mdgui-test}{Opaque macro expanded in mapper}{}\fi Opaque}
 \ExplSyntaxOn
@@ -301,13 +375,16 @@ void CodeClusterTests::mapperIsolation()
 \cs_set_protected:Npn \text_map_inline:nn #1#2
   { \MDGUITestMappingtrue \global\advance\MDGUITestMaps by1\relax
 )tex");
-    if (poison) { trustedTex += QStringLiteral("\\{\n"); }
+    if (poison) {
+        trustedTex += backslash ? QStringLiteral("\\textbackslash{}\n") : QStringLiteral("\\{\n");
+    }
     trustedTex += QString::fromUtf8(R"tex(
     \MDGUITestOriginalMapper {#1}{#2} \MDGUITestMappingfalse }
 \ExplSyntaxOff
 \begin{Highlighting}[]
 \MDGUIOpaque{}\CommentTok{"Start\_)tex");
-    trustedTex += QStringLiteral("\\{̣́").repeated(20);
+    trustedTex += (backslash ? QStringLiteral("\\textbackslash{}̣́")
+                            : QStringLiteral("\\{̣́")).repeated(20);
     trustedTex += QString::fromUtf8(R"tex(\_End"}
 \end{Highlighting}
 \ifnum\MDGUITestMaps=0\relax
@@ -324,7 +401,8 @@ void CodeClusterTests::mapperIsolation()
         QVERIFY2(result.code == 0, result.error.constData());
         const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
         QCOMPARE(extracted.code, 0);
-        const auto breaks = inspectBreaks(extracted.output, "Opaque" + code(QStringLiteral("{̣́")));
+        const auto breaks = inspectBreaks(extracted.output, "Opaque"
+            + code(backslash ? QStringLiteral("\\̣́") : QStringLiteral("{̣́")));
         QVERIFY2(breaks.complete, extracted.output.constData());
         QCOMPARE(breaks.interior, 0);
         QVERIFY(breaks.total >= 2);
@@ -344,6 +422,9 @@ void CodeClusterTests::realPdf()
     const QString sourcePath = QDir(root).filePath(name + ".md");
     QVERIFY(!QFile::exists(target));
     QString text = code(cluster);
+    // Backslashes in a Python string become separate ErrorTok macros. A comment
+    // keeps the command and marks in one token; cross-style support is separate.
+    if (cluster.startsWith(u'\\')) { text.prepend("# "); }
     if (special) {
         text.prepend(QStringLiteral("APP_MODE=preview java --source document.md\t'quote' \"double\"\n"
             "\\input{DO_NOT_READ} % # { } _ & $ \\end{verbatim}\n"));
@@ -561,6 +642,9 @@ void CodeClusterTests::clusterContext_data()
         << source(wideCluster(8) + "_Tail", {}) << QString() << false;
     QTest::newRow("escaped-cluster-width-rejected")
         << source(QStringLiteral("\"{") + QString(QChar(0x0eb3)).repeated(20) + u'"', "python")
+        << QString() << false;
+    QTest::newRow("backslash-cluster-width-rejected")
+        << source(QStringLiteral("# \\") + QString(QChar(0x0eb3)).repeated(20), "python")
         << QString() << false;
 }
 
