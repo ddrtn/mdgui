@@ -101,6 +101,16 @@ local clusterHeader = [=[\makeatletter
       {The~fvextra~scanner~contract~has~changed.} \csname @@end\endcsname }
 \cs_new_eq:NN \MDGUICodeOriginalAnyToken \FV@Break@AnyToken
 \tl_new:N \l_mdgui_code_run_tl
+\tl_new:N \l_mdgui_code_escape_tl
+\tl_new:N \l_mdgui_code_cluster_tl
+% Only these writer-owned, single-character escapes have no arguments and the
+% same grapheme class as the dummy base. Never text-expand an arbitrary macro.
+\prg_new_conditional:Npnn \mdgui_code_if_escape:N #1 { TF }
+  {
+    \str_case:nnTF {#1}
+      { {\{}{} {\}}{} {\_}{} {\#}{} {\$}{} {\%}{} {\&}{} }
+      { \prg_return_true: } { \prg_return_false: }
+  }
 \cs_new_protected:Npn \mdgui_code_append_cluster:n #1
   {
     \ifx\FV@LastToken\FV@FVSpaceToken
@@ -111,6 +121,19 @@ local clusterHeader = [=[\makeatletter
     \let\FV@LastToken\FV@Undefined
   }
 \cs_new_protected:Npn \mdgui_code_cluster:n #1
+  {
+    \tl_if_empty:NTF \l_mdgui_code_escape_tl
+      { \mdgui_code_literal_cluster:n {#1} }
+      {
+        % Segment a dummy base plus literal marks, then restore the original
+        % escape token unchanged for output. The mapper never sees the macro.
+        \tl_set:Nx \l_mdgui_code_cluster_tl
+          { \exp_not:V \l_mdgui_code_escape_tl \tl_tail:n {#1} }
+        \tl_clear:N \l_mdgui_code_escape_tl
+        \exp_args:NV \mdgui_code_literal_cluster:n \l_mdgui_code_cluster_tl
+      }
+  }
+\cs_new_protected:Npn \mdgui_code_literal_cluster:n #1
   {
     % A single code point does not need the additional multi-point guard.
     % In a wrapped paragraph linewidth already excludes continuation indent.
@@ -139,7 +162,15 @@ local clusterHeader = [=[\makeatletter
     % Fancyvrb's active spaces/quotes are formatting tokens, not literal text.
     % Passing them to text_expand would expand their numeric/font arguments.
     \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
-      { \MDGUICodeOriginalAnyToken #1 }
+      {
+        \mdgui_code_if_escape:NTF #1
+          {
+            \tl_set:Nn \l_mdgui_code_escape_tl {#1}
+            \tl_set:Nn \l_mdgui_code_run_tl {a}
+            \mdgui_code_collect:
+          }
+          { \MDGUICodeOriginalAnyToken #1 }
+      }
       { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
   }
 \newcommand{\MDGUICodeEnableClusters}{%

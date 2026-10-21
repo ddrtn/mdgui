@@ -155,7 +155,8 @@ guard against expanding active formatting tokens in the text mapper.
 Set `MDGUI_CODE_CLUSTER_ARTIFACTS` to a fresh existing directory to retain PDFs.
 
 This is a **bounded combining-mark fix, not complete UAX #29 support**. Escaped
-characters and syntax-macro/group boundaries still delimit runs. Emoji/ZWJ,
+characters other than the single-character controls below, and syntax-macro/group
+boundaries, still delimit runs. Emoji/ZWJ,
 Indic/Hangul and cross-token clusters need dedicated coverage and implementation.
 Oversized mapped literal clusters are rejected as described below; this is not
 general grapheme shaping. A font's italic accent positioning
@@ -188,10 +189,34 @@ new/existing targets and the exact width with one scaled point on either side
 in regular/italic fonts. Trusted synthetic token formatting verifies deferred
 font selection; a cluster fitting only the first line verifies the conservative
 continuation policy. This is a check of advance width, **not ink bounds or
-correct shaping**. Single code points, escaped characters and cross-macro
+correct shaping**. Single code points, other escaped characters and cross-macro
 clusters are outside this additional guard; the general Unicode task remains
 open. Missing glyphs and oversized physical-line height keep their separate
 diagnostics.
+
+### Single-character escapes (FT-PDF-CODE-04b2)
+
+Pandoc escapes some punctuation even inside syntax tokens. Previously, a
+discretionary could separate `\{` from its following combining marks: complete
+text extraction concealed a broken cluster at a visual line boundary.
+
+The scanner recognizes only the argument-free control symbols `\{`, `\}`,
+`\_`, `\#`, `\$`, `\%` and `\&`. A dummy base with the same default grapheme
+class is joined to the following literal run for segmentation, then replaced
+by the **unchanged original escape token** before typesetting. The mapper never
+receives or expands that command. No source characters are converted into raw
+TeX or substituted glyphs; Pandoc's escaping, syntax font/color and Markdown/AST
+remain intact. The existing width guard measures a restored escape plus its
+marks in the actual token font. Plain verbatim keeps command characters disabled.
+
+Tests compare an unchecked escaped brace with the fix, check every extracted
+line boundary using Qt, cover the seven signs, Python/Bash, two fonts and plain/
+unknown-language controls. Trusted test macros detect expansion inside the
+mapper; a deliberately triggered canary proves that this detector is active.
+
+This is not cross-style grapheme support. `\textbackslash{}` and its empty
+group, active quotes, other macros and characters preceding an escape still
+need separate handling. Correct accent positioning remains a separate check.
 
 ### Regression checks
 

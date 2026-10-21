@@ -138,8 +138,11 @@ private slots:
     void initTestCase();
     void breakOracle();
     void negativeControl();
+    void escapedNegativeControl();
     void realPdf_data();
     void realPdf();
+    void mapperIsolation_data();
+    void mapperIsolation();
     void wideClusterNegativeControl();
     void wideClusterPdf_data();
     void wideClusterPdf();
@@ -220,6 +223,112 @@ void CodeClusterTests::realPdf_data()
         << QString() << QStringLiteral("x̣́") << dejaVu << true;
     QTest::newRow("active-characters-bash")
         << QStringLiteral("bash") << QStringLiteral("x̣́") << dejaVu << true;
+    QTest::newRow("escaped-left-brace")
+        << QStringLiteral("python") << QStringLiteral("{̣́") << dejaVu << false;
+    QTest::newRow("escaped-right-brace")
+        << QStringLiteral("python") << QStringLiteral("}̣́") << dejaVu << false;
+    QTest::newRow("escaped-underscore")
+        << QStringLiteral("python") << QStringLiteral("_̣́") << dejaVu << false;
+    QTest::newRow("escaped-hash")
+        << QStringLiteral("python") << QStringLiteral("#̣́") << dejaVu << false;
+    QTest::newRow("escaped-dollar")
+        << QStringLiteral("python") << QStringLiteral("$̣́") << dejaVu << false;
+    QTest::newRow("escaped-percent")
+        << QStringLiteral("python") << QStringLiteral("%̣́") << dejaVu << false;
+    QTest::newRow("escaped-ampersand")
+        << QStringLiteral("python") << QStringLiteral("&̣́") << dejaVu << false;
+    QTest::newRow("escaped-brace-liberation")
+        << QStringLiteral("python") << QStringLiteral("{̣́")
+        << QStringLiteral("Liberation Mono") << false;
+    QTest::newRow("same-brace-plain")
+        << QString() << QStringLiteral("{̣́") << dejaVu << false;
+    QTest::newRow("same-brace-unknown-language")
+        << QStringLiteral("mdgui-unknown") << QStringLiteral("{̣́") << dejaVu << false;
+    QTest::newRow("escaped-brace-bash")
+        << QStringLiteral("bash") << QStringLiteral("{̣́") << dejaVu << false;
+}
+
+void CodeClusterTests::escapedNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("escaped-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString text = code(QStringLiteral("{̣́"));
+    // Disable only recognition of the new single-character escapes. Keep the
+    // mapper and all width/height/missing-glyph guards in their production form.
+    const auto input = trustedDocument(source(text, "python"), QStringLiteral(
+        "\\ExplSyntaxOn\\cs_set_protected:Npn \\mdgui_code_if_escape:NTF #1#2#3 {#3}"
+        "\\ExplSyntaxOff"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY(breaks.complete);
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeClusterTests::mapperIsolation_data()
+{
+    QTest::addColumn<bool>("poison");
+    QTest::newRow("escape-and-opaque-macro-remain-unexpanded") << false;
+    QTest::newRow("canary-detects-expansion") << true;
+}
+
+void CodeClusterTests::mapperIsolation()
+{
+    QFETCH(bool, poison);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString target = QDir(root).filePath(name + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    // Trusted raw TeX is test-only. Both known escapes and opaque macros are
+    // allowed to execute during typesetting, but never inside the text mapper.
+    QString trustedTex = QString::fromUtf8(R"tex(
+\newif\ifMDGUITestMapping
+\newcount\MDGUITestMaps
+\let\MDGUITestBrace\{
+\def\{{\ifMDGUITestMapping
+\PackageError{mdgui-test}{Escape expanded in mapper}{}\fi\MDGUITestBrace}
+\newcommand{\MDGUIOpaque}{\ifMDGUITestMapping
+\PackageError{mdgui-test}{Opaque macro expanded in mapper}{}\fi Opaque}
+\ExplSyntaxOn
+\cs_new_eq:NN \MDGUITestOriginalMapper \text_map_inline:nn
+\cs_set_protected:Npn \text_map_inline:nn #1#2
+  { \MDGUITestMappingtrue \global\advance\MDGUITestMaps by1\relax
+)tex");
+    if (poison) { trustedTex += QStringLiteral("\\{\n"); }
+    trustedTex += QString::fromUtf8(R"tex(
+    \MDGUITestOriginalMapper {#1}{#2} \MDGUITestMappingfalse }
+\ExplSyntaxOff
+\begin{Highlighting}[]
+\MDGUIOpaque{}\CommentTok{"Start\_)tex");
+    trustedTex += QStringLiteral("\\{̣́").repeated(20);
+    trustedTex += QString::fromUtf8(R"tex(\_End"}
+\end{Highlighting}
+\ifnum\MDGUITestMaps=0\relax
+\PackageError{mdgui-test}{Mapper canary was not exercised}{}\fi
+)tex");
+    const auto input = trustedDocument(source(QStringLiteral("x̣́"), "python"), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    if (poison) {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("Escape expanded in mapper"), result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    } else {
+        QVERIFY2(result.code == 0, result.error.constData());
+        const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+        QCOMPARE(extracted.code, 0);
+        const auto breaks = inspectBreaks(extracted.output, "Opaque" + code(QStringLiteral("{̣́")));
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QCOMPARE(breaks.interior, 0);
+        QVERIFY(breaks.total >= 2);
+    }
 }
 
 void CodeClusterTests::realPdf()
@@ -450,6 +559,9 @@ void CodeClusterTests::clusterContext_data()
     // fit the narrower paragraph is intentionally conservative when wrapping.
     QTest::newRow("continuation-width-conservative")
         << source(wideCluster(8) + "_Tail", {}) << QString() << false;
+    QTest::newRow("escaped-cluster-width-rejected")
+        << source(QStringLiteral("\"{") + QString(QChar(0x0eb3)).repeated(20) + u'"', "python")
+        << QString() << false;
 }
 
 void CodeClusterTests::clusterContext()
