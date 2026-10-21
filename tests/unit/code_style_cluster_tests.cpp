@@ -137,6 +137,8 @@ class CodeStyleClusterTests : public QObject {
 private slots:
     void initTestCase();
     void negativeControl();
+    void numericNegativeControl();
+    void standardStyles();
     void realPdf_data();
     void realPdf();
     void stylePreservation();
@@ -176,19 +178,108 @@ void CodeStyleClusterTests::negativeControl()
     QVERIFY(breaks.interior > 0);
 }
 
+void CodeStyleClusterTests::numericNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("numeric-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString text = QStringLiteral("0̒").repeated(20);
+    const auto input = trustedDocument(source(text), QStringLiteral(
+        "\\makeatletter\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_style_begin: "
+        "{\\exp_args:NV \\MDGUICodeOriginalAnyToken \\l_mdgui_code_style_command_tl}"
+        "\\ExplSyntaxOff\\makeatother"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeStyleClusterTests::standardStyles()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("standard-styles.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QStringList styles = {"AlertTok", "AnnotationTok", "AttributeTok", "BaseNTok",
+        "BuiltInTok", "CharTok", "CommentTok", "CommentVarTok", "ConstantTok", "ControlFlowTok",
+        "DataTypeTok", "DecValTok", "DocumentationTok", "ErrorTok", "ExtensionTok", "FloatTok",
+        "FunctionTok", "ImportTok", "InformationTok", "KeywordTok", "NormalTok", "OperatorTok",
+        "OtherTok", "PreprocessorTok", "RegionMarkerTok", "SpecialCharTok", "SpecialStringTok",
+        "StringTok", "VariableTok", "VerbatimStringTok", "WarningTok"};
+    const QList<QPair<QString, QString>> bases = {{"0", "0"}, {"x", "x"}, {"!", "!"},
+        {"\\{", "{"}, {"\\}", "}"}, {"\\_", "_"}, {"\\#", "#"}, {"\\$", "$"}, {"\\%", "%"},
+        {"\\&", "&"}, {"\\textbackslash{}", "\\"}};
+    const QString marks = QStringLiteral("̒́");
+    QString trustedTex = QString::fromUtf8(R"tex(
+\newcount\MDGUIStylePairs
+\ExplSyntaxOn
+\cs_new_eq:NN \MDGUIStyleResume \mdgui_code_style_resume:n
+\cs_set_protected:Npn \mdgui_code_style_resume:n #1
+  { \global\advance\MDGUIStylePairs by1\relax \MDGUIStyleResume {#1} }
+\ExplSyntaxOff
+\begin{Highlighting}[]
+)tex");
+    QStringList expected;
+    for (qsizetype index = 0; index < styles.size(); ++index) {
+        const auto& base = bases.at(index % bases.size());
+        const QString prefix = QStringLiteral("LongPrefixCase%1_").arg(index);
+        const QString tail = QStringLiteral("TailLongSuffix%1").arg(index);
+        trustedTex += QStringLiteral("%1\\%2{%3}\\%4{%5%6}\n")
+            .arg(prefix, styles.at(index), base.first, styles.at((index + 1) % styles.size()),
+                 marks, tail);
+        expected.append(prefix + base.second + marks + tail);
+    }
+    trustedTex += QStringLiteral("\\end{Highlighting}\n"
+        "\\ifnum\\MDGUIStylePairs=%1\\relax\\else"
+        "\\PackageError{mdgui-test}{Not every standard style pair was joined}{}\\fi")
+        .arg(styles.size());
+    const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    for (const auto& text : expected) {
+        const auto breaks = inspectBreaks(extracted.output, text);
+        QVERIFY2(breaks.complete, qPrintable(text + "\n" + QString::fromUtf8(extracted.output)));
+        QCOMPARE(breaks.interior, 0);
+        QVERIFY(breaks.total >= 2);
+    }
+}
+
 void CodeStyleClusterTests::realPdf_data()
 {
     QTest::addColumn<QString>("language");
     QTest::addColumn<QString>("cluster");
     QTest::addColumn<QString>("font");
+    QTest::addColumn<bool>("numeric");
     const QString dejaVu = QStringLiteral("DejaVu Sans Mono");
-    QTest::newRow("python-two-marks") << QStringLiteral("python") << QStringLiteral("\\̣́") << dejaVu;
+    QTest::newRow("python-two-marks") << QStringLiteral("python") << QStringLiteral("\\̣́")
+        << dejaVu << false;
     QTest::newRow("python-liberation") << QStringLiteral("python") << QStringLiteral("\\̣́")
-        << QStringLiteral("Liberation Mono");
-    QTest::newRow("python-one-mark") << QStringLiteral("python") << QStringLiteral("\\́") << dejaVu;
-    QTest::newRow("plain-control") << QString() << QStringLiteral("\\̣́") << dejaVu;
+        << QStringLiteral("Liberation Mono") << false;
+    QTest::newRow("python-one-mark") << QStringLiteral("python") << QStringLiteral("\\́")
+        << dejaVu << false;
+    QTest::newRow("plain-control") << QString() << QStringLiteral("\\̣́") << dejaVu << false;
     QTest::newRow("unknown-control") << QStringLiteral("mdgui-unknown")
-        << QStringLiteral("\\̣́") << dejaVu;
+        << QStringLiteral("\\̣́") << dejaVu << false;
+    QTest::newRow("python-number") << QStringLiteral("python") << QStringLiteral("0̒")
+        << dejaVu << true;
+    QTest::newRow("cpp-number") << QStringLiteral("cpp") << QStringLiteral("0̣́")
+        << dejaVu << true;
+    QTest::newRow("java-number") << QStringLiteral("java") << QStringLiteral("0̒")
+        << dejaVu << true;
+    QTest::newRow("javascript-number") << QStringLiteral("javascript") << QStringLiteral("0̣́")
+        << dejaVu << true;
+    QTest::newRow("bash-same-token-control") << QStringLiteral("bash") << QStringLiteral("\\̣́")
+        << dejaVu << false;
 }
 
 void CodeStyleClusterTests::realPdf()
@@ -196,13 +287,14 @@ void CodeStyleClusterTests::realPdf()
     QFETCH(QString, language);
     QFETCH(QString, cluster);
     QFETCH(QString, font);
+    QFETCH(bool, numeric);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
     const QString name = QString::fromLatin1(QTest::currentDataTag());
     const QString target = QDir(root).filePath(name + ".pdf");
     const QString path = QDir(root).filePath(name + ".md");
     QVERIFY(!QFile::exists(target));
-    const QString text = code(cluster);
+    const QString text = numeric ? cluster.repeated(20) : code(cluster);
     const QString markdown = source(text, language);
     QVERIFY(writeBytes(path, markdown.toUtf8()));
     ExportOptions options;
@@ -282,11 +374,13 @@ void CodeStyleClusterTests::replay()
     QVERIFY(!QFile::exists(target));
     const QString trustedTex = QString::fromUtf8(R"tex(
 \def\MDGUICodeStyledCluster#1{\PackageError{mdgui-test}{Unexpected style pair}{}}
-\let\MDGUICommentAlias\CommentTok
+\let\MDGUIOtherTok\CommentTok
+\let\MDGUIBaseTok\DecValTok
+\let\MDGUILiteralAlias=x
 \let\MDGUIBackslashAlias\textbackslash
 \newcommand{\MDGUIOpaque}{Opaque}
 \begin{Highlighting}[]
-StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{X}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUICommentAlias{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
+StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{XX}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUIOtherTok{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{я}\CommentTok{́}\ErrorTok{\MDGUILiteralAlias}\CommentTok{́}\MDGUIBaseTok{0}\CommentTok{́}\ErrorTok{'}\CommentTok{́}\DecValTok{{0}}\NormalTok{́}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
 \end{Highlighting}
 )tex");
     const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);
@@ -295,8 +389,8 @@ StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{X}\CommentTok{̣́}\ErrorTok{\textbackslash{}
     QVERIFY2(result.code == 0, result.error.constData());
     const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
     QCOMPARE(extracted.code, 0);
-    const QString expected = QStringLiteral("StartAAAAAAAAAAAAAAAAAAAAX̣́\\A\\\\̣́\\̣́\\̣́N"
-        "\\'Q\\OpaqueN\\ZEndZZZZZZZZZZZZZZZZZZZZ");
+    const QString expected = QStringLiteral("StartAAAAAAAAAAAAAAAAAAAAXX̣́\\A\\\\̣́\\̣́\\̣́N"
+        "\\'Q\\OpaqueNя́x́0́'́0́\\ZEndZZZZZZZZZZZZZZZZZZZZ");
     QVERIFY2(inspectBreaks(extracted.output, expected).complete, extracted.output.constData());
 }
 

@@ -118,6 +118,23 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_run_tl
 \tl_new:N \l_mdgui_code_escape_tl
 \tl_new:N \l_mdgui_code_cluster_tl
+% Compare token identity, not meaning: even a command let to a character stays
+% opaque. Generate a letter from the first detokenized character only; neither
+% the original command nor an active token is expanded or used as a char code.
+\prg_new_protected_conditional:Npnn \mdgui_code_if_letter:nN #1#2 { TF }
+  {
+    \tl_if_eq:enTF { \char_generate:nn {`#1} {11} } {#2}
+      { \prg_return_true: } { \prg_return_false: }
+  }
+\prg_new_protected_conditional:Npnn \mdgui_code_if_literal:N #1 { TF }
+  {
+    \tl_if_eq:enTF { \token_to_str:N #1 } {#1}
+      { \prg_return_true: }
+      {
+        \exp_args:Ne \mdgui_code_if_letter:nNTF { \str_head:n {#1?} } #1
+          { \prg_return_true: } { \prg_return_false: }
+      }
+  }
 % Only these writer-owned, single-character escapes have no arguments and the
 % same grapheme class as the dummy base. Never text-expand an arbitrary macro.
 \prg_new_conditional:Npnn \mdgui_code_if_escape:N #1 { TF }
@@ -171,9 +188,9 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_collect_token:N #1
   {
-    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
-      { \mdgui_code_flush: #1 }
+    \mdgui_code_if_literal:NTF #1
       { \tl_put_right:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
+      { \mdgui_code_flush: #1 }
   }
 % Pandoc terminates this control word with an empty group. Recognize only that
 % exact form; replay other groups unchanged through fvextra, without expansion.
@@ -193,39 +210,102 @@ local clusterHeader = [=[\makeatletter
       }
       { \MDGUICodeOriginalAnyToken \textbackslash {#1} }
   }
-% Python strings can split a backslash and its marks into ErrorTok/CommentTok.
-% Match only this exact writer-owned pair, without expanding either command.
+% Only standard writer-owned style commands are transparent to this adapter.
+% Do not recognize aliases or arbitrary commands by expanding their meanings.
+\prg_new_conditional:Npnn \mdgui_code_if_style:N #1 { TF }
+  {
+    \str_case:nnTF {#1}
+      {
+        {\AlertTok}{} {\AnnotationTok}{} {\AttributeTok}{} {\BaseNTok}{}
+        {\BuiltInTok}{} {\CharTok}{} {\CommentTok}{} {\CommentVarTok}{}
+        {\ConstantTok}{} {\ControlFlowTok}{} {\DataTypeTok}{} {\DecValTok}{}
+        {\DocumentationTok}{} {\ErrorTok}{} {\ExtensionTok}{} {\FloatTok}{}
+        {\FunctionTok}{} {\ImportTok}{} {\InformationTok}{} {\KeywordTok}{}
+        {\NormalTok}{} {\OperatorTok}{} {\OtherTok}{} {\PreprocessorTok}{}
+        {\RegionMarkerTok}{} {\SpecialCharTok}{} {\SpecialStringTok}{}
+        {\StringTok}{} {\VariableTok}{} {\VerbatimStringTok}{} {\WarningTok}{}
+      }
+      { \prg_return_true: } { \prg_return_false: }
+  }
+% These bases have the dummy's default grapheme class. This is deliberately not
+% a parser for multi-character, nested, active or general Unicode arguments.
+\prg_new_protected_conditional:Npnn \mdgui_code_if_base_token:N #1 { TF }
+  {
+    \mdgui_code_if_escape:NTF #1 { \prg_return_true: }
+      {
+        \mdgui_code_if_literal:NTF #1
+          {
+            \bool_lazy_and:nnTF
+              { \int_compare_p:nNn {`#1} > {32} }
+              { \int_compare_p:nNn {`#1} < {127} }
+              { \prg_return_true: } { \prg_return_false: }
+          }
+          { \prg_return_false: }
+      }
+  }
+\prg_new_protected_conditional:Npnn \mdgui_code_if_base:n #1 { TF }
+  {
+    \tl_if_eq:nnTF {#1} {\textbackslash{}}
+      { \prg_return_true: }
+      {
+        \tl_if_single_token:nTF {#1}
+          {
+            \tl_if_head_is_N_type:nTF {#1}
+              { \mdgui_code_if_base_token:NTF #1
+                  { \prg_return_true: } { \prg_return_false: } }
+              { \prg_return_false: }
+          }
+          { \prg_return_false: }
+      }
+  }
+\tl_new:N \l_mdgui_code_style_command_tl
+\tl_new:N \l_mdgui_code_style_prefix_tl
+\tl_new:N \l_mdgui_code_style_mark_command_tl
 \tl_new:N \l_mdgui_code_style_arg_tl
 \tl_new:N \l_mdgui_code_style_run_tl
 \tl_new:N \l_mdgui_code_style_marks_tl
 \tl_new:N \l_mdgui_code_style_rest_tl
 \tl_new:N \l_mdgui_code_style_output_tl
 \cs_new_protected:Npn \mdgui_code_style_pair:
+  { \mdgui_code_style_begin: }
+\cs_new_protected:Npn \mdgui_code_style_begin:
   {
+    \tl_set_eq:NN \l_mdgui_code_style_prefix_tl \l_mdgui_code_style_command_tl
     \peek_catcode:NTF \c_group_begin_token
-      { \mdgui_code_style_error:n }
-      { \MDGUICodeOriginalAnyToken \ErrorTok }
+      { \mdgui_code_style_base:n }
+      { \mdgui_code_style_replay:n {} }
   }
-\cs_new_protected:Npn \mdgui_code_style_error:n #1
+\cs_new_protected:Npn \mdgui_code_style_original:n #1
+  { \MDGUICodeOriginalAnyToken #1 }
+\cs_new_protected:Npn \mdgui_code_style_replay:n #1
   {
-    \tl_if_eq:nnTF {#1} {\textbackslash{}}
+    \tl_set:Nx \l_mdgui_code_style_output_tl
+      { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
+    \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+  }
+\cs_new_protected:Npn \mdgui_code_style_base:n #1
+  {
+    \tl_set:Nx \l_mdgui_code_style_prefix_tl
+      { \exp_not:V \l_mdgui_code_style_command_tl { \exp_not:n {#1} } }
+    \mdgui_code_if_base:nTF {#1}
       {
         \peek_N_type:TF { \mdgui_code_style_next:N }
-          { \MDGUICodeOriginalAnyToken \ErrorTok {#1} }
+          { \mdgui_code_style_replay:n {} }
       }
-      { \MDGUICodeOriginalAnyToken \ErrorTok {#1} }
+      { \mdgui_code_style_replay:n {} }
   }
 \cs_new_protected:Npn \mdgui_code_style_next:N #1
   {
-    \str_if_eq:nnTF {#1} {\CommentTok}
+    \mdgui_code_if_style:NTF #1
       {
+        \tl_set:Nn \l_mdgui_code_style_mark_command_tl {#1}
         \peek_catcode:NTF \c_group_begin_token
-          { \mdgui_code_style_comment:n }
-          { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} #1 }
+          { \mdgui_code_style_argument:n }
+          { \mdgui_code_style_replay:n {#1} }
       }
-      { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} #1 }
+      { \mdgui_code_style_replay:n {#1} }
   }
-\cs_new_protected:Npn \mdgui_code_style_comment:n #1
+\cs_new_protected:Npn \mdgui_code_style_argument:n #1
   {
     \tl_set:Nn \l_mdgui_code_style_arg_tl {#1}
     \tl_set:Nn \l_mdgui_code_style_run_tl {a}
@@ -238,9 +318,9 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_style_token:N #1
   {
-    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
-      { \mdgui_code_style_finish:w #1 }
+    \mdgui_code_if_literal:NTF #1
       { \tl_put_right:Nn \l_mdgui_code_style_run_tl {#1} \mdgui_code_style_collect: }
+      { \mdgui_code_style_finish:w #1 }
   }
 \cs_new_protected:Npn \mdgui_code_style_finish:w #1 \q_stop
   {
@@ -260,25 +340,35 @@ local clusterHeader = [=[\makeatletter
         \tl_set:Nx \l_mdgui_code_style_output_tl
           {
             \exp_not:N \MDGUICodeStyledCluster
-              { \exp_not:N \ErrorTok {\exp_not:N \textbackslash{}}
-                \exp_not:N \CommentTok {\exp_not:V \l_mdgui_code_style_marks_tl} }
+              { \exp_not:V \l_mdgui_code_style_prefix_tl
+                \exp_not:V \l_mdgui_code_style_mark_command_tl
+                  {\exp_not:V \l_mdgui_code_style_marks_tl} }
           }
         \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
         \exp_args:NV \mdgui_code_style_resume:n \l_mdgui_code_style_rest_tl
       }
   }
 \cs_new_protected:Npn \mdgui_code_style_fallback:n #1
-  { \MDGUICodeOriginalAnyToken \ErrorTok {\textbackslash{}} \CommentTok {#1} }
+  {
+    \tl_set:Nx \l_mdgui_code_style_rest_tl
+      { \exp_not:V \l_mdgui_code_style_mark_command_tl { \exp_not:n {#1} } }
+    \exp_args:NV \mdgui_code_style_replay:n \l_mdgui_code_style_rest_tl
+  }
 \cs_new_protected:Npn \mdgui_code_style_resume:n #1
   {
     \tl_if_empty:nTF {#1} { \FV@Break@Scan }
-      { \MDGUICodeOriginalAnyToken \CommentTok {#1} }
+      {
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          { \exp_not:V \l_mdgui_code_style_mark_command_tl { \exp_not:n {#1} } }
+        \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+      }
   }
 \cs_new_protected:Npn \MDGUICodeAnyToken #1
   {
     % Fancyvrb's active spaces/quotes are formatting tokens, not literal text.
     % Passing them to text_expand would expand their numeric/font arguments.
-    \bool_lazy_or:nnTF { \token_if_cs_p:N #1 } { \token_if_active_p:N #1 }
+    \mdgui_code_if_literal:NTF #1
+      { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
       {
         \mdgui_code_if_escape:NTF #1
           {
@@ -290,13 +380,16 @@ local clusterHeader = [=[\makeatletter
             \str_if_eq:nnTF {#1} {\textbackslash}
               { \mdgui_code_backslash: }
               {
-                \str_if_eq:nnTF {#1} {\ErrorTok}
-                  { \mdgui_code_style_pair: }
+                \mdgui_code_if_style:NTF #1
+                  {
+                    \tl_set:Nn \l_mdgui_code_style_command_tl {#1}
+                    \str_if_eq:nnTF {#1} {\ErrorTok}
+                      { \mdgui_code_style_pair: } { \mdgui_code_style_begin: }
+                  }
                   { \MDGUICodeOriginalAnyToken #1 }
               }
           }
       }
-      { \tl_set:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
   }
 \newcommand{\MDGUICodeEnableClusters}{%
   \cs_set_eq:NN \FV@Break@AnyToken \MDGUICodeAnyToken}

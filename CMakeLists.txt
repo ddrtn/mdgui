@@ -340,7 +340,7 @@ if(BUILD_TESTING)
         MDGUI_CODE_FILTER="${CMAKE_CURRENT_SOURCE_DIR}/assets/export/latex_code.lua")
     add_test(NAME mdgui_code_style_cluster_tests COMMAND mdgui_code_style_cluster_tests)
     set_tests_properties(mdgui_code_style_cluster_tests PROPERTIES
-        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 600 RUN_SERIAL TRUE)
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 900 RUN_SERIAL TRUE)
     add_executable(mdgui_text_wrap_tests tests/unit/text_wrap_tests.cpp)
     target_link_libraries(mdgui_text_wrap_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_text_wrap_tests PRIVATE

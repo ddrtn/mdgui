@@ -242,7 +242,7 @@ establish correct positioning of italic marks or general Unicode shaping.
 
 ### Exact ErrorTok/CommentTok pair (FT-PDF-CODE-04b4)
 
-The scanner now recognizes exactly `\ErrorTok{\textbackslash{}}` followed by
+The initial adapter recognized exactly `\ErrorTok{\textbackslash{}}` followed by
 `\CommentTok` whose argument starts with literal extending marks. It reads only
 the leading literal run, segments a dummy base with that run, and takes the
 first cluster's tail. Commands, groups and active tokens never enter the mapper.
@@ -258,10 +258,49 @@ scoped exception to unboxed literal-run output. The width is the box's advance,
 not its ink bounds. Oversized pairs fail with the existing cluster diagnostic
 and do not replace the destination or shrink the font.
 
-This is **not a general syntax-macro parser**. Different style pairs, arbitrary
-arguments/macros, nested groups and active tokens are not joined. It does not
+This was **not a general syntax-macro parser**. Different style pairs, arbitrary
+arguments/macros, nested groups and active tokens were not joined. It does not
 repair accent positioning across different fonts or establish full Unicode
 shaping. Markdown, the source AST and plain verbatim remain unchanged.
+
+### Standard style pairs (FT-PDF-CODE-04b5)
+
+The adapter now accepts the exact names of Pandoc's 31 standard highlighting
+commands on either side. The complete first argument must be one printable
+literal ASCII character (U+0021–U+007E), one of the seven supported escapes, or
+`\textbackslash{}`. Only a flat literal extending-mark prefix of the next
+argument is joined. This covers, for example, `\DecValTok{0}` followed by
+`\NormalTok` in Python/C++/Java or `\ErrorTok` in JavaScript. Both original
+styles and the rest of the second argument are retained. The existing common
+parent box and actual-width guard are reused, without changing Markdown/AST.
+
+The allowlist compares command names, never their expanded meanings. An alias
+ending in `Tok` is still opaque. Multi-character first arguments, non-ASCII
+bases, nested groups, active tokens and arbitrary macros are not joined; the
+consumed stream is passed unchanged to the original scanner. This is not a
+general macro parser or a repair for font shaping.
+
+Literal collection also compares exact tokens, not just their meanings: a
+control sequence assigned to a letter is not a letter token. Only category-11
+and category-12 character tokens enter the mapper. This identity check is used
+for both ordinary literal runs and the second style's prefix, so falling back
+does not subsequently feed a character alias to the text mapper.
+
+### Font-positioning diagnosis
+
+A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,
+reproduced the italic DejaVu Sans Mono problem on this host. At 10 pt,
+`x` plus U+0301/U+0323 had an advance of 18.06152 pt versus 6.02051 pt for
+`x` alone. Selecting `Script=Latin` or explicitly enabling `mark`, `mkmk` and
+`ccmp` did not change that result. The tested Liberation Mono Italic and Hack
+Italic kept their cluster advance equal to their base advance; these are
+diagnostic comparisons, not an automatic font substitution policy. The PDF
+probe was also inspected visually. Artifacts: `../mdgui-build/code-shaping-check/`.
+
+An [upstream HarfBuzz discussion](https://github.com/harfbuzz/harfbuzz/discussions/2790)
+also records specific DejaVu Sans Mono mark-class/anchor defects. It does not
+establish the exact cause for every mark in the installed fonts. Correct
+positioning remains open; preserving a grapheme boundary does not prove it.
 
 ### Regression checks
 
@@ -283,6 +322,16 @@ Trusted synthetic boxes test height plus depth at exactly the limit and one
 scaled point (1/65536 pt) on either side. A simulated package without the public
 hook verifies fail-closed behavior. Set `MDGUI_CODE_LIMIT_ARTIFACTS` to a fresh
 existing directory to retain its PDFs and generated Markdown examples.
+
+`mdgui_code_style_cluster_tests` checks both cross-style negative controls,
+real Pandoc tokenization in Python/C++/Java/JavaScript and a same-token Bash
+control. A trusted fixture exercises all 31 standard names, printable ASCII
+bases and the known escapes, and counts successful joins. Independent Qt
+grapheme boundaries are checked against PDF extraction. Replay tests reject
+multi-character/non-ASCII bases, nested groups, active quotes and command or
+character aliases without losing text. Existing color/font, mapper-canary,
+width-boundary and destination-preservation checks remain. Set
+`MDGUI_CODE_STYLE_ARTIFACTS` to a fresh existing directory to retain its PDFs.
 
 PDF extraction may introduce whitespace at visual wraps; the Markdown remains
 the authoritative source for exact whitespace and physical lines. Text checks
