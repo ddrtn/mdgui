@@ -156,10 +156,42 @@ Set `MDGUI_CODE_CLUSTER_ARTIFACTS` to a fresh existing directory to retain PDFs.
 
 This is a **bounded combining-mark fix, not complete UAX #29 support**. Escaped
 characters and syntax-macro/group boundaries still delimit runs. Emoji/ZWJ,
-Indic/Hangul, clusters wider than the available area and cross-token clusters
-need dedicated coverage and implementation. A font's italic accent positioning
+Indic/Hangul and cross-token clusters need dedicated coverage and implementation.
+Oversized mapped literal clusters are rejected as described below; this is not
+general grapheme shaping. A font's italic accent positioning
 can remain poor even when no line break divides the cluster; glyph shaping,
 font coverage and line-break safety are separate acceptance checks.
+
+### Oversized literal clusters (FT-PDF-CODE-04b1)
+
+Keeping a cluster together does not guarantee that it fits. A font-covered Lao
+consonant followed by 20 spacing vowel marks remains one cluster in the Qt
+boundary oracle. Without this guard, it exports successfully with its complete
+text, but extends beyond the right margin of a valid 20 mm code area.
+
+The adapter now measures each mapped multi-codepoint literal cluster when the
+break buffer is **typeset**, inside the actual syntax-token font, not while
+scanning before italic/bold styles apply. Its advance must not exceed the
+current `\linewidth`; equality is accepted. The measurement box is not emitted:
+the original text is typeset normally, without adding a box around the cluster,
+changing fonts, reducing size, or rewriting the AST/Markdown.
+
+In wrapped physical lines fvextra's paragraph width already excludes the fixed
+1 em continuation indent and container margins. The guard conservatively
+requires the cluster to fit that width even if it could fit only the wider
+first visual line. Unwrapped lines do not run the break scanner. Failure gives
+a Russian explanation, preserves any previous PDF/source and cleans job files.
+
+The cluster test suite includes an unchecked overflow, sufficient/insufficient
+page widths, plain/unknown-language/italic Python code, a narrower quote,
+new/existing targets and the exact width with one scaled point on either side
+in regular/italic fonts. Trusted synthetic token formatting verifies deferred
+font selection; a cluster fitting only the first line verifies the conservative
+continuation policy. This is a check of advance width, **not ink bounds or
+correct shaping**. Single code points, escaped characters and cross-macro
+clusters are outside this additional guard; the general Unicode task remains
+open. Missing glyphs and oversized physical-line height keep their separate
+diagnostics.
 
 ### Regression checks
 

@@ -58,6 +58,17 @@ local header = [=[\usepackage{fvextra}[2022/11/30]
   .. options .. '}\n'
 
 local clusterHeader = [=[\makeatletter
+% Run the check when the buffer is typeset, inside Pandoc's actual token font,
+% not during scanning (before e.g. CommentTok has selected its italic shape).
+% Measure without boxing the output: retain shaping, metrics and extraction.
+\newsavebox{\MDGUICodeClusterBox}
+\newcommand{\MDGUICodeCheckCluster}[1]{%
+\sbox{\MDGUICodeClusterBox}{#1}%
+\ifdim\wd\MDGUICodeClusterBox>\linewidth
+\PackageError{mdgui}{MDGUI code cluster exceeds line width}%
+{Enlarge the code area or reduce nesting. The cluster was not split.}%
+\csname @@end\endcsname
+\fi}
 % fvextra inserts a discretionary between code points, which also interrupts
 % combining-mark shaping. Segment literal runs before adding discretionaries.
 % Commands and groups remain with fvextra: never expand source-owned tokens.
@@ -90,7 +101,7 @@ local clusterHeader = [=[\makeatletter
       {The~fvextra~scanner~contract~has~changed.} \csname @@end\endcsname }
 \cs_new_eq:NN \MDGUICodeOriginalAnyToken \FV@Break@AnyToken
 \tl_new:N \l_mdgui_code_run_tl
-\cs_new_protected:Npn \mdgui_code_cluster:n #1
+\cs_new_protected:Npn \mdgui_code_append_cluster:n #1
   {
     \ifx\FV@LastToken\FV@FVSpaceToken
       \FV@BreakBuffer@Append{#1}
@@ -98,6 +109,14 @@ local clusterHeader = [=[\makeatletter
       \FV@BreakBuffer@Append{\FancyVerbBreakAnywhereBreak#1}
     \fi
     \let\FV@LastToken\FV@Undefined
+  }
+\cs_new_protected:Npn \mdgui_code_cluster:n #1
+  {
+    % A single code point does not need the additional multi-point guard.
+    % In a wrapped paragraph linewidth already excludes continuation indent.
+    \tl_if_single_token:nTF {#1}
+      { \mdgui_code_append_cluster:n {#1} }
+      { \mdgui_code_append_cluster:n {\MDGUICodeCheckCluster{#1}#1} }
   }
 \cs_new_protected:Npn \mdgui_code_flush:
   {

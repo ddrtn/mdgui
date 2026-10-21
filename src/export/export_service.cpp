@@ -743,6 +743,10 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
             message = tr("PDF: область кода слишком узкая для отступа продолжения и одного символа. "
                          "Увеличьте область печати или уменьшите вложенность списка/цитаты. "
                          "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
+        } else if (m_log.contains("! Package mdgui Error: MDGUI code cluster exceeds line width.")) {
+            message = tr("PDF: неразрывный кластер кода шире строки в выбранном шрифте. "
+                         "Увеличьте область печати или уменьшите вложенность списка/цитаты. "
+                         "Шрифт не уменьшен; прежний результат не заменён.\n\n%1").arg(message);
         } else if (m_log.contains("MDGUI code text mapper unavailable")
                    || m_log.contains("MDGUI code break scanner unavailable")) {
             message = tr("PDF: недоступен механизм безопасного переноса Unicode в коде. "

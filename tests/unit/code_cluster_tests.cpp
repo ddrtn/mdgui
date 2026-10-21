@@ -11,6 +11,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTextBoundaryFinder>
+#include <QXmlStreamReader>
 
 namespace {
 QByteArray readBytes(const QString& path)
@@ -96,17 +97,38 @@ Breaks inspectBreaks(const QByteArray& raw, const QString& expected)
     return result;
 }
 
-QByteArray disableMapper(const QString& markdown)
+QByteArray trustedDocument(const QString& markdown, const QString& trustedTex)
 {
     const auto parsed = run("pandoc", {"--from=gfm", "--to=json"}, markdown.toUtf8());
     if (parsed.code != 0) { return {}; }
     auto document = QJsonDocument::fromJson(parsed.output).object();
     auto blocks = document.value("blocks").toArray();
     // Trusted test control only. Application Markdown never receives raw TeX.
-    blocks.prepend(QJsonObject{{"t", "RawBlock"}, {"c", QJsonArray{"latex",
-        "\\makeatletter\\let\\FV@Break@AnyToken\\MDGUICodeOriginalAnyToken\\makeatother"}}});
+    blocks.prepend(QJsonObject{{"t", "RawBlock"}, {"c", QJsonArray{"latex", trustedTex}}});
     document["blocks"] = blocks;
     return QJsonDocument(document).toJson();
+}
+
+QByteArray disableMapper(const QString& markdown)
+{
+    return trustedDocument(markdown, QStringLiteral(
+        "\\makeatletter\\let\\FV@Break@AnyToken\\MDGUICodeOriginalAnyToken\\makeatother"));
+}
+
+QString wideCluster(int marks = 20)
+{
+    // Lao AM is a spacing mark: this deliberately long cluster has nonzero
+    // advances, unlike the zero-advance accents in the original regression.
+    return QStringLiteral("ກ") + QString(QChar(0x0eb3)).repeated(marks);
+}
+
+QStringList pdfArguments(const QString& target)
+{
+    return {"--from=json", "--standalone", "--pdf-engine=xelatex",
+        "--pdf-engine-opt=-halt-on-error", "--variable=mainfont:DejaVu Serif",
+        "--variable=monofont:DejaVu Sans Mono",
+        "--variable=geometry:paperwidth=70mm,paperheight=140mm,margin=25mm",
+        QStringLiteral("--lua-filter=") + MDGUI_CODE_FILTER, "--output=" + target};
 }
 } // namespace
 
@@ -118,6 +140,13 @@ private slots:
     void negativeControl();
     void realPdf_data();
     void realPdf();
+    void wideClusterNegativeControl();
+    void wideClusterPdf_data();
+    void wideClusterPdf();
+    void clusterWidthBoundary_data();
+    void clusterWidthBoundary();
+    void clusterContext_data();
+    void clusterContext();
     void unavailableMapper_data();
     void unavailableMapper();
     void asciiDoesNotNeedMapper();
@@ -235,6 +264,219 @@ void CodeClusterTests::realPdf()
     QVERIFY2(breaks.complete, extracted.output.constData());
     QVERIFY(breaks.total >= 2);
     QCOMPARE(breaks.interior, 0);
+}
+
+void CodeClusterTests::wideClusterNegativeControl()
+{
+    const QString text = wideCluster();
+    QTextBoundaryFinder finder(QTextBoundaryFinder::Grapheme, text);
+    QCOMPARE(finder.toNextBoundary(), text.size());
+    QCOMPARE(finder.toNextBoundary(), -1);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("wide-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    // Leave the mapper and the existing width/height/glyph guards enabled.
+    // Before the fix this definition is harmless; afterwards it disables only
+    // the new guard, not cluster-safe wrapping itself.
+    const auto input = trustedDocument(source(text, {}), QStringLiteral(
+        "\\def\\MDGUICodeCheckCluster#1{}"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto bbox = run("pdftotext", {"-bbox", target, "-"});
+    QCOMPARE(bbox.code, 0);
+    QXmlStreamReader xml(bbox.output);
+    bool outside = false;
+    bool complete = false;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == "word") {
+            const qreal right = xml.attributes().value("xMax").toDouble();
+            const QString word = xml.readElementText();
+            if (canonical(word) == canonical(text)) {
+                complete = true;
+                outside = right > (70 - 25) * 72 / 25.4 + 1;
+            }
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QVERIFY(complete);
+    QVERIFY(outside); // Full font coverage and extraction do not prove fit.
+}
+
+void CodeClusterTests::wideClusterPdf_data()
+{
+    QTest::addColumn<QString>("language");
+    QTest::addColumn<int>("widthMm");
+    QTest::addColumn<int>("marks");
+    QTest::addColumn<bool>("nested");
+    QTest::addColumn<bool>("accepted");
+    QTest::addColumn<bool>("previous");
+    QTest::newRow("wide-plain-rejected") << QString() << 70 << 20 << false << false << true;
+    QTest::newRow("wide-unknown-rejected") << QStringLiteral("unknown-mdgui")
+        << 70 << 20 << false << false << true;
+    QTest::newRow("wide-italic-new-target-rejected") << QStringLiteral("python")
+        << 70 << 20 << false << false << false;
+    QTest::newRow("wide-plain-a4-fits") << QString() << 210 << 20 << false << true << false;
+    QTest::newRow("wide-italic-a4-fits") << QStringLiteral("python")
+        << 210 << 20 << false << true << false;
+    QTest::newRow("same-cluster-wider-body-fits") << QString()
+        << 100 << 20 << false << true << false;
+    QTest::newRow("same-body-quote-rejected") << QString()
+        << 100 << 20 << true << false << true;
+    QTest::newRow("short-cluster-narrow-body-fits") << QStringLiteral("python")
+        << 70 << 3 << false << true << true;
+}
+
+void CodeClusterTests::wideClusterPdf()
+{
+    QFETCH(QString, language);
+    QFETCH(int, widthMm);
+    QFETCH(int, marks);
+    QFETCH(bool, nested);
+    QFETCH(bool, accepted);
+    QFETCH(bool, previous);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString target = QDir(root).filePath(name + ".pdf");
+    const QString sourcePath = QDir(root).filePath(name + ".md");
+    QVERIFY(!QFile::exists(target));
+    const QString text = language == "python"
+        ? u'"' + wideCluster(marks) + u'"' : wideCluster(marks);
+    QString markdown = source(text, language);
+    if (nested) { markdown = "> " + markdown.trimmed().replace("\n", "\n> ") + "\n"; }
+    QVERIFY(writeBytes(sourcePath, markdown.toUtf8()));
+    if (previous) { QVERIFY(writeBytes(target, "previous PDF")); }
+    ExportOptions options;
+    if (widthMm != 210) {
+        options.page.paper = PageOptions::Paper::Custom;
+        options.page.widthMm = widthMm;
+        options.page.heightMm = 140;
+    }
+    options.overwrite = previous;
+    ExportService service(nullptr, {}, QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QString error;
+    QVERIFY2(service.start(markdown, sourcePath, target, ExportService::Format::Pdf, options, &error),
+             qPrintable(error));
+    QVERIFY(!finished.isEmpty() || finished.wait(60000));
+    const QString message = finished.first().at(1).toString();
+    QVERIFY2(finished.first().at(0).toBool() == accepted, qPrintable(message));
+    QVERIFY(!service.isBusy());
+    QCOMPARE(readBytes(sourcePath), markdown.toUtf8());
+    QVERIFY(QDir(root).entryList({".mdgui-export-*"}, QDir::Dirs | QDir::Hidden).isEmpty());
+    if (!accepted) {
+        QVERIFY2(message.contains("кластер кода шире строки"), qPrintable(message));
+        QVERIFY(message.contains("MDGUI code cluster exceeds line width"));
+        QVERIFY(!message.contains("Missing character:"));
+        if (previous) { QCOMPARE(readBytes(target), QByteArray("previous PDF")); }
+        else { QVERIFY(!QFile::exists(target)); }
+        return;
+    }
+    QVERIFY(readBytes(target).startsWith("%PDF-"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+    const auto bbox = run("pdftotext", {"-bbox", target, "-"});
+    QCOMPARE(bbox.code, 0);
+    QXmlStreamReader xml(bbox.output);
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == "word") {
+            const qreal right = xml.attributes().value("xMax").toDouble();
+            QVERIFY(right <= (widthMm - 25) * 72 / 25.4 + 0.5);
+        }
+    }
+    QVERIFY(!xml.hasError());
+}
+
+void CodeClusterTests::clusterWidthBoundary_data()
+{
+    QTest::addColumn<int>("delta");
+    QTest::addColumn<bool>("italic");
+    QTest::newRow("regular-below-one-sp") << -1 << false;
+    QTest::newRow("regular-exact") << 0 << false;
+    QTest::newRow("regular-above-one-sp") << 1 << false;
+    QTest::newRow("italic-below-one-sp") << -1 << true;
+    QTest::newRow("italic-exact") << 0 << true;
+    QTest::newRow("italic-above-one-sp") << 1 << true;
+}
+
+void CodeClusterTests::clusterWidthBoundary()
+{
+    QFETCH(int, delta);
+    QFETCH(bool, italic);
+    QTemporaryDir directory;
+    const QString target = directory.filePath("boundary.pdf");
+    const QString offset = delta < 0 ? "-1sp" : delta > 0 ? "+1sp" : "";
+    const QString cluster = wideCluster(3);
+    const auto input = trustedDocument(source(cluster, {}), QStringLiteral(
+        "\\begingroup\\ttfamily%1\\setbox0=\\hbox{%2}"
+        "\\linewidth=\\dimexpr\\wd0%3\\relax"
+        "\\MDGUICodeCheckCluster{%2}\\endgroup")
+        .arg(italic ? QStringLiteral("\\itshape") : QString(), cluster, offset));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    if (delta < 0) {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("MDGUI code cluster exceeds line width"),
+                 result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    } else {
+        QVERIFY2(result.code == 0, result.error.constData());
+        QVERIFY(readBytes(target).startsWith("%PDF-"));
+    }
+}
+
+void CodeClusterTests::clusterContext_data()
+{
+    QTest::addColumn<QString>("markdown");
+    QTest::addColumn<QString>("trustedTex");
+    QTest::addColumn<bool>("accepted");
+    // Prove that checking happens inside the syntax macro's selected font,
+    // not in the smaller font active during fvextra's token-scanning pass.
+    QTest::newRow("actual-italic-token-font")
+        << source(QStringLiteral("\"x̣́\""), "python")
+        << QStringLiteral("\\renewcommand{\\CommentTok}[1]{{"
+                          "\\fontsize{100}{100}\\selectfont\\itshape #1}}") << false;
+    QTest::newRow("fits-first-line-unwrapped")
+        << source(wideCluster(8), {}) << QString() << true;
+    // The first line is wider than continuations. Requiring every cluster to
+    // fit the narrower paragraph is intentionally conservative when wrapping.
+    QTest::newRow("continuation-width-conservative")
+        << source(wideCluster(8) + "_Tail", {}) << QString() << false;
+}
+
+void CodeClusterTests::clusterContext()
+{
+    QFETCH(QString, markdown);
+    QFETCH(QString, trustedTex);
+    QFETCH(bool, accepted);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_CLUSTER_ARTIFACTS", directory.path());
+    const QString name = QString::fromLatin1(QTest::currentDataTag());
+    const QString target = QDir(root).filePath(name + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto input = trustedDocument(markdown, trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    if (!accepted) {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("MDGUI code cluster exceeds line width"),
+                 result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    } else {
+        QVERIFY2(result.code == 0, result.error.constData());
+        const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+        QCOMPARE(extracted.code, 0);
+        QVERIFY2(inspectBreaks(extracted.output, wideCluster(8)).complete,
+                 extracted.output.constData());
+    }
 }
 
 void CodeClusterTests::unavailableMapper_data()
