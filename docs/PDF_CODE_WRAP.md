@@ -310,13 +310,12 @@ This avoids fvextra's otherwise unused `x` measurements, without changing the
 Droid Sans Fallback fixture uses explicit fontspec `Scale=1` because it lacks
 Latin `x`; this is a diagnostic profile, not automatic production font fallback.
 
-The Hangul LV+T fixture checks actual-class segmentation and line boundaries,
-not complete Korean export readiness. On this host Droid/XeTeX extracts trailing
-U+11A8 as compatibility U+3131 when styles are split. Its diagnostic test projects
-only that known mapping to inspect boundaries and emits a warning; the common
-exact-text oracle is unchanged. Copying Unicode and shaping for that profile
-remain unresolved. Other fixtures still require complete canonical-equivalent
-text without that projection.
+At the FT-PDF-CODE-04b6 stage the Hangul LV+T fixture checked actual-class
+segmentation and line boundaries, not complete Korean export readiness.
+Droid/XeTeX extracted trailing U+11A8 as compatibility U+3131. Its diagnostic
+test projected only that mapping to inspect boundaries and emitted a warning;
+the common exact-text oracle was unchanged. The copying limitation and temporary
+projection are superseded by FT-PDF-CODE-04b7a below; shaping remains unresolved.
 
 Verification on 2026-10-22: all 37 CTest sets passed sequentially (1117 checks,
 no failures/skips). The expanded style set passed 41 checks in 798.871 s; the
@@ -325,6 +324,72 @@ current Java lecture retained their text coordinates except for CreationDate.
 The before/after Unicode samples, Hangul diagnostic and lecture page 4 were
 inspected visually; misplaced accents and uncomposed Hangul remain limitations.
 Artifacts: `../mdgui-build/code-unicode-pair-check/`.
+
+### Unicode copying with ActualText (FT-PDF-CODE-04b7a)
+
+The XeTeX pipeline can lose Unicode even without this filter or style boundaries:
+the PDF produced with Droid Sans Fallback associates trailing Hangul U+11A8's
+glyph with U+3131 in ToUnicode, and extraction without ActualText returns U+3131.
+A standalone fontspec probe reproduced this for both one run and split colors.
+Only this installed font covers both U+AC00 and U+11A8; no additional fonts were
+installed or substituted.
+
+Fontconfig's charset also shows that this Droid file lacks U+1161 and the
+precomposed target syllable U+AC01. It covers the diagnostic LV+T input but is
+not a fully covering Korean font; its split-looking output alone cannot
+establish shaping behavior with a complete font.
+
+Each code environment now locally sets `\XeTeXgenerateactualtext=1`. XeTeX records
+the text it receives in the PDF's ActualText annotations rather than depending
+only on glyph-to-Unicode mapping. This documented primitive is available before
+our existing minimum engine version; see the
+[XeTeX reference, font primitives](https://mirrors.ibiblio.org/CTAN/info/xetexref/xetex-reference.pdf).
+No source text is encoded by our filter, interpolated into raw TeX, normalized or
+rewritten in the AST. Plain and highlighted code use the same setting; the
+surrounding document's prior value is restored by the environment's group.
+Strict missing-glyph checks remain independent and fatal: annotations are not
+evidence that every source glyph was drawn.
+
+The Hangul style-pair test now requires the complete original Unicode under the
+common canonical-equivalence oracle, without the former U+3131 projection.
+Dedicated controls disable only ActualText to reproduce the mapping defect;
+positive tests cover plain/highlighted runs and both outside parameter values.
+MuPDF provides an additional extractor check when installed, alongside Poppler.
+The missing-glyph negative control disables both guards explicitly to demonstrate
+the original visible/text loss, while production failure checks retain both.
+
+This does not repair shaping across differently colored runs or constitute an
+interactive copy/search test in a PDF reader. Those checks remain open under
+FT-PDF-CODE-04b7b. ActualText is not a byte-exact Markdown transport, nor a reason
+to weaken glyph, width or atomic-publication guards.
+
+Verification on 2026-10-22: all 37 CTest sets passed sequentially in 3911.12 s
+(1122 checks, no failures/skips). The style set passed 46 checks in 730.239 s,
+the existing cluster set 58 in 951.871 s. The old and corrected Hangul page
+rasters matched byte for byte; the unchanged split-looking syllables were
+inspected visually. The build had no compiler warnings. Artifacts and the
+standalone probe's ToUnicode/charset logs are in
+`../mdgui-build/hangul-actualtext-check/`. Windows resources were checked against
+the previous PE only, without rebuilding or running Windows.
+
+Only the current Java lecture was rerun (99.970 s): six native diagrams and full
+preview in both themes, all five exports, unchanged source SHA-256. Its complete
+extracted text retained canonical equivalence with the previous PDF; all 21
+pages stayed A4 portrait and all 21 images stayed at 150 PPI. ZIP ODT/EPUB and XML
+FB2/ODT passed integrity checks. Artifacts: `../mdgui-build/java-platform-actualtext-XmC22t/`.
+
+Exact `pdftotext -bbox` equality is **not** an acceptance result for this change:
+ActualText changes word grouping/extraction boxes even where the raster is
+identical. MuPDF paint traces retained glyph order/count, fonts, size matrices,
+colors and advances in eight old samples and the whole lecture. Small coordinate
+changes were observed: up to 0.02373 pt horizontally in the samples, and
+0.03192 pt horizontally / 0.00001 pt vertically in the lecture. At 100 DPI six
+sample rasters matched and two differed; 13 of the 21 lecture pages matched.
+Lecture page 4 and the active-character sample were inspected visually.
+The exact cause (including possible PDF command-grouping/rounding effects) has
+not been isolated; FT-PDF-CODE-04b7c tracks it. Existing geometry tests and their
+tolerances were not weakened. This is not a claim of pixel-identical layout or
+fixed mark positioning; another corpus document or actual reader was not run.
 
 ### Font-positioning diagnosis
 
@@ -368,7 +433,7 @@ real Pandoc tokenization in Python/C++/Java/JavaScript and a same-token Bash
 control. A trusted fixture exercises all 31 standard names, printable ASCII
 bases and the known escapes, and counts successful joins. Independent Qt
 grapheme boundaries are checked against PDF extraction. Replay tests reject
-multi-character/non-ASCII bases, nested groups, active quotes and command or
+multi-character bases, nested groups, active quotes and command or
 character aliases without losing text. Existing color/font, mapper-canary,
 width-boundary and destination-preservation checks remain. Set
 `MDGUI_CODE_STYLE_ARTIFACTS` to a fresh existing directory to retain its PDFs.

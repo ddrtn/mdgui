@@ -102,7 +102,8 @@ void CodeGlyphTests::negativeControl()
     const QString target = QDir(root).filePath("unchecked.pdf");
     QVERIFY(!QFile::exists(target));
     const auto input = inject("```\nStartMarker👩‍💻EndMarker\n```\n",
-                              "\\let\\MDGUICodeCheckGlyphs\\relax");
+                              "\\let\\MDGUICodeCheckGlyphs\\relax"
+                              "\\let\\MDGUICodePreserveText\\relax");
     QVERIFY(!input.isEmpty());
     const auto result = run("pandoc", arguments(target), input);
     QVERIFY2(result.code == 0, result.error.constData());

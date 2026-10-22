@@ -184,6 +184,8 @@ void CodeWrapTests::metadata()
     QVERIFY(header.contains("breaknonspaceingroup"));
     QVERIFY(header.contains("commandchars=none"));
     QVERIFY(header.contains("breakanywheresymbolpre={}"));
+    QVERIFY(header.contains("\\MDGUICodePreserveText"));
+    QVERIFY(header.contains("\\XeTeXgenerateactualtext=1"));
     QVERIFY(!header.contains("DO_NOT_READ")); // No source text can enter trusted raw TeX.
     if (form == 1) { meta["header-includes"] = includes.first(); }
     else if (form == 2) { meta["header-includes"] = QJsonObject{{"t", "MetaList"}, {"c", includes}}; }

@@ -148,6 +148,8 @@ private slots:
     void numericNegativeControl();
     void unicodeNegativeControl();
     void unicodeBoundaryOracle();
+    void actualText_data();
+    void actualText();
     void unicodePairs_data();
     void unicodePairs();
     void cjkSourceGlyphFailure();
@@ -251,6 +253,70 @@ void CodeStyleClusterTests::unicodeBoundaryOracle()
     QCOMPARE(hangul.interior, 1);
 }
 
+void CodeStyleClusterTests::actualText_data()
+{
+    QTest::addColumn<bool>("highlighted");
+    QTest::addColumn<bool>("enabled");
+    QTest::addColumn<int>("outside");
+    QTest::newRow("unchecked-plain") << false << false << 0;
+    QTest::newRow("unchecked-highlighted") << true << false << 0;
+    QTest::newRow("plain") << false << true << 0;
+    QTest::newRow("highlighted") << true << true << 0;
+    QTest::newRow("preserved-outside-setting") << false << true << 1;
+}
+
+void CodeStyleClusterTests::actualText()
+{
+    QFETCH(bool, highlighted);
+    QFETCH(bool, enabled);
+    QFETCH(int, outside);
+    const QString font = QStringLiteral("Droid Sans Fallback");
+    if (!QFontDatabase::families().contains(font)) { QSKIP(qPrintable(font + " unavailable")); }
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(
+        QStringLiteral("actual-text-") + QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString text = QStringLiteral("각").repeated(16);
+    // These literal controls are owned by the test, not application Markdown.
+    QString trustedTex = QStringLiteral("\\XeTeXgenerateactualtext=%1\\relax\n").arg(outside);
+    if (!enabled) {
+        trustedTex += QStringLiteral("\\renewcommand{\\MDGUICodePreserveText}"
+                                     "{\\XeTeXgenerateactualtext=0\\relax}\n");
+    }
+    trustedTex += highlighted ? QStringLiteral("\\begin{Highlighting}[]\n")
+                              : QStringLiteral("\\begin{verbatim}\n");
+    trustedTex += highlighted ? QStringLiteral("\\NormalTok{%1}\n").arg(text) : text + u'\n';
+    trustedTex += highlighted ? QStringLiteral("\\end{Highlighting}\n")
+                              : QStringLiteral("\\end{verbatim}\n");
+    trustedTex += QStringLiteral("\\ifnum\\XeTeXgenerateactualtext=%1\\relax\\else"
+        "\\PackageError{mdgui-test}{ActualText escaped code scope}{}\\fi\n").arg(outside);
+    const auto input = trustedDocument(source(QStringLiteral("가")), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target, font), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    if (!enabled) {
+        // A better font/engine mapping may remove the need for this control.
+        // It must not make the positive preservation checks conditional.
+        if (breaks.complete) { QSKIP("Font/engine already preserves the source Unicode"); }
+        QVERIFY(extracted.output.contains(QStringLiteral("ㄱ").toUtf8()));
+        return;
+    }
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+    QVERIFY(breaks.total >= 1);
+    if (!QStandardPaths::findExecutable("mutool").isEmpty()) {
+        const auto independent = run("mutool", {"draw", "-F", "txt", target});
+        QCOMPARE(independent.code, 0);
+        QVERIFY2(canonical(QString::fromUtf8(independent.output)).contains(canonical(text)),
+                 independent.output.constData());
+    }
+}
+
 void CodeStyleClusterTests::unicodePairs_data()
 {
     QTest::addColumn<QString>("base");
@@ -272,7 +338,7 @@ void CodeStyleClusterTests::unicodePairs_data()
         << QStringLiteral("Symbola") << false << false << QString();
     QTest::newRow("regional-indicators-odd-prefix") << QStringLiteral("🇷") << QStringLiteral("🇺")
         << QStringLiteral("Symbola") << false << false << QStringLiteral("🇷🇷🇷");
-    QTest::newRow("hangul-lv-t-boundaries-only") << QStringLiteral("가") << QStringLiteral("ᆨ")
+    QTest::newRow("hangul-lv-t") << QStringLiteral("가") << QStringLiteral("ᆨ")
         << QStringLiteral("Droid Sans Fallback") << true << true << QString();
     QTest::newRow("separate-cyrillic-letters") << QStringLiteral("я") << QStringLiteral("Б")
         << dejaVu << false << true << QString();
@@ -319,21 +385,16 @@ void CodeStyleClusterTests::unicodePairs()
     const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
     QCOMPARE(extracted.code, 0);
     const QString expected = prefix + (base + continuation).repeated(repeats);
-    auto breaks = inspectBreaks(extracted.output, expected);
-    if (!breaks.complete && font == "Droid Sans Fallback") {
-        // Diagnostic only: this font/engine maps trailing U+11A8 to the shared
-        // glyph's compatibility U+3131 in PDF extraction. Project only that
-        // known one-to-one mapping to inspect line boundaries. This does NOT
-        // pass exact Unicode preservation or change the common text oracle.
-        QString projected = QString::fromUtf8(extracted.output);
-        projected.replace(QChar(0x3131), QChar(0x11a8));
-        breaks = inspectBreaks(projected.toUtf8(), expected);
-        QVERIFY2(breaks.complete, extracted.output.constData());
-        QWARN("Droid/XeTeX Hangul Unicode extraction differs: boundaries only; copying is not fixed");
-    }
+    const auto breaks = inspectBreaks(extracted.output, expected);
     QVERIFY2(breaks.complete, extracted.output.constData());
     if (safeBoundaries) { QCOMPARE(breaks.interior, 0); }
     QVERIFY(breaks.total >= 1);
+    if (font == "Droid Sans Fallback" && !QStandardPaths::findExecutable("mutool").isEmpty()) {
+        const auto independent = run("mutool", {"draw", "-F", "txt", target});
+        QCOMPARE(independent.code, 0);
+        QVERIFY2(canonical(QString::fromUtf8(independent.output)).contains(canonical(expected)),
+                 independent.output.constData());
+    }
 }
 
 void CodeStyleClusterTests::cjkSourceGlyphFailure()

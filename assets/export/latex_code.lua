@@ -12,7 +12,7 @@ local options = 'breaklines,breakanywhere,breaknonspaceingroup,'
   -- Code spaces are cells, not stretchable/shrinkable prose glue. In particular
   -- TeX must not compress leading spaces to squeeze one more glyph on a line.
   .. 'formatcom={\\spaceskip=\\fontdimen2\\font\\relax\\xspaceskip=0pt\\relax'
-  .. '\\MDGUICodeCheckWidth\\MDGUICodeCheckGlyphs}'
+  .. '\\MDGUICodeCheckWidth\\MDGUICodeCheckGlyphs\\MDGUICodePreserveText}'
 local header = [=[\usepackage{fvextra}[2022/11/30]
 \makeatletter
 \@ifpackagelater{fvextra}{2022/11/30}{}{%
@@ -28,6 +28,10 @@ local header = [=[\usepackage{fvextra}[2022/11/30]
 \fi\fi
 % Local to each code environment, including its unwrapped measurement pass.
 \newcommand{\MDGUICodeCheckGlyphs}{\tracinglostchars=3\relax}
+% Keep original Unicode in PDF ActualText instead of relying on a glyph's
+% possibly ambiguous ToUnicode mapping. This is local to code, not prose;
+% the engine encodes its own input, with no source interpolation into TeX.
+\newcommand{\MDGUICodePreserveText}{\XeTeXgenerateactualtext=1\relax}
 % formatcom runs after font setup and container margins. Reserve the fixed
 % continuation indent plus one actual mono cell, not a guessed character count.
 \newcommand{\MDGUICodeCheckWidth}{%
