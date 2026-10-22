@@ -486,6 +486,51 @@ not repeated, since production code and previous tests were unchanged. The
 current lecture's source SHA-256 remained unchanged. This completes the
 application-level assessment, not a general correction to driver rounding.
 
+### Multi-character ASCII bases (FT-PDF-CODE-04b8)
+
+The complete first standard-style argument may also contain multiple flat
+printable ASCII literals (U+0021–U+007E). This covers real Pandoc number, hex
+and float tokens, such as `\DecValTok{10}\NormalTok{̒}`. Validation compares
+exact character tokens without expanding commands, aliases or active tokens.
+Nested groups, spaces, embedded escapes and multi-character Unicode arguments
+remain opaque and are replayed unchanged.
+
+Only when the next style begins with a continuation of the last character's
+grapheme does the adapter split the first argument. Its leading characters keep
+their original style and ordinary ASCII break opportunities; even a prefix wider
+than the line remains wrappable. Only the last character and the following
+grapheme continuation share the existing width-checked box. The two original
+styles are siblings in the common parent, not nested, and the remainder retains
+the second style. No join means no rewrite of the first argument. Markdown/AST,
+source glyph checks, ActualText and atomic destination publication are unchanged.
+
+This is a bounded extension, not a general macro parser, multi-boundary context
+tracker or font-shaping fix. In particular, multi-character Unicode bases and
+regional-indicator parity across opaque styles remain separate work.
+
+Verification on 2026-10-22: the new positive Python fixture failed against the
+previous filter with two interior grapheme breaks, without losing text. The
+negative control still detects those breaks when the adapter is disabled.
+After the fix, all four real Python/C++/Java/JavaScript multi-character cases,
+all 31 standard styles, the long two-style prefix, opaque replay, expansion
+canaries and destination-preservation cases passed. The source and AST checks
+remain unchanged. All 38 CTest sets passed sequentially: 1138 checks, no
+failures/skips, 4853.54 s. The style set passed 55 checks in 1141.412 s; the
+existing cluster set passed 58 in 1217.418 s. The full one-job build had no
+compiler warnings. Artifacts: `../mdgui-build/code-multi-style-check/`.
+The existing Windows PE resources were checked, not Windows execution or a new
+Windows build. Reader applications and Typst were not exercised.
+
+Only the current Java lecture was repeated: six diagrams and full preview in
+both themes, all five exports, no failures, 100.311 s, unchanged source SHA-256.
+The lecture and eight baseline PDFs retained the complete `pdftotext -bbox`
+output after excluding only CreationDate, compared with FT-PDF-CODE-04b7a.
+All 21 pages stayed A4 portrait and 21 images retained 150 PPI. ODT/EPUB ZIP
+integrity and FB2/ODT XML passed. The Python before/after samples, long styled
+prefix and lecture page 4 were inspected visually; misplaced accents remain a
+font-positioning limitation. Artifacts: `../mdgui-build/java-platform-multi-style-LAGIBJ/`.
+The next corpus document was not run.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,
@@ -523,12 +568,14 @@ scaled point (1/65536 pt) on either side. A simulated package without the public
 hook verifies fail-closed behavior. Set `MDGUI_CODE_LIMIT_ARTIFACTS` to a fresh
 existing directory to retain its PDFs and generated Markdown examples.
 
-`mdgui_code_style_cluster_tests` checks both cross-style negative controls,
+`mdgui_code_style_cluster_tests` checks cross-style negative controls,
 real Pandoc tokenization in Python/C++/Java/JavaScript and a same-token Bash
 control. A trusted fixture exercises all 31 standard names, printable ASCII
-bases and the known escapes, and counts successful joins. Independent Qt
+bases and the known escapes, plus multi-character ASCII bases, and counts successful joins.
+An 80-character first argument verifies wrapping without boxing the whole token;
+red/bold and blue/italic styles are checked independently. Independent Qt
 grapheme boundaries are checked against PDF extraction. Replay tests reject
-multi-character bases, nested groups, active quotes and command or
+unsupported multi-character Unicode bases, nested groups, active quotes and command or
 character aliases without losing text. Existing color/font, mapper-canary,
 width-boundary and destination-preservation checks remain. Set
 `MDGUI_CODE_STYLE_ARTIFACTS` to a fresh existing directory to retain its PDFs.

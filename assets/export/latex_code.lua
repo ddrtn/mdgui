@@ -235,9 +235,55 @@ local clusterHeader = [=[\makeatletter
       { \prg_return_true: } { \prg_return_false: }
   }
 % Literal Unicode bases must retain their actual grapheme class (e.g. LV),
-% not the dummy's class. Only the known escapes still use a dummy. The first
-% argument must remain exactly one character or one supported escape.
+% not the dummy's class. Only the known escapes still use a dummy. A multiple
+% character argument is transparent only when it is entirely flat ASCII.
 \tl_new:N \l_mdgui_code_style_base_tl
+\tl_new:N \l_mdgui_code_style_leading_tl
+\bool_new:N \l_mdgui_code_style_ascii_bool
+% Validate exact tokens without expanding commands, aliases or active tokens.
+% Groups/spaces and non-ASCII characters keep the complete argument opaque.
+\cs_new_protected:Npn \mdgui_code_ascii_collect:
+  {
+    \peek_N_type:TF { \mdgui_code_ascii_token:N }
+      { \mdgui_code_ascii_abort:w }
+  }
+\cs_new_protected:Npn \mdgui_code_ascii_abort:w #1 \q_stop
+  { \bool_set_false:N \l_mdgui_code_style_ascii_bool }
+\cs_new_protected:Npn \mdgui_code_ascii_token:N #1
+  {
+    \tl_if_eq:nnTF {#1} {\q_stop} { }
+      {
+        \mdgui_code_if_literal:NTF #1
+          {
+            \bool_lazy_all:nTF
+              {
+                { \int_compare_p:nNn {`#1} > {32} }
+                { \int_compare_p:nNn {`#1} < {127} }
+              }
+              { \mdgui_code_ascii_collect: }
+              { \mdgui_code_ascii_abort:w }
+          }
+          { \mdgui_code_ascii_abort:w }
+      }
+  }
+\prg_new_protected_conditional:Npnn \mdgui_code_if_ascii_base:n #1 { TF }
+  {
+    \bool_set_true:N \l_mdgui_code_style_ascii_bool
+    \mdgui_code_ascii_collect: #1 \q_stop
+    \bool_if:NTF \l_mdgui_code_style_ascii_bool
+      {
+        \int_compare:nNnTF { \tl_count:n {#1} } > {1}
+          {
+            \tl_set:Nx \l_mdgui_code_style_base_tl
+              { \tl_item:nn {#1} {-1} }
+            \tl_set:Nx \l_mdgui_code_style_leading_tl
+              { \tl_range:nnn {#1} {1} {-2} }
+            \prg_return_true:
+          }
+          { \prg_return_false: }
+      }
+      { \prg_return_false: }
+  }
 \prg_new_protected_conditional:Npnn \mdgui_code_if_base_token:N #1 { TF }
   {
     \mdgui_code_if_escape:NTF #1
@@ -273,7 +319,8 @@ local clusterHeader = [=[\makeatletter
                   { \prg_return_true: } { \prg_return_false: } }
               { \prg_return_false: }
           }
-          { \prg_return_false: }
+          { \mdgui_code_if_ascii_base:nTF {#1}
+              { \prg_return_true: } { \prg_return_false: } }
       }
   }
 \tl_new:N \l_mdgui_code_style_command_tl
@@ -284,6 +331,7 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_style_marks_tl
 \tl_new:N \l_mdgui_code_style_rest_tl
 \tl_new:N \l_mdgui_code_style_output_tl
+\tl_new:N \l_mdgui_code_style_leading_output_tl
 \cs_new_protected:Npn \mdgui_code_style_pair:
   { \mdgui_code_style_begin: }
 \cs_new_protected:Npn \mdgui_code_style_begin:
@@ -303,6 +351,7 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_style_base:n #1
   {
+    \tl_clear:N \l_mdgui_code_style_leading_tl
     \tl_set:Nx \l_mdgui_code_style_prefix_tl
       { \exp_not:V \l_mdgui_code_style_command_tl { \exp_not:n {#1} } }
     \mdgui_code_if_base:nTF {#1}
@@ -354,6 +403,7 @@ local clusterHeader = [=[\makeatletter
     \tl_if_empty:NTF \l_mdgui_code_style_marks_tl
       { \exp_args:NV \mdgui_code_style_fallback:n \l_mdgui_code_style_arg_tl }
       {
+        \mdgui_code_style_emit_leading:
         \tl_set:Nx \l_mdgui_code_style_rest_tl
           { \tl_range:Nnn \l_mdgui_code_style_arg_tl
               { \tl_count:N \l_mdgui_code_style_marks_tl + 1 } {-1} }
@@ -366,6 +416,30 @@ local clusterHeader = [=[\makeatletter
           }
         \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
         \exp_args:NV \mdgui_code_style_resume:n \l_mdgui_code_style_rest_tl
+      }
+  }
+\cs_new_protected:Npn \mdgui_code_style_emit_leading:
+  {
+    \tl_if_empty:NF \l_mdgui_code_style_leading_tl
+      {
+        % Every validated ASCII character is a separate grapheme. Preserve
+        % break opportunities in the original style; never box the whole word.
+        \tl_clear:N \l_mdgui_code_style_leading_output_tl
+        \tl_map_inline:Nn \l_mdgui_code_style_leading_tl
+          {
+            \tl_if_empty:NF \l_mdgui_code_style_leading_output_tl
+              { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
+                  {\FancyVerbBreakAnywhereBreak} }
+            \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl {##1}
+          }
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          { \exp_not:V \l_mdgui_code_style_command_tl
+              { \exp_not:V \l_mdgui_code_style_leading_output_tl } }
+        \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
+        % Only the last original character participates in the joined box.
+        \tl_set:Nx \l_mdgui_code_style_prefix_tl
+          { \exp_not:V \l_mdgui_code_style_command_tl
+              { \exp_not:V \l_mdgui_code_style_base_tl } }
       }
   }
 \cs_new_protected:Npn \mdgui_code_style_fallback:n #1
