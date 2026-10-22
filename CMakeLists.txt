@@ -341,6 +341,13 @@ if(BUILD_TESTING)
     add_test(NAME mdgui_code_style_cluster_tests COMMAND mdgui_code_style_cluster_tests)
     set_tests_properties(mdgui_code_style_cluster_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 1200 RUN_SERIAL TRUE)
+    add_executable(mdgui_actualtext_position_tests tests/unit/actualtext_position_tests.cpp)
+    target_link_libraries(mdgui_actualtext_position_tests PRIVATE Qt6::Gui Qt6::Test)
+    target_compile_definitions(mdgui_actualtext_position_tests PRIVATE
+        MDGUI_POSITION_FIXTURE="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/pdf-actualtext-positioning.tex")
+    add_test(NAME mdgui_actualtext_position_tests COMMAND mdgui_actualtext_position_tests)
+    set_tests_properties(mdgui_actualtext_position_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
     add_executable(mdgui_text_wrap_tests tests/unit/text_wrap_tests.cpp)
     target_link_libraries(mdgui_text_wrap_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_text_wrap_tests PRIVATE

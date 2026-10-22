@@ -391,6 +391,53 @@ not been isolated; FT-PDF-CODE-04b7c tracks it. Existing geometry tests and thei
 tolerances were not weakened. This is not a claim of pixel-identical layout or
 fixed mark positioning; another corpus document or actual reader was not run.
 
+### ActualText driver-positioning diagnosis (FT-PDF-CODE-04b7c1)
+
+The standalone `tests/fixtures/pdf-actualtext-positioning.tex` isolates the
+positioning difference without Pandoc or our filter. Three modes retain the
+same TeX box width/height/depth: original grouping, ActualText, and no annotations
+but explicit graphics-mode breaks at the same word boundaries. The latter two
+have exactly matching native glyph records, including coordinates, fonts, size
+matrices, colors and advances. This isolates driver text-block grouping rather
+than a Markdown, font-substitution or TeX width change.
+
+This agrees with the [upstream dvipdfmx text device](https://github.com/TeX-Live/texlive-source/blob/trunk/texk/dvipdfm-x/pdfdev.c):
+ActualText starts/ends flush text mode, whereas consecutive text is combined with
+integer character-unit kern adjustments. That path also documents per-character
+width rounding. The inspected upstream source explains the observed installed
+driver behavior; it is not a claim that its revision equals the installed binary.
+
+Increasing the driver's decimal serialization precision is not a fix. Converting
+the same off/on XDV files at 2/3/4/5 digits gave maximum horizontal differences
+of 0.02047/0.02710/0.02584/0.02591 PDF pt in the minimal probe. The matched-flush
+control stayed exact. No host configuration or application export option was
+changed; ActualText remains enabled to preserve Unicode. Safely eliminating
+driver-level differences remains FT-PDF-CODE-04b7c2.
+
+`mdgui_actualtext_position_tests` checks the independent fixture, exact TeX
+dimensions, matched-flush records and complete text for all four precisions.
+It reports the original/off-versus-on delta without requiring a driver defect
+to remain present in future releases. These diagnostics do not replace or relax
+the existing export/geometry tests, establish complex shaping, or inspect other
+corpus documents. The trace reader intentionally supports only this fixed ASCII
+fixture, not arbitrary PDF/XML. Run it sequentially with:
+
+```sh
+ctest --test-dir mdgui-build --parallel 1 --output-on-failure -R '^mdgui_actualtext_position_tests$'
+```
+
+Set `MDGUI_ACTUALTEXT_POSITION_ARTIFACTS` to a fresh existing directory to retain
+the three XDV files, TeX logs and twelve PDFs.
+
+Verification on 2026-10-22: the new set passed all 7 checks without failures or
+skips in 15.857 s (CTest: 16.12 s), including an artifact path with spaces and
+Cyrillic. All three TeX boxes measured 355.20996 pt wide, 7.65137 pt high and
+2.35838 pt deep. The installed driver was xdvipdfmx 20260317. The full project
+built sequentially without compiler warnings. There are now 38 registered sets,
+but only this new diagnostic set was run in this step; the production code and
+previous tests were unchanged. Artifacts: `../mdgui-build/actualtext-precision-check/`.
+No corpus, interactive reader or Windows run was repeated.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,

@@ -1,0 +1,30 @@
+% Standalone driver diagnostic. No Pandoc, application filter or user source.
+% ProbeMode: 0 = original grouping, 1 = ActualText, 2 = forced graphics breaks.
+\documentclass{article}
+\usepackage{fontspec,xcolor}
+\setmainfont{DejaVu Serif}
+\setmonofont[Scale=1]{DejaVu Sans Mono}
+\providecommand{\ProbeMode}{0}
+\newcommand{\ProbeFlush}{}
+\ifnum\ProbeMode=1\relax
+    \XeTeXgenerateactualtext=1\relax
+\else
+    \XeTeXgenerateactualtext=0\relax
+\fi
+\ifnum\ProbeMode=2\relax
+    \renewcommand{\ProbeFlush}{\special{pdf:code q Q}}
+\fi
+\newsavebox{\ProbeLine}
+\begin{document}
+\sbox{\ProbeLine}{\ttfamily
+    \spaceskip=\fontdimen2\font\relax\xspaceskip=0pt\relax
+    APP\_MODE=preview\ProbeFlush{} java\ProbeFlush{} --source\ProbeFlush{}
+    document.md\ProbeFlush{} 'quote'\ProbeFlush{} "double"\ProbeFlush{}}
+\typeout{MDGUI-PROBE-METRICS=\the\wd\ProbeLine,\the\ht\ProbeLine,\the\dp\ProbeLine}
+\noindent\usebox{\ProbeLine}\par
+\noindent{\ttfamily
+    \spaceskip=\fontdimen2\font\relax\xspaceskip=0pt\relax
+    \textcolor{blue}{APP\_MODE}=preview\ProbeFlush{} java\ProbeFlush{}
+    \textcolor{green}{--source\ProbeFlush{} document.md}\ProbeFlush{}
+    'quote'\ProbeFlush{} "double"\ProbeFlush{}}\par
+\end{document}
