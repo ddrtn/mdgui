@@ -8,6 +8,9 @@
 #include <QTest>
 #include <QtNumeric>
 
+#include <cmath>
+#include <limits>
+
 namespace {
 struct Result {
     int code = -1;
@@ -86,6 +89,7 @@ private:
     QString m_root;
     QByteArray m_source;
     QStringList m_metrics;
+    QList<QList<qint64>> m_prefixes;
 };
 
 void ActualTextPositionTests::initTestCase()
@@ -115,6 +119,17 @@ void ActualTextPositionTests::initTestCase()
         const auto match = expression.match(QString::fromUtf8(result.output));
         QVERIFY(match.hasMatch());
         m_metrics.append(match.captured(1));
+        const QRegularExpression prefixExpression(
+            QStringLiteral("MDGUI-PROBE-PREFIX=(\\d+):(\\d+)"));
+        auto prefixes = prefixExpression.globalMatch(QString::fromUtf8(result.output));
+        QList<qint64> measured;
+        while (prefixes.hasNext()) {
+            const auto prefix = prefixes.next();
+            QCOMPARE(prefix.captured(1).toInt(), measured.size());
+            measured.append(prefix.captured(2).toLongLong());
+        }
+        QCOMPARE(measured.size(), 6);
+        m_prefixes.append(measured);
         QVERIFY(QFile::exists(QDir(m_root).filePath(job + ".xdv")));
     }
     QCOMPARE(readBytes(fixture), m_source);
@@ -126,6 +141,13 @@ void ActualTextPositionTests::metrics()
     QCOMPARE(m_metrics.size(), 3);
     QCOMPARE(m_metrics.at(0), m_metrics.at(1));
     QCOMPARE(m_metrics.at(0), m_metrics.at(2));
+    QCOMPARE(m_prefixes.size(), 3);
+    QCOMPARE(m_prefixes.at(0), m_prefixes.at(1));
+    QCOMPARE(m_prefixes.at(0), m_prefixes.at(2));
+    QCOMPARE(m_prefixes.first().first(), 0);
+    for (qsizetype index = 1; index < m_prefixes.first().size(); ++index) {
+        QVERIFY(m_prefixes.first().at(index) > m_prefixes.first().at(index - 1));
+    }
     qInfo().noquote() << "Identical TeX width/height/depth:" << m_metrics.first();
 }
 
@@ -179,6 +201,35 @@ void ActualTextPositionTests::driver()
     // Characterize the external driver, not a requirement that its bug remain.
     // Future corrected drivers may legitimately report zero here.
     qInfo() << "Unflushed/ActualText max native coordinate delta (PDF pt):" << maxX << maxY;
+    // Independent TeX reference for the first line's six word starts, not
+    // the previous PDF. Prefixes were measured without touching painted nodes.
+    const QList<qsizetype> starts = {0, 16, 20, 28, 39, 46};
+    const double spToPdf = 72.0 / (72.27 * 65536.0);
+    for (qsizetype mode = 0; mode < glyphs.size(); ++mode) {
+        const auto& records = glyphs.at(mode);
+        const double origin = coordinate(records.first(), "x");
+        double maxError = 0.0;
+        for (qsizetype word = 0; word < starts.size(); ++word) {
+            const double x = coordinate(records.at(starts.at(word)), "x");
+            const double expected = double(m_prefixes.at(mode).at(word)) * spToPdf;
+            const double error = qAbs((x - origin) - expected);
+            QVERIFY(qIsFinite(error));
+            maxError = qMax(maxError, error);
+            if (mode != 0) {
+                // Two serialized coordinates contribute <= one decimal unit;
+                // MuPDF stores coordinates as floats. Add one TeX scaled point
+                // for reference arithmetic. This is an independent rounding
+                // bound, not a relaxed off/on comparison (which stays exact).
+                const double bound = std::pow(10.0, -digits)
+                    + std::numeric_limits<float>::epsilon() * (qAbs(x) + qAbs(origin))
+                    + spToPdf;
+                QVERIFY2(error <= bound, qPrintable(QStringLiteral(
+                    "Word %1: TeX-reference error %2 exceeds rounding bound %3")
+                    .arg(word).arg(error, 0, 'g', 10).arg(bound, 0, 'g', 10)));
+            }
+        }
+        qInfo() << "Mode" << mode << "max word-start error versus TeX (PDF pt):" << maxError;
+    }
     QCOMPARE(readBytes(MDGUI_POSITION_FIXTURE), m_source);
 }
 

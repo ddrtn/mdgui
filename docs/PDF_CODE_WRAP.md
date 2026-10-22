@@ -438,6 +438,54 @@ but only this new diagnostic set was run in this step; the production code and
 previous tests were unchanged. Artifacts: `../mdgui-build/actualtext-precision-check/`.
 No corpus, interactive reader or Windows run was repeated.
 
+### Independent TeX reference (FT-PDF-CODE-04b7c2)
+
+The previous PDF is not a sufficient positioning oracle. The fixture now
+measures the first line's six word prefixes in discarded TeX boxes and logs
+their widths in scaled points (sp). No savepos/special markers are inserted in
+the painted line, since they could change the very grouping under investigation.
+Relative native word starts are compared with these independent widths after
+conversion by `72 / (72.27 * 65536)` from TeX sp to PDF points.
+
+Measured maximum word-start errors in this fixed ASCII probe:
+
+| Driver digits | Original grouping, PDF pt | ActualText / matched flush, PDF pt |
+| --- | ---: | ---: |
+| 2 | 0.0189129 | 0.00633562 |
+| 3 (installed default) | 0.026878 | 0.00074066 |
+| 4 | 0.025898 | 0.0000780199 |
+| 5 | 0.025898 | 0.0000259776 |
+
+ActualText word starts are closer to TeX here; restoring the old coordinates
+would restore an error. This does **not** prove ideal positioning inside words,
+correct shaping, every font, or equivalence of all lecture-page pixels.
+
+The new reference assertion uses a bound derived from decimal serialization,
+float coordinates ([MuPDF 1.28.2 geometry](https://github.com/ArtifexSoftware/mupdf/blob/1.28.2/include/mupdf/fitz/geometry.h))
+and one TeX sp: `10^-digits + FLT_EPSILON * (abs(x) + abs(origin)) + spToPdf`.
+It does not replace or loosen the exact ActualText/matched-flush comparison or
+any application geometry guard. The six measured prefix widths must also be
+identical in all three modes.
+
+The safe application-level decision is to retain Unicode-preserving ActualText,
+not shift text or change fonts to imitate the previous PDF. Increasing driver
+digits was ineffective; `\XeTeXinterwordspaceshaping=2` was not enabled because
+the XeTeX reference states its shipout effect is page-wide, not group-local.
+The driver and host configuration remain unchanged. Further driver development
+is a separate scope decision, not a completed positioning fix.
+
+Verification on 2026-10-22: all 7 checks passed without failures/skips in
+13.704 s (CTest: 13.84 s), and the full project built sequentially without
+compiler warnings. Twelve native-glyph-record comparisons against the original
+fixture retained identical painting, including coordinates, after removing only
+the random subset-font prefix. The measurement boxes did not perturb the
+diagnosed output. Artifacts: `../mdgui-build/actualtext-reference-check/`, with
+the three XDV files/twelve PDFs under `verified artifacts с пробелами/`.
+Only this diagnostic set was rerun; the existing 38-set suite and corpus were
+not repeated, since production code and previous tests were unchanged. The
+current lecture's source SHA-256 remained unchanged. This completes the
+application-level assessment, not a general correction to driver rounding.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,

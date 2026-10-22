@@ -15,7 +15,21 @@
     \renewcommand{\ProbeFlush}{\special{pdf:code q Q}}
 \fi
 \newsavebox{\ProbeLine}
+\newsavebox{\ProbePrefix}
+% Measure reference word starts in discarded boxes, not savepos whatsits in
+% the painted line: inserting whatsits there could itself change PDF grouping.
+\newcommand{\ProbeMeasure}[2]{%
+    \sbox{\ProbePrefix}{\ttfamily
+        \spaceskip=\fontdimen2\font\relax\xspaceskip=0pt\relax
+        #2}%
+    \typeout{MDGUI-PROBE-PREFIX=#1:\number\wd\ProbePrefix}}
 \begin{document}
+\ProbeMeasure{0}{}
+\ProbeMeasure{1}{APP\_MODE=preview\space}
+\ProbeMeasure{2}{APP\_MODE=preview java\space}
+\ProbeMeasure{3}{APP\_MODE=preview java --source\space}
+\ProbeMeasure{4}{APP\_MODE=preview java --source document.md\space}
+\ProbeMeasure{5}{APP\_MODE=preview java --source document.md 'quote'\space}
 \sbox{\ProbeLine}{\ttfamily
     \spaceskip=\fontdimen2\font\relax\xspaceskip=0pt\relax
     APP\_MODE=preview\ProbeFlush{} java\ProbeFlush{} --source\ProbeFlush{}
