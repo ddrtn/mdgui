@@ -5,6 +5,9 @@ assert(FORMAT == 'latex', 'MDGUI code wrapping requires the LaTeX writer')
 local options = 'breaklines,breakanywhere,breaknonspaceingroup,'
   .. 'breakautoindent=false,breakindent=1em,'
   .. 'breaksymbolleft={},breaksymbolright={},'
+  -- Hidden markers need no character-based measurements (which require x).
+  .. 'breaksymbolsepleft=0pt,breaksymbolsepright=0pt,'
+  .. 'breaksymbolindentleft=0pt,breaksymbolindentright=0pt,'
   .. 'breakanywheresymbolpre={},breakanywheresymbolpost={},'
   -- Code spaces are cells, not stretchable/shrinkable prose glue. In particular
   -- TeX must not compress leading spaces to squeeze one more glyph on a line.
@@ -227,18 +230,29 @@ local clusterHeader = [=[\makeatletter
       }
       { \prg_return_true: } { \prg_return_false: }
   }
-% These bases have the dummy's default grapheme class. This is deliberately not
-% a parser for multi-character, nested, active or general Unicode arguments.
+% Literal Unicode bases must retain their actual grapheme class (e.g. LV),
+% not the dummy's class. Only the known escapes still use a dummy. The first
+% argument must remain exactly one character or one supported escape.
+\tl_new:N \l_mdgui_code_style_base_tl
 \prg_new_protected_conditional:Npnn \mdgui_code_if_base_token:N #1 { TF }
   {
-    \mdgui_code_if_escape:NTF #1 { \prg_return_true: }
+    \mdgui_code_if_escape:NTF #1
+      { \tl_set:Nn \l_mdgui_code_style_base_tl {a} \prg_return_true: }
       {
         \mdgui_code_if_literal:NTF #1
           {
-            \bool_lazy_and:nnTF
-              { \int_compare_p:nNn {`#1} > {32} }
-              { \int_compare_p:nNn {`#1} < {127} }
-              { \prg_return_true: } { \prg_return_false: }
+            % RI joining requires preceding parity, which is not known across
+            % opaque groups. Do not infer a boundary from just these two styles.
+            \bool_lazy_all:nTF
+              {
+                { \int_compare_p:nNn {`#1} > {32} }
+                { ! \int_compare_p:nNn {`#1} = {127} }
+                { \bool_lazy_or_p:nn
+                    { \int_compare_p:nNn {`#1} < {"1F1E6} }
+                    { \int_compare_p:nNn {`#1} > {"1F1FF} } }
+              }
+              { \tl_set:Nn \l_mdgui_code_style_base_tl {#1} \prg_return_true: }
+              { \prg_return_false: }
           }
           { \prg_return_false: }
       }
@@ -246,7 +260,7 @@ local clusterHeader = [=[\makeatletter
 \prg_new_protected_conditional:Npnn \mdgui_code_if_base:n #1 { TF }
   {
     \tl_if_eq:nnTF {#1} {\textbackslash{}}
-      { \prg_return_true: }
+      { \tl_set:Nn \l_mdgui_code_style_base_tl {a} \prg_return_true: }
       {
         \tl_if_single_token:nTF {#1}
           {
@@ -308,7 +322,7 @@ local clusterHeader = [=[\makeatletter
 \cs_new_protected:Npn \mdgui_code_style_argument:n #1
   {
     \tl_set:Nn \l_mdgui_code_style_arg_tl {#1}
-    \tl_set:Nn \l_mdgui_code_style_run_tl {a}
+    \tl_set_eq:NN \l_mdgui_code_style_run_tl \l_mdgui_code_style_base_tl
     \mdgui_code_style_collect: #1 \q_stop
   }
 \cs_new_protected:Npn \mdgui_code_style_collect:
@@ -324,8 +338,10 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_style_finish:w #1 \q_stop
   {
-    % Only the leading literal run enters the mapper. The dummy cluster's tail
-    % is nonempty precisely when it starts with extending marks, not a base.
+    % Only literal characters (or a dummy for a known escape) enter the mapper.
+    % A nonempty first cluster's tail belongs with the original first token:
+    % this includes marks and Hangul, not just ASCII plus Extend. Contextual RI
+    % pairs have already been excluded by base validation.
     \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_run_tl
       {
         \tl_set:Nx \l_mdgui_code_style_marks_tl { \tl_tail:n {##1} }

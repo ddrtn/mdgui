@@ -2,6 +2,7 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFontDatabase>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -115,13 +116,20 @@ QString disablePair()
         "{\\MDGUICodeOriginalAnyToken \\ErrorTok}\\ExplSyntaxOff\\makeatother");
 }
 
-QStringList pdfArguments(const QString& target)
+QStringList pdfArguments(const QString& target,
+                         const QString& font = QStringLiteral("DejaVu Sans Mono"))
 {
-    return {"--from=json", "--standalone", "--pdf-engine=xelatex",
+    QStringList arguments = {"--from=json", "--standalone", "--pdf-engine=xelatex",
         "--pdf-engine-opt=-halt-on-error", "--variable=mainfont:DejaVu Serif",
-        "--variable=monofont:DejaVu Sans Mono",
+        QStringLiteral("--variable=monofont:") + font,
         "--variable=geometry:paperwidth=70mm,paperheight=140mm,margin=25mm",
         QStringLiteral("--lua-filter=") + MDGUI_CODE_FILTER, "--output=" + target};
+    // Diagnostic CJK fixture: this font has no Latin x for x-height matching.
+    // This is not a production font substitution or an automatic size fix.
+    if (font == "Droid Sans Fallback") {
+        arguments.append(QStringLiteral("--variable=monofontoptions:Scale=1"));
+    }
+    return arguments;
 }
 
 QString wideText()
@@ -138,6 +146,11 @@ private slots:
     void initTestCase();
     void negativeControl();
     void numericNegativeControl();
+    void unicodeNegativeControl();
+    void unicodeBoundaryOracle();
+    void unicodePairs_data();
+    void unicodePairs();
+    void cjkSourceGlyphFailure();
     void standardStyles();
     void realPdf_data();
     void realPdf();
@@ -201,6 +214,145 @@ void CodeStyleClusterTests::numericNegativeControl()
     QVERIFY(breaks.interior > 0);
 }
 
+void CodeStyleClusterTests::unicodeNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("unicode-unchecked.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString text = QStringLiteral("∈̒").repeated(20);
+    const auto input = trustedDocument(source(text, QStringLiteral("julia")), QStringLiteral(
+        "\\makeatletter\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_style_begin: "
+        "{\\exp_args:NV \\MDGUICodeOriginalAnyToken \\l_mdgui_code_style_command_tl}"
+        "\\ExplSyntaxOff\\makeatother"));
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, text);
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QVERIFY(breaks.interior > 0);
+}
+
+void CodeStyleClusterTests::unicodeBoundaryOracle()
+{
+    const QString regional = QStringLiteral("🇷🇺🇷");
+    const auto wrong = inspectBreaks(QStringLiteral("🇷\n🇺🇷").toUtf8(), regional);
+    QVERIFY(wrong.complete);
+    QCOMPARE(wrong.interior, 1);
+    const auto correct = inspectBreaks(QStringLiteral("🇷🇺\n🇷").toUtf8(), regional);
+    QVERIFY(correct.complete);
+    QCOMPARE(correct.interior, 0);
+    const auto hangul = inspectBreaks(QStringLiteral("가\nᆨ").toUtf8(), QStringLiteral("각"));
+    QVERIFY(hangul.complete);
+    QCOMPARE(hangul.interior, 1);
+}
+
+void CodeStyleClusterTests::unicodePairs_data()
+{
+    QTest::addColumn<QString>("base");
+    QTest::addColumn<QString>("continuation");
+    QTest::addColumn<QString>("font");
+    QTest::addColumn<bool>("join");
+    QTest::addColumn<bool>("safeBoundaries");
+    QTest::addColumn<QString>("prefix");
+    const QString dejaVu = QStringLiteral("DejaVu Sans Mono");
+    QTest::newRow("cyrillic-dejavu") << QStringLiteral("я") << QStringLiteral("̒")
+        << dejaVu << true << true << QString();
+    QTest::newRow("cyrillic-liberation") << QStringLiteral("я") << QStringLiteral("̣́")
+        << QStringLiteral("Liberation Mono") << true << true << QString();
+    QTest::newRow("greek") << QStringLiteral("π") << QStringLiteral("̣̒")
+        << dejaVu << true << true << QString();
+    QTest::newRow("unicode-operator") << QStringLiteral("∈") << QStringLiteral("̒")
+        << dejaVu << true << true << QString();
+    QTest::newRow("regional-indicators") << QStringLiteral("🇷") << QStringLiteral("🇺")
+        << QStringLiteral("Symbola") << false << false << QString();
+    QTest::newRow("regional-indicators-odd-prefix") << QStringLiteral("🇷") << QStringLiteral("🇺")
+        << QStringLiteral("Symbola") << false << false << QStringLiteral("🇷🇷🇷");
+    QTest::newRow("hangul-lv-t-boundaries-only") << QStringLiteral("가") << QStringLiteral("ᆨ")
+        << QStringLiteral("Droid Sans Fallback") << true << true << QString();
+    QTest::newRow("separate-cyrillic-letters") << QStringLiteral("я") << QStringLiteral("Б")
+        << dejaVu << false << true << QString();
+}
+
+void CodeStyleClusterTests::unicodePairs()
+{
+    QFETCH(QString, base);
+    QFETCH(QString, continuation);
+    QFETCH(QString, font);
+    QFETCH(bool, join);
+    QFETCH(bool, safeBoundaries);
+    QFETCH(QString, prefix);
+    if (!QFontDatabase::families().contains(font)) { QSKIP(qPrintable(font + " unavailable")); }
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(
+        QStringLiteral("unicode-") + QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    QCOMPARE(base.toUcs4().size(), 1);
+    // Trusted literal fixtures only; application Markdown never becomes raw TeX.
+    QString trustedTex = QString::fromUtf8(R"tex(
+\newcount\MDGUIUnicodePairs
+\ExplSyntaxOn
+\cs_new_eq:NN \MDGUIUnicodeResume \mdgui_code_style_resume:n
+\cs_set_protected:Npn \mdgui_code_style_resume:n #1
+  { \global\advance\MDGUIUnicodePairs by1\relax \MDGUIUnicodeResume {#1} }
+\ExplSyntaxOff
+\begin{Highlighting}[]
+)tex");
+    constexpr int repeats = 16;
+    if (!prefix.isEmpty()) { trustedTex += QStringLiteral("\\NormalTok{%1}").arg(prefix); }
+    trustedTex += QStringLiteral("\\NormalTok{%1}\\VariableTok{%2}")
+        .arg(base, continuation).repeated(repeats);
+    trustedTex += QStringLiteral("\n\\end{Highlighting}\n"
+        "\\ifnum\\MDGUIUnicodePairs=%1\\relax\\else"
+        "\\PackageError{mdgui-test}{Unexpected Unicode join count}{}\\fi")
+        .arg(join ? repeats : 0);
+    const auto input = trustedDocument(source(base), trustedTex);
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target, font), input);
+    QVERIFY2(result.code == 0, result.error.constData());
+    QVERIFY(!result.error.contains("Missing character:"));
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const QString expected = prefix + (base + continuation).repeated(repeats);
+    auto breaks = inspectBreaks(extracted.output, expected);
+    if (!breaks.complete && font == "Droid Sans Fallback") {
+        // Diagnostic only: this font/engine maps trailing U+11A8 to the shared
+        // glyph's compatibility U+3131 in PDF extraction. Project only that
+        // known one-to-one mapping to inspect line boundaries. This does NOT
+        // pass exact Unicode preservation or change the common text oracle.
+        QString projected = QString::fromUtf8(extracted.output);
+        projected.replace(QChar(0x3131), QChar(0x11a8));
+        breaks = inspectBreaks(projected.toUtf8(), expected);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QWARN("Droid/XeTeX Hangul Unicode extraction differs: boundaries only; copying is not fixed");
+    }
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    if (safeBoundaries) { QCOMPARE(breaks.interior, 0); }
+    QVERIFY(breaks.total >= 1);
+}
+
+void CodeStyleClusterTests::cjkSourceGlyphFailure()
+{
+    const QString font = QStringLiteral("Droid Sans Fallback");
+    if (!QFontDatabase::families().contains(font)) { QSKIP(qPrintable(font + " unavailable")); }
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("cjk-missing-source-x.pdf");
+    QVERIFY(!QFile::exists(target));
+    const auto input = trustedDocument(source(QStringLiteral("가x")), QString());
+    QVERIFY(!input.isEmpty());
+    const auto result = run("pandoc", pdfArguments(target, font), input);
+    QVERIFY(result.code != 0);
+    QVERIFY2(result.error.contains("Missing character:") && result.error.contains("U+0078"),
+             result.error.constData());
+    QVERIFY(!QFile::exists(target));
+}
+
 void CodeStyleClusterTests::standardStyles()
 {
     QTemporaryDir directory;
@@ -215,7 +367,10 @@ void CodeStyleClusterTests::standardStyles()
         "StringTok", "VariableTok", "VerbatimStringTok", "WarningTok"};
     const QList<QPair<QString, QString>> bases = {{"0", "0"}, {"x", "x"}, {"!", "!"},
         {"\\{", "{"}, {"\\}", "}"}, {"\\_", "_"}, {"\\#", "#"}, {"\\$", "$"}, {"\\%", "%"},
-        {"\\&", "&"}, {"\\textbackslash{}", "\\"}};
+        {"\\&", "&"}, {"\\textbackslash{}", "\\"},
+        {QStringLiteral("я"), QStringLiteral("я")},
+        {QStringLiteral("π"), QStringLiteral("π")},
+        {QStringLiteral("∈"), QStringLiteral("∈")}};
     const QString marks = QStringLiteral("̒́");
     QString trustedTex = QString::fromUtf8(R"tex(
 \newcount\MDGUIStylePairs
@@ -259,7 +414,7 @@ void CodeStyleClusterTests::realPdf_data()
     QTest::addColumn<QString>("language");
     QTest::addColumn<QString>("cluster");
     QTest::addColumn<QString>("font");
-    QTest::addColumn<bool>("numeric");
+    QTest::addColumn<bool>("bare");
     const QString dejaVu = QStringLiteral("DejaVu Sans Mono");
     QTest::newRow("python-two-marks") << QStringLiteral("python") << QStringLiteral("\\̣́")
         << dejaVu << false;
@@ -280,6 +435,10 @@ void CodeStyleClusterTests::realPdf_data()
         << dejaVu << true;
     QTest::newRow("bash-same-token-control") << QStringLiteral("bash") << QStringLiteral("\\̣́")
         << dejaVu << false;
+    QTest::newRow("julia-membership") << QStringLiteral("julia") << QStringLiteral("∈̒")
+        << dejaVu << true;
+    QTest::newRow("julia-comparison") << QStringLiteral("julia") << QStringLiteral("≤̒")
+        << dejaVu << true;
 }
 
 void CodeStyleClusterTests::realPdf()
@@ -287,14 +446,14 @@ void CodeStyleClusterTests::realPdf()
     QFETCH(QString, language);
     QFETCH(QString, cluster);
     QFETCH(QString, font);
-    QFETCH(bool, numeric);
+    QFETCH(bool, bare);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
     const QString name = QString::fromLatin1(QTest::currentDataTag());
     const QString target = QDir(root).filePath(name + ".pdf");
     const QString path = QDir(root).filePath(name + ".md");
     QVERIFY(!QFile::exists(target));
-    const QString text = numeric ? cluster.repeated(20) : code(cluster);
+    const QString text = bare ? cluster.repeated(20) : code(cluster);
     const QString markdown = source(text, language);
     QVERIFY(writeBytes(path, markdown.toUtf8()));
     ExportOptions options;
@@ -380,7 +539,7 @@ void CodeStyleClusterTests::replay()
 \let\MDGUIBackslashAlias\textbackslash
 \newcommand{\MDGUIOpaque}{Opaque}
 \begin{Highlighting}[]
-StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{XX}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUIOtherTok{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{я}\CommentTok{́}\ErrorTok{\MDGUILiteralAlias}\CommentTok{́}\MDGUIBaseTok{0}\CommentTok{́}\ErrorTok{'}\CommentTok{́}\DecValTok{{0}}\NormalTok{́}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
+StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{XX}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUIOtherTok{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{яя}\CommentTok{́}\ErrorTok{\MDGUILiteralAlias}\CommentTok{́}\MDGUIBaseTok{0}\CommentTok{́}\ErrorTok{'}\CommentTok{́}\DecValTok{{0}}\NormalTok{́}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
 \end{Highlighting}
 )tex");
     const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);
@@ -390,7 +549,7 @@ StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{XX}\CommentTok{̣́}\ErrorTok{\textbackslash{
     const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
     QCOMPARE(extracted.code, 0);
     const QString expected = QStringLiteral("StartAAAAAAAAAAAAAAAAAAAAXX̣́\\A\\\\̣́\\̣́\\̣́N"
-        "\\'Q\\OpaqueNя́x́0́'́0́\\ZEndZZZZZZZZZZZZZZZZZZZZ");
+        "\\'Q\\OpaqueNяя́x́0́'́0́\\ZEndZZZZZZZZZZZZZZZZZZZZ");
     QVERIFY2(inspectBreaks(extracted.output, expected).complete, extracted.output.constData());
 }
 
@@ -436,6 +595,7 @@ void CodeStyleClusterTests::isolation()
 \PackageError{mdgui-test}{Mapper canary was not exercised}{}\fi}
 \begin{Highlighting}[]
 \CommentTok{"StartLongPrefixForWrapping}\ErrorTok{\textbackslash{}}\CommentTok{̣́\MDGUIOpaque{}Tail"}
+\ErrorTok{я}\CommentTok{̒\MDGUIOpaque{}UnicodeTail}
 \end{Highlighting}
 )tex");
     const auto input = trustedDocument(source(code()), trustedTex);
@@ -454,6 +614,8 @@ void CodeStyleClusterTests::isolation()
         QCOMPARE(breaks.interior, 0);
         QVERIFY(breaks.total >= 2);
         QVERIFY(canonical(QString::fromUtf8(extracted.output)).contains("OpaqueTail"));
+        QVERIFY(canonical(QString::fromUtf8(extracted.output)).contains(
+            canonical(QStringLiteral("я̒OpaqueUnicodeTail"))));
     }
 }
 
@@ -478,13 +640,17 @@ void CodeStyleClusterTests::wideNegativeControl()
 void CodeStyleClusterTests::failurePreservesTarget_data()
 {
     QTest::addColumn<bool>("previous");
-    QTest::newRow("previous-pdf-preserved") << true;
-    QTest::newRow("new-target-not-published") << false;
+    QTest::addColumn<bool>("unicode");
+    QTest::newRow("previous-pdf-preserved") << true << false;
+    QTest::newRow("new-target-not-published") << false << false;
+    QTest::newRow("unicode-previous-pdf-preserved") << true << true;
+    QTest::newRow("unicode-new-target-not-published") << false << true;
 }
 
 void CodeStyleClusterTests::failurePreservesTarget()
 {
     QFETCH(bool, previous);
+    QFETCH(bool, unicode);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CODE_STYLE_ARTIFACTS", directory.path());
     const QString name = QString::fromLatin1(QTest::currentDataTag());
@@ -492,7 +658,10 @@ void CodeStyleClusterTests::failurePreservesTarget()
     const QString path = QDir(root).filePath(name + ".md");
     QVERIFY(!QFile::exists(target));
     if (previous) { QVERIFY(writeBytes(target, "previous PDF")); }
-    const QString markdown = source(wideText());
+    const QString text = unicode
+        ? QStringLiteral("Prefix_∈") + QString(QChar(0x0eb3)).repeated(8) : wideText();
+    const QString markdown = source(text, unicode ? QStringLiteral("julia")
+                                                 : QStringLiteral("python"));
     QVERIFY(writeBytes(path, markdown.toUtf8()));
     ExportOptions options;
     options.overwrite = previous;

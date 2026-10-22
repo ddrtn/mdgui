@@ -265,7 +265,7 @@ shaping. Markdown, the source AST and plain verbatim remain unchanged.
 
 ### Standard style pairs (FT-PDF-CODE-04b5)
 
-The adapter now accepts the exact names of Pandoc's 31 standard highlighting
+At this stage the adapter accepted the exact names of Pandoc's 31 standard highlighting
 commands on either side. The complete first argument must be one printable
 literal ASCII character (U+0021–U+007E), one of the seven supported escapes, or
 `\textbackslash{}`. Only a flat literal extending-mark prefix of the next
@@ -275,8 +275,9 @@ styles and the rest of the second argument are retained. The existing common
 parent box and actual-width guard are reused, without changing Markdown/AST.
 
 The allowlist compares command names, never their expanded meanings. An alias
-ending in `Tok` is still opaque. Multi-character first arguments, non-ASCII
-bases, nested groups, active tokens and arbitrary macros are not joined; the
+ending in `Tok` is still opaque. Non-ASCII bases were also excluded at that
+stage. Multi-character first arguments, nested groups, active tokens and
+arbitrary macros remain unjoined; the
 consumed stream is passed unchanged to the original scanner. This is not a
 general macro parser or a repair for font shaping.
 
@@ -285,6 +286,45 @@ control sequence assigned to a letter is not a letter token. Only category-11
 and category-12 character tokens enter the mapper. This identity check is used
 for both ordinary literal runs and the second style's prefix, so falling back
 does not subsequently feed a character alias to the text mapper.
+
+### Single Unicode bases (FT-PDF-CODE-04b6)
+
+The complete first argument may now be one literal Unicode character, except
+regional indicators. The mapper receives that actual character followed by the
+next style's flat literal prefix. It takes only the first cluster's tail; both
+formatting commands and the remaining argument are retained. Known escapes
+still use the original dummy of the same grapheme class. This covers real Julia
+`OperatorTok`/`NormalTok` boundaries for `∈` and `≤`, as well as Cyrillic and Greek
+fixtures. No Markdown/AST rewriting or arbitrary command expansion is used.
+
+Regional indicators are deliberately not joined across styles. Their boundary
+depends on preceding RI parity, which cannot be inferred through an opaque
+earlier argument; see [UAX #29, GB12/GB13](https://www.unicode.org/reports/tr29/tr29-47.html#Grapheme_Cluster_Boundary_Rules).
+Tests cover ordinary and odd-prefix RI streams without counting them as fixed.
+Multi-character first arguments, context across several boundaries and general
+Unicode shaping remain open.
+
+Hidden break markers now have explicit zero separation and marker indentation.
+This avoids fvextra's otherwise unused `x` measurements, without changing the
+`1em` continuation indent or disabling strict missing-source-glyph checks. The
+Droid Sans Fallback fixture uses explicit fontspec `Scale=1` because it lacks
+Latin `x`; this is a diagnostic profile, not automatic production font fallback.
+
+The Hangul LV+T fixture checks actual-class segmentation and line boundaries,
+not complete Korean export readiness. On this host Droid/XeTeX extracts trailing
+U+11A8 as compatibility U+3131 when styles are split. Its diagnostic test projects
+only that known mapping to inspect boundaries and emits a warning; the common
+exact-text oracle is unchanged. Copying Unicode and shaping for that profile
+remain unresolved. Other fixtures still require complete canonical-equivalent
+text without that projection.
+
+Verification on 2026-10-22: all 37 CTest sets passed sequentially (1117 checks,
+no failures/skips). The expanded style set passed 41 checks in 798.871 s; the
+existing cluster set passed 58 in 1150.837 s. Eight baseline PDFs and the complete
+current Java lecture retained their text coordinates except for CreationDate.
+The before/after Unicode samples, Hangul diagnostic and lecture page 4 were
+inspected visually; misplaced accents and uncomposed Hangul remain limitations.
+Artifacts: `../mdgui-build/code-unicode-pair-check/`.
 
 ### Font-positioning diagnosis
 
