@@ -645,6 +645,69 @@ excluding the document filename and random subset-font prefixes.
 Artifacts: `../mdgui-build/java-platform-composite-prefix-2DQVta/` and the check
 directory above. The next document, real readers and Typst were not run.
 
+### Standard-style continuation chains (FT-PDF-CODE-04b11)
+
+A grapheme may now continue through more than two adjacent standard style
+arguments. When an argument consists entirely of a nonempty continuation,
+the scanner retains its exact styled fragment and examines the next standard
+style. The complete literal cluster (or the original dummy for a supported
+escape) is retained for segmentation. All original style fragments are siblings
+in one common-parent box, which is measured once and reused for output.
+The width guard therefore checks the sum, not individually fitting pieces.
+
+Lookahead stops at a grapheme boundary, an empty/nonextending argument,
+whitespace, a group, an unwrapped literal or an unknown command. Consumed tokens
+are replayed without expansion. A nonextending standard argument can start a new cluster normally.
+After an emitted cluster, the remaining argument starts at a known boundary;
+reclassifying that remainder also preserves a later independent style join.
+The existing resume hook counts emitted clusters, not style fragments.
+
+`mdgui_code_style_chain_tests` covers three/five styles, a composite and an
+escaped base at five offsets, all 31 standard names in triples, three distinct
+colors/font shapes, both reentry paths, opaque-command canaries and an oversized
+chain. A test requires the third style to occur inside the same checked box.
+The width negative control disables only the final box guard and verifies PDF
+overflow. Set `MDGUI_CHAIN_ARTIFACTS` to a fresh existing directory to retain PDFs.
+These are trusted standard-token contract fixtures: the probed ordinary lexers
+coalesced adjacent marks, so these exact three-style boundaries are not claimed
+as their real output. Existing real-lexer regressions remain in the old sets.
+
+Markdown/AST, source glyph checks, ActualText and atomic publication are
+unchanged. Unknown macros, nested groups, empty bridges and untested complex
+script contexts are not made transparent. Line boundaries still end scanning;
+preserving a grapheme's wraps does not establish correct font shaping.
+
+Verification on 2026-10-24: before the fix the three-style positive fixture
+retained text but had four interior breaks at the first checked offset. A
+cluster whose individually fitting fragments exceeded the total area also
+produced a successful PDF instead of failing. After the fix, the new set passed
+all 14 checks without failures/skips in 254.275 s (CTest: 254.39 s). The negative
+control still detects the pair-only break; disabling only the final box guard
+still exposes coordinate overflow. The three-color fixture verifies the entire
+text of each color and requires the third style inside the same box, with
+bold/italic/regular fonts and no inherited bold-italic shape. All 31 standard
+names and both reentry paths passed their emitted-cluster counters.
+The full one-job build had no compiler warnings; the previous test limits
+were unchanged. Artifacts: `../mdgui-build/code-style-chain-check/`.
+
+The previous Unicode-prefix set passed all 16 checks in 310.617 s (CTest:
+311.00 s), including strict width failure, destination preservation and cleanup.
+Another 10 selected style/copying/boundary checks and 6 AST/no-code checks passed
+in 166.777 s and 9.845 s. This totals 46 focused checks without failures/skips.
+The exact width threshold and ±1 sp controls, standard bases, mapper isolation
+and Hangul ActualText copying remain intact. There are now 40 CTest sets;
+the complete 40-set suite was not run in this step. Windows was not rebuilt.
+
+Only the current Java lecture was repeated: six diagrams/full preview in both
+themes, five exports, no failures, 93.771 s, unchanged source SHA-256. The full
+`pdftotext -bbox` output for the lecture and nine baseline PDFs matched
+FT-PDF-CODE-04b10 after excluding only CreationDate. All 21 pages stayed A4
+portrait and 21 images retained 150 PPI; ODT/EPUB ZIP and FB2/ODT XML checks passed.
+The before/after chain, three-color cluster and lecture page 4 were inspected
+visually; mark positioning remains unresolved. Artifacts:
+`../mdgui-build/java-platform-style-chain-SsRmij/`. The next document, reader
+applications, Typst and Windows execution were not tested.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,

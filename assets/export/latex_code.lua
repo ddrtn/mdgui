@@ -358,10 +358,13 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_style_rest_tl
 \tl_new:N \l_mdgui_code_style_output_tl
 \tl_new:N \l_mdgui_code_style_leading_output_tl
+\tl_new:N \l_mdgui_code_style_cluster_tl
+\tl_new:N \l_mdgui_code_style_joined_tl
 \cs_new_protected:Npn \mdgui_code_style_pair:
   { \mdgui_code_style_begin: }
 \cs_new_protected:Npn \mdgui_code_style_begin:
   {
+    \tl_clear:N \l_mdgui_code_style_joined_tl
     \tl_set_eq:NN \l_mdgui_code_style_prefix_tl \l_mdgui_code_style_command_tl
     \peek_catcode:NTF \c_group_begin_token
       { \mdgui_code_style_base:n }
@@ -371,9 +374,16 @@ local clusterHeader = [=[\makeatletter
   { \MDGUICodeOriginalAnyToken #1 }
 \cs_new_protected:Npn \mdgui_code_style_replay:n #1
   {
-    \tl_set:Nx \l_mdgui_code_style_output_tl
-      { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
-    \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+    \tl_if_empty:NTF \l_mdgui_code_style_joined_tl
+      {
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
+        \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+      }
+      {
+        \mdgui_code_style_emit_joined:
+        \mdgui_code_style_resume_replay:n {#1}
+      }
   }
 \cs_new_protected:Npn \mdgui_code_style_base:n #1
   {
@@ -423,6 +433,7 @@ local clusterHeader = [=[\makeatletter
     % pairs have already been excluded by base validation.
     \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_run_tl
       {
+        \tl_set:Nn \l_mdgui_code_style_cluster_tl {##1}
         \tl_set:Nx \l_mdgui_code_style_marks_tl
           { \tl_range:nnn {##1} { \tl_count:N \l_mdgui_code_style_base_tl + 1 } {-1} }
         \text_map_break:
@@ -430,21 +441,45 @@ local clusterHeader = [=[\makeatletter
     \tl_if_empty:NTF \l_mdgui_code_style_marks_tl
       { \exp_args:NV \mdgui_code_style_fallback:n \l_mdgui_code_style_arg_tl }
       {
-        \mdgui_code_style_emit_leading:
+        \tl_if_empty:NT \l_mdgui_code_style_joined_tl
+          {
+            \mdgui_code_style_emit_leading:
+            \tl_set_eq:NN \l_mdgui_code_style_joined_tl \l_mdgui_code_style_prefix_tl
+          }
         \tl_set:Nx \l_mdgui_code_style_rest_tl
           { \tl_range:Nnn \l_mdgui_code_style_arg_tl
               { \tl_count:N \l_mdgui_code_style_marks_tl + 1 } {-1} }
-        \tl_set:Nx \l_mdgui_code_style_output_tl
+        \tl_put_right:Nx \l_mdgui_code_style_joined_tl
+          { \exp_not:V \l_mdgui_code_style_mark_command_tl
+              { \exp_not:V \l_mdgui_code_style_marks_tl } }
+        \tl_set_eq:NN \l_mdgui_code_style_base_tl \l_mdgui_code_style_cluster_tl
+        \tl_if_empty:NTF \l_mdgui_code_style_rest_tl
+          { \mdgui_code_style_continue: }
           {
-            \exp_not:N \MDGUICodeStyledCluster
-              { \exp_not:V \l_mdgui_code_style_prefix_tl
-                \exp_not:V \l_mdgui_code_style_mark_command_tl
-                  {\exp_not:V \l_mdgui_code_style_marks_tl} }
+            \mdgui_code_style_emit_joined:
+            \exp_args:NV \mdgui_code_style_resume:n \l_mdgui_code_style_rest_tl
           }
-        \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
-        \exp_args:NV \mdgui_code_style_resume:n \l_mdgui_code_style_rest_tl
       }
   }
+% A consumed style containing only continuation characters may be followed by
+% another standard style. Keep all fragments as siblings in one checked box.
+\cs_new_protected:Npn \mdgui_code_style_continue:
+  {
+    \peek_N_type:TF { \mdgui_code_style_next:N }
+      { \mdgui_code_style_replay:n {} }
+  }
+\cs_new_protected:Npn \mdgui_code_style_emit_joined:
+  {
+    \tl_set:Nx \l_mdgui_code_style_output_tl
+      { \exp_not:N \MDGUICodeStyledCluster
+          { \exp_not:V \l_mdgui_code_style_joined_tl } }
+    \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
+    \tl_clear:N \l_mdgui_code_style_joined_tl
+  }
+% Snapshot unread tokens before resuming the scanner. Never expand a source
+% command, and let a nonextending style begin its own later cluster normally.
+\cs_new_protected:Npn \mdgui_code_style_resume_replay:n #1
+  { \mdgui_code_style_resume:n {} #1 }
 \cs_new_protected:Npn \mdgui_code_style_emit_leading:
   {
     \tl_if_empty:NF \l_mdgui_code_style_leading_tl
@@ -486,15 +521,21 @@ local clusterHeader = [=[\makeatletter
   {
     \tl_set:Nx \l_mdgui_code_style_rest_tl
       { \exp_not:V \l_mdgui_code_style_mark_command_tl { \exp_not:n {#1} } }
-    \exp_args:NV \mdgui_code_style_replay:n \l_mdgui_code_style_rest_tl
+    \tl_if_empty:NTF \l_mdgui_code_style_joined_tl
+      { \exp_args:NV \mdgui_code_style_replay:n \l_mdgui_code_style_rest_tl }
+      {
+        \mdgui_code_style_emit_joined:
+        \exp_args:NV \mdgui_code_style_resume_replay:n \l_mdgui_code_style_rest_tl
+      }
   }
 \cs_new_protected:Npn \mdgui_code_style_resume:n #1
   {
     \tl_if_empty:nTF {#1} { \FV@Break@Scan }
       {
-        \tl_set:Nx \l_mdgui_code_style_output_tl
-          { \exp_not:V \l_mdgui_code_style_mark_command_tl { \exp_not:n {#1} } }
-        \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+        % The remainder starts at a known grapheme boundary. Reclassify it so
+        % its last cluster can continue into a following standard style too.
+        \tl_set_eq:NN \l_mdgui_code_style_command_tl \l_mdgui_code_style_mark_command_tl
+        \mdgui_code_style_base:n {#1}
       }
   }
 \cs_new_protected:Npn \MDGUICodeAnyToken #1
