@@ -703,7 +703,7 @@ void CodeStyleClusterTests::replay()
 \let\MDGUIBackslashAlias\textbackslash
 \newcommand{\MDGUIOpaque}{Opaque}
 \begin{Highlighting}[]
-StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{{XX}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUIOtherTok{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{яя}\CommentTok{́}\ErrorTok{\MDGUILiteralAlias}\CommentTok{́}\MDGUIBaseTok{0}\CommentTok{́}\ErrorTok{'}\CommentTok{́}\DecValTok{{0}}\NormalTok{́}\ErrorTok{12\MDGUILiteralAlias}\CommentTok{́}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
+StartAAAAAAAAAAAAAAAAAAAA\ErrorTok{{XX}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{A}\ErrorTok{\textbackslash{}}\CommentTok{}\ErrorTok{\textbackslash{}}\MDGUIOtherTok{̣́}\ErrorTok{\MDGUIBackslashAlias{}}\CommentTok{̣́}\ErrorTok{\textbackslash{}}\CommentTok{{̣́}N}\ErrorTok{\textbackslash{}}\CommentTok{'Q}\ErrorTok{\textbackslash{}}\CommentTok{\MDGUIOpaque N}\ErrorTok{{яя}}\CommentTok{́}\ErrorTok{\MDGUILiteralAlias}\CommentTok{́}\MDGUIBaseTok{0}\CommentTok{́}\ErrorTok{'}\CommentTok{́}\DecValTok{{0}}\NormalTok{́}\ErrorTok{12\MDGUILiteralAlias}\CommentTok{́}\ErrorTok{\textbackslash{}}ZEndZZZZZZZZZZZZZZZZZZZZ
 \end{Highlighting}
 )tex");
     const auto input = trustedDocument(source(QStringLiteral("# é")), trustedTex);

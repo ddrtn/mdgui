@@ -531,6 +531,56 @@ prefix and lecture page 4 were inspected visually; misplaced accents remain a
 font-positioning limitation. Artifacts: `../mdgui-build/java-platform-multi-style-LAGIBJ/`.
 The next corpus document was not run.
 
+### Flat Unicode prefixes (FT-PDF-CODE-04b9)
+
+Multi-character first arguments can now also contain flat Unicode literals,
+provided the mapper finds exactly one code point in every grapheme of that
+argument. For example, Pandoc emits Julia `\OperatorTok{∈∈}\NormalTok{̒}`;
+the previous filter could split the last operator from its mark. Cyrillic and
+Greek literal prefixes use the same bounded path, without changing their text.
+
+Validation rejects commands, aliases, active tokens, groups, spaces, C0/C1
+controls and regional indicators before calling the mapper. RI parity across
+opaque earlier styles is still unknown; see
+[UAX #29, GB12/GB13](https://www.unicode.org/reports/tr29/tr29-47.html#Grapheme_Cluster_Boundary_Rules).
+An argument with any internal
+multi-code-point cluster remains opaque as a whole: this extension does not
+extract its last scalar and accidentally split that cluster. The existing
+ASCII fast path does not need the additional segmentation pass.
+
+The accepted prefix retains its original style and break opportunities. Only
+its last character and the next style's grapheme continuation use the existing
+common-parent box and actual-width guard. Both styles, the second argument's
+remainder, strict missing-glyph checking, ActualText, Markdown/AST and atomic
+publication are preserved. This does not establish general Unicode shaping,
+Hangul readiness or context across several macro boundaries.
+
+`mdgui_code_unicode_prefix_tests` is a separate sequential set so the original
+style suite's timeout is unchanged. It covers the real Julia boundary and a
+negative control, a long Cyrillic/Greek prefix with red/bold and blue/italic
+styles, opaque replay and classification without expanding commands, plus
+preservation of old/new destinations on a too-wide cluster. Set
+`MDGUI_UNICODE_PREFIX_ARTIFACTS` to a fresh existing directory to retain its PDFs.
+
+Verification on 2026-10-24: the positive Julia case failed against the previous
+filter with two interior breaks while retaining the complete text. The negative
+control still detects the defect. After the fix all 9 new checks passed in
+156.576 s (CTest: 157.13 s), plus 7 selected legacy style checks and 6 AST/no-code
+checks in 90.931 s and 10.141 s, without failures/skips. The 81-character prefix
+counts one actual join; opaque replay checks the complete concatenated text.
+The full one-job build had no warnings. There are now 39 CTest sets; the complete
+39-set suite was not run in this step. Artifacts: `../mdgui-build/code-unicode-prefix-check/`.
+
+Only the current Java lecture was repeated: six diagrams/full preview in both
+themes and five exports, no failures, 92.321 s, unchanged source SHA-256. Its
+complete `pdftotext -bbox` output matched FT-PDF-CODE-04b8 except for CreationDate;
+the two selected ASCII baseline PDFs matched as well. All 21 pages stayed A4
+portrait and 21 images retained 150 PPI; ODT/EPUB ZIP and FB2/ODT XML checks passed.
+The Julia before/after PDFs, long styled prefix and lecture page 4 were inspected;
+accent positioning remains unresolved. Artifacts:
+`../mdgui-build/java-platform-unicode-prefix-ZNYC2i/`. The next document, reader
+applications, Typst and Windows execution were not tested; Windows was not rebuilt.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,
@@ -575,7 +625,7 @@ bases and the known escapes, plus multi-character ASCII bases, and counts succes
 An 80-character first argument verifies wrapping without boxing the whole token;
 red/bold and blue/italic styles are checked independently. Independent Qt
 grapheme boundaries are checked against PDF extraction. Replay tests reject
-unsupported multi-character Unicode bases, nested groups, active quotes and command or
+Unicode bases with internal multi-point clusters, nested groups, active quotes and command or
 character aliases without losing text. Existing color/font, mapper-canary,
 width-boundary and destination-preservation checks remain. Set
 `MDGUI_CODE_STYLE_ARTIFACTS` to a fresh existing directory to retain its PDFs.

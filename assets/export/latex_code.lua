@@ -236,20 +236,21 @@ local clusterHeader = [=[\makeatletter
   }
 % Literal Unicode bases must retain their actual grapheme class (e.g. LV),
 % not the dummy's class. Only the known escapes still use a dummy. A multiple
-% character argument is transparent only when it is entirely flat ASCII.
+% character argument is transparent only for flat, single-code-point graphemes.
 \tl_new:N \l_mdgui_code_style_base_tl
 \tl_new:N \l_mdgui_code_style_leading_tl
-\bool_new:N \l_mdgui_code_style_ascii_bool
+\bool_new:N \l_mdgui_code_style_flat_bool
+\bool_new:N \l_mdgui_code_style_unicode_bool
 % Validate exact tokens without expanding commands, aliases or active tokens.
-% Groups/spaces and non-ASCII characters keep the complete argument opaque.
-\cs_new_protected:Npn \mdgui_code_ascii_collect:
+% Groups/spaces, controls and RI (which need left parity) remain opaque.
+\cs_new_protected:Npn \mdgui_code_flat_collect:
   {
-    \peek_N_type:TF { \mdgui_code_ascii_token:N }
-      { \mdgui_code_ascii_abort:w }
+    \peek_N_type:TF { \mdgui_code_flat_token:N }
+      { \mdgui_code_flat_abort:w }
   }
-\cs_new_protected:Npn \mdgui_code_ascii_abort:w #1 \q_stop
-  { \bool_set_false:N \l_mdgui_code_style_ascii_bool }
-\cs_new_protected:Npn \mdgui_code_ascii_token:N #1
+\cs_new_protected:Npn \mdgui_code_flat_abort:w #1 \q_stop
+  { \bool_set_false:N \l_mdgui_code_style_flat_bool }
+\cs_new_protected:Npn \mdgui_code_flat_token:N #1
   {
     \tl_if_eq:nnTF {#1} {\q_stop} { }
       {
@@ -258,19 +259,40 @@ local clusterHeader = [=[\makeatletter
             \bool_lazy_all:nTF
               {
                 { \int_compare_p:nNn {`#1} > {32} }
-                { \int_compare_p:nNn {`#1} < {127} }
+                { \bool_lazy_or_p:nn
+                    { \int_compare_p:nNn {`#1} < {127} }
+                    { \int_compare_p:nNn {`#1} > {159} } }
+                { \bool_lazy_or_p:nn
+                    { \int_compare_p:nNn {`#1} < {"1F1E6} }
+                    { \int_compare_p:nNn {`#1} > {"1F1FF} } }
               }
-              { \mdgui_code_ascii_collect: }
-              { \mdgui_code_ascii_abort:w }
+              {
+                \int_compare:nNnT {`#1} > {126}
+                  { \bool_set_true:N \l_mdgui_code_style_unicode_bool }
+                \mdgui_code_flat_collect:
+              }
+              { \mdgui_code_flat_abort:w }
           }
-          { \mdgui_code_ascii_abort:w }
+          { \mdgui_code_flat_abort:w }
       }
   }
-\prg_new_protected_conditional:Npnn \mdgui_code_if_ascii_base:n #1 { TF }
+\prg_new_protected_conditional:Npnn \mdgui_code_if_flat_base:n #1 { TF }
   {
-    \bool_set_true:N \l_mdgui_code_style_ascii_bool
-    \mdgui_code_ascii_collect: #1 \q_stop
-    \bool_if:NTF \l_mdgui_code_style_ascii_bool
+    \bool_set_true:N \l_mdgui_code_style_flat_bool
+    \bool_set_false:N \l_mdgui_code_style_unicode_bool
+    \mdgui_code_flat_collect: #1 \q_stop
+    % The mapper only sees validated literals. Keep the existing ASCII fast
+    % path; reject internal multi-point clusters rather than splitting them.
+    \bool_lazy_and:nnT
+      { \l_mdgui_code_style_flat_bool } { \l_mdgui_code_style_unicode_bool }
+      {
+        \text_map_inline:nn {#1}
+          {
+            \tl_if_single_token:nF {##1}
+              { \bool_set_false:N \l_mdgui_code_style_flat_bool \text_map_break: }
+          }
+      }
+    \bool_if:NTF \l_mdgui_code_style_flat_bool
       {
         \int_compare:nNnTF { \tl_count:n {#1} } > {1}
           {
@@ -319,7 +341,7 @@ local clusterHeader = [=[\makeatletter
                   { \prg_return_true: } { \prg_return_false: } }
               { \prg_return_false: }
           }
-          { \mdgui_code_if_ascii_base:nTF {#1}
+          { \mdgui_code_if_flat_base:nTF {#1}
               { \prg_return_true: } { \prg_return_false: } }
       }
   }
@@ -422,7 +444,7 @@ local clusterHeader = [=[\makeatletter
   {
     \tl_if_empty:NF \l_mdgui_code_style_leading_tl
       {
-        % Every validated ASCII character is a separate grapheme. Preserve
+        % Every validated character is a separate grapheme. Preserve
         % break opportunities in the original style; never box the whole word.
         \tl_clear:N \l_mdgui_code_style_leading_output_tl
         \tl_map_inline:Nn \l_mdgui_code_style_leading_tl
