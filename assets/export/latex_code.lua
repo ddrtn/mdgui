@@ -236,7 +236,7 @@ local clusterHeader = [=[\makeatletter
   }
 % Literal Unicode bases must retain their actual grapheme class (e.g. LV),
 % not the dummy's class. Only the known escapes still use a dummy. A multiple
-% character argument is transparent only for flat, single-code-point graphemes.
+% character argument is transparent only for validated flat literal graphemes.
 \tl_new:N \l_mdgui_code_style_base_tl
 \tl_new:N \l_mdgui_code_style_leading_tl
 \bool_new:N \l_mdgui_code_style_flat_bool
@@ -281,25 +281,29 @@ local clusterHeader = [=[\makeatletter
     \bool_set_true:N \l_mdgui_code_style_flat_bool
     \bool_set_false:N \l_mdgui_code_style_unicode_bool
     \mdgui_code_flat_collect: #1 \q_stop
-    % The mapper only sees validated literals. Keep the existing ASCII fast
-    % path; reject internal multi-point clusters rather than splitting them.
-    \bool_lazy_and:nnT
-      { \l_mdgui_code_style_flat_bool } { \l_mdgui_code_style_unicode_bool }
-      {
-        \text_map_inline:nn {#1}
-          {
-            \tl_if_single_token:nF {##1}
-              { \bool_set_false:N \l_mdgui_code_style_flat_bool \text_map_break: }
-          }
-      }
     \bool_if:NTF \l_mdgui_code_style_flat_bool
       {
         \int_compare:nNnTF { \tl_count:n {#1} } > {1}
           {
-            \tl_set:Nx \l_mdgui_code_style_base_tl
-              { \tl_item:nn {#1} {-1} }
-            \tl_set:Nx \l_mdgui_code_style_leading_tl
-              { \tl_range:nnn {#1} {1} {-2} }
+            \bool_if:NTF \l_mdgui_code_style_unicode_bool
+              {
+                % Retain the complete last cluster, not its final scalar.
+                % Only exact literals reach this mapper; commands stay opaque.
+                \tl_clear:N \l_mdgui_code_style_base_tl
+                \tl_clear:N \l_mdgui_code_style_leading_tl
+                \text_map_inline:nn {#1}
+                  {
+                    \tl_put_right:Nx \l_mdgui_code_style_leading_tl
+                      { \exp_not:V \l_mdgui_code_style_base_tl }
+                    \tl_set:Nn \l_mdgui_code_style_base_tl {##1}
+                  }
+              }
+              {
+                \tl_set:Nx \l_mdgui_code_style_base_tl
+                  { \tl_item:nn {#1} {-1} }
+                \tl_set:Nx \l_mdgui_code_style_leading_tl
+                  { \tl_range:nnn {#1} {1} {-2} }
+              }
             \prg_return_true:
           }
           { \prg_return_false: }
@@ -419,7 +423,8 @@ local clusterHeader = [=[\makeatletter
     % pairs have already been excluded by base validation.
     \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_run_tl
       {
-        \tl_set:Nx \l_mdgui_code_style_marks_tl { \tl_tail:n {##1} }
+        \tl_set:Nx \l_mdgui_code_style_marks_tl
+          { \tl_range:nnn {##1} { \tl_count:N \l_mdgui_code_style_base_tl + 1 } {-1} }
         \text_map_break:
       }
     \tl_if_empty:NTF \l_mdgui_code_style_marks_tl
@@ -444,25 +449,38 @@ local clusterHeader = [=[\makeatletter
   {
     \tl_if_empty:NF \l_mdgui_code_style_leading_tl
       {
-        % Every validated character is a separate grapheme. Preserve
-        % break opportunities in the original style; never box the whole word.
+        % Preserve grapheme boundaries in the original style, including
+        % multi-point clusters. Never box the complete prefix or word.
         \tl_clear:N \l_mdgui_code_style_leading_output_tl
-        \tl_map_inline:Nn \l_mdgui_code_style_leading_tl
+        \bool_if:NTF \l_mdgui_code_style_unicode_bool
           {
-            \tl_if_empty:NF \l_mdgui_code_style_leading_output_tl
-              { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
-                  {\FancyVerbBreakAnywhereBreak} }
-            \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl {##1}
+            \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_leading_tl
+              { \mdgui_code_style_leading_cluster:n {##1} }
+          }
+          {
+            \tl_map_inline:Nn \l_mdgui_code_style_leading_tl
+              { \mdgui_code_style_leading_cluster:n {##1} }
           }
         \tl_set:Nx \l_mdgui_code_style_output_tl
           { \exp_not:V \l_mdgui_code_style_command_tl
               { \exp_not:V \l_mdgui_code_style_leading_output_tl } }
         \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
-        % Only the last original character participates in the joined box.
+        % Only the last original cluster participates in the joined box.
         \tl_set:Nx \l_mdgui_code_style_prefix_tl
           { \exp_not:V \l_mdgui_code_style_command_tl
               { \exp_not:V \l_mdgui_code_style_base_tl } }
       }
+  }
+\cs_new_protected:Npn \mdgui_code_style_leading_cluster:n #1
+  {
+    \tl_if_empty:NF \l_mdgui_code_style_leading_output_tl
+      { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
+          {\FancyVerbBreakAnywhereBreak} }
+    % This check runs inside the first style's actual font when typeset.
+    \tl_if_single_token:nF {#1}
+      { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
+          {\MDGUICodeCheckCluster{#1}} }
+    \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl {#1}
   }
 \cs_new_protected:Npn \mdgui_code_style_fallback:n #1
   {

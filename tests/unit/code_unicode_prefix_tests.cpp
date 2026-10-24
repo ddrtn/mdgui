@@ -121,7 +121,13 @@ private slots:
     void negativeControl();
     void realPdf_data();
     void realPdf();
+    void compositeNegativeControl();
+    void compositePairs_data();
+    void compositePairs();
+    void styledPrefix_data();
     void styledPrefix();
+    void prefixWidthGuard_data();
+    void prefixWidthGuard();
     void replay();
     void failure_data();
     void failure();
@@ -195,13 +201,98 @@ void CodeUnicodePrefixTests::realPdf()
     QVERIFY(breaks.total >= 2);
 }
 
-void CodeUnicodePrefixTests::styledPrefix()
+void CodeUnicodePrefixTests::compositeNegativeControl()
 {
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_UNICODE_PREFIX_ARTIFACTS", directory.path());
-    const QString target = QDir(root).filePath("styled-prefix.pdf");
+    const QString target = QDir(root).filePath("composite-unchecked.pdf");
     QVERIFY(!QFile::exists(target));
-    const QString prefix = QStringLiteral("абвгδαβγ").repeated(10) + QStringLiteral("∈");
+    const QString base = QStringLiteral("яя̒");
+    const QString marks = QStringLiteral("̒");
+    QString tex = QStringLiteral(
+        "\\makeatletter\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_style_begin: "
+        "{\\exp_args:NV \\MDGUICodeOriginalAnyToken \\l_mdgui_code_style_command_tl}"
+        "\\ExplSyntaxOff\\makeatother\\begin{Highlighting}[]\n");
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Case%1_").arg(shift) + QString(shift, u'A');
+        tex += prefix + QStringLiteral("\\NormalTok{%1}\\VariableTok{%2}")
+            .arg(base, marks).repeated(20) + u'\n';
+        expected.append(prefix + (base + marks).repeated(20));
+    }
+    tex += QStringLiteral("\\end{Highlighting}\n");
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    int interior = 0;
+    for (const auto& line : expected) {
+        const auto breaks = inspectBreaks(extracted.output, line);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        interior += breaks.interior;
+    }
+    QVERIFY(interior > 0);
+}
+
+void CodeUnicodePrefixTests::compositePairs_data()
+{
+    QTest::addColumn<QString>("base");
+    QTest::newRow("composite-in-prefix") << QStringLiteral("я̒я");
+    QTest::newRow("composite-at-end") << QStringLiteral("яя̒");
+    QTest::newRow("whole-composite-cluster") << QStringLiteral("я̒");
+}
+
+void CodeUnicodePrefixTests::compositePairs()
+{
+    QFETCH(QString, base);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_UNICODE_PREFIX_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(
+        QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString marks = QStringLiteral("̒");
+    QString tex = QStringLiteral("\\begin{Highlighting}[]\n");
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Case%1_").arg(shift) + QString(shift, u'A');
+        tex += prefix + QStringLiteral("\\NormalTok{%1}\\VariableTok{%2}")
+            .arg(base, marks).repeated(20) + u'\n';
+        expected.append(prefix + (base + marks).repeated(20));
+    }
+    tex += QStringLiteral("\\end{Highlighting}\n");
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    for (const auto& line : expected) {
+        const auto breaks = inspectBreaks(extracted.output, line);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QCOMPARE(breaks.interior, 0);
+        QVERIFY(breaks.total >= 2);
+    }
+}
+
+void CodeUnicodePrefixTests::styledPrefix_data()
+{
+    QTest::addColumn<bool>("composite");
+    QTest::newRow("single-point") << false;
+    QTest::newRow("composite") << true;
+}
+
+void CodeUnicodePrefixTests::styledPrefix()
+{
+    QFETCH(bool, composite);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_UNICODE_PREFIX_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(composite ? "styled-composite-prefix.pdf"
+                                                       : "styled-prefix.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString prefix = composite
+        ? QStringLiteral("абвг̒δαβγ̒").repeated(10) + QStringLiteral("∈̒")
+        : QStringLiteral("абвгδαβγ").repeated(10) + QStringLiteral("∈");
     const QString marks = QStringLiteral("̣̒");
     const QString tail = QStringLiteral("TailSuffix");
     const QString tex = QStringLiteral(
@@ -228,9 +319,8 @@ void CodeUnicodePrefixTests::styledPrefix()
     const auto html = run("pdftohtml", {"-xml", "-stdout", "-i", target});
     QCOMPARE(html.code, 0);
     QHash<QString, QString> colors;
-    bool red = false;
-    bool blue = false;
-    bool blueTail = false;
+    QString red;
+    QString blue;
     QXmlStreamReader xml(html.output);
     while (!xml.atEnd()) {
         xml.readNext();
@@ -241,13 +331,15 @@ void CodeUnicodePrefixTests::styledPrefix()
         } else if (xml.name() == "text") {
             const QString color = colors.value(xml.attributes().value("font").toString());
             const QString text = xml.readElementText(QXmlStreamReader::IncludeChildElements);
-            red |= color == "#ff0000" && text.contains(QStringLiteral("абв"));
-            blue |= color == "#0000ff" && text.contains(QChar(0x0312));
-            blueTail |= color == "#0000ff" && text.contains("Tail");
+            if (color == "#ff0000") { red += text; }
+            if (color == "#0000ff") { blue += text; }
         }
     }
     QVERIFY(!xml.hasError());
-    QVERIFY(red && blue && blueTail);
+    // A visual wrap may split a word across XML elements. Check all styled
+    // text, not a substring that happens to fit in one extraction fragment.
+    QCOMPARE(canonical(red), canonical(prefix));
+    QCOMPARE(canonical(blue), canonical(marks + tail + QStringLiteral("#é")));
     const auto fonts = run("pdffonts", {target});
     QCOMPARE(fonts.code, 0);
     QVERIFY(fonts.output.contains("DejaVuSansMono-Bold"));
@@ -272,14 +364,15 @@ void CodeUnicodePrefixTests::replay()
   {\PackageError{mdgui-test}{RI context must remain opaque}{}} {}
 \mdgui_code_if_flat_base:nTF {я~я}
   {\PackageError{mdgui-test}{Space must remain opaque}{}} {}
-\mdgui_code_if_flat_base:nTF {я́я}
-  {\PackageError{mdgui-test}{Internal cluster must remain opaque}{}} {}
+\mdgui_code_if_flat_base:nTF {{я́я}}
+  {\PackageError{mdgui-test}{Nested cluster must remain opaque}{}} {}
 \ExplSyntaxOff
 \begin{Highlighting}[]
-\ErrorTok{я́я}\CommentTok{̒}
+\ErrorTok{{я́я}}\CommentTok{̒}
 \ErrorTok{{яя}}\CommentTok{̒}
 \ErrorTok{я\MDGUIAlias}\CommentTok{̒}
 \ErrorTok{я\textbackslash{}}\CommentTok{̒}
+\ErrorTok{я̒я̒}\CommentTok{A}
 \end{Highlighting}
 )tex");
     const auto result = run("pandoc", arguments(target),
@@ -287,8 +380,58 @@ void CodeUnicodePrefixTests::replay()
     QVERIFY2(result.code == 0, result.error.constData());
     const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
     QCOMPARE(extracted.code, 0);
-    const auto breaks = inspectBreaks(extracted.output, QStringLiteral("я́я̒яя̒яя̒я\\̒"));
+    const auto breaks = inspectBreaks(extracted.output, QStringLiteral("я́я̒яя̒яя̒я\\̒я̒я̒A"));
     QVERIFY2(breaks.complete, extracted.output.constData());
+}
+
+void CodeUnicodePrefixTests::prefixWidthGuard_data()
+{
+    QTest::addColumn<bool>("unchecked");
+    QTest::newRow("prefix-guarded") << false;
+    QTest::newRow("prefix-unchecked") << true;
+}
+
+void CodeUnicodePrefixTests::prefixWidthGuard()
+{
+    QFETCH(bool, unchecked);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_UNICODE_PREFIX_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(
+        QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    QString tex;
+    if (unchecked) { tex = QStringLiteral("\\renewcommand{\\MDGUICodeCheckCluster}[1]{}\n"); }
+    tex += QStringLiteral(
+        "\\begin{Highlighting}[]\nStartPrefixForWrapping\\NormalTok{%1y}\\VariableTok{̒}\n"
+        "\\end{Highlighting}\n").arg(QStringLiteral("x") + QString(QChar(0x0eb3)).repeated(8));
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    if (unchecked) {
+        QVERIFY2(result.code == 0, result.error.constData());
+        const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+        QCOMPARE(extracted.code, 0);
+        QVERIFY(canonical(QString::fromUtf8(extracted.output)).contains(
+            canonical(QStringLiteral("x") + QString(QChar(0x0eb3)).repeated(8)
+                      + QStringLiteral("y̒"))));
+        const auto bounds = run("pdftotext", {"-bbox", target, "-"});
+        QCOMPARE(bounds.code, 0);
+        QXmlStreamReader xml(bounds.output);
+        bool overflow = false;
+        constexpr double right = (70.0 - 25.0) * 72.0 / 25.4;
+        while (!xml.atEnd()) {
+            xml.readNext();
+            if (xml.isStartElement() && xml.name() == "word") {
+                overflow |= xml.attributes().value("xMax").toDouble() > right + 0.1;
+            }
+        }
+        QVERIFY(!xml.hasError());
+        QVERIFY(overflow);
+    } else {
+        QVERIFY(result.code != 0);
+        QVERIFY2(result.error.contains("MDGUI code cluster exceeds line width"),
+                 result.error.constData());
+        QVERIFY(!QFile::exists(target));
+    }
 }
 
 void CodeUnicodePrefixTests::failure_data()

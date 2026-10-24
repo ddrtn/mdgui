@@ -581,6 +581,70 @@ accent positioning remains unresolved. Artifacts:
 `../mdgui-build/java-platform-unicode-prefix-ZNYC2i/`. The next document, reader
 applications, Typst and Windows execution were not tested; Windows was not rebuilt.
 
+### Multi-code-point literal clusters (FT-PDF-CODE-04b10)
+
+Flat literal first arguments may now contain internal multi-code-point
+graphemes. The mapper retains the complete last cluster and the preceding
+literal prefix. Joining with the next standard style removes the complete
+base cluster from the mapped result, not just its first code point. This
+prevents both a split and duplication of marks already owned by the first style.
+
+The prefix is segmented by graphemes before break opportunities are added.
+Each multi-point prefix cluster carries the existing actual-font width check
+inside its original style. Checking only the final two-style box would miss an
+oversized earlier cluster. Neither the word nor the complete prefix is boxed;
+the existing common-parent box covers only the last cluster and its continuation.
+The ASCII fast path, original styles/remainder, strict glyph checks, ActualText,
+Markdown/AST and atomic destination publication remain intact.
+
+Tests use trusted standard-style token fixtures for an internal cluster, a
+composite last cluster and a single-cluster first argument, each at five line
+offsets. These are explicit adapter-contract tests, not a claim that a specific
+Markdown lexer always emits that exact grouping. The real Julia cases remain
+in the same set. The first lower-mark probe did not reproduce a break; the
+revised extending-mark probe does, and is retained as a negative control.
+A long styled prefix checks colors/font shapes and one join. A separate
+prefix-width negative control disables only the prefix guard and checks PDF
+coordinates for overflow, leaving the last-cluster box guard enabled.
+
+Commands, aliases, groups, active tokens, spaces, C0/C1 controls and RI remain
+opaque. Several macro boundaries, general shaping and untested complex-script
+profiles remain open; preserving grapheme boundaries is not a shaping fix.
+
+Verification on 2026-10-24: the revised positive fixture failed against the
+previous filter with 10 interior breaks at the first checked offset, while
+retaining the full text. The final expanded set passed all 16 checks in
+304.729 s (CTest: 305.10 s), without failures/skips. Its timeout was increased
+from 360 to 480 s for the seven added cases; the older style set's limit and
+all text/grapheme/geometry criteria remain unchanged. The full one-job build
+and subsequent test-only rebuild had no compiler warnings.
+
+The first run passed 15 checks but exposed a test assumption: `TailSuffix`
+wrapped as `Ta`/`ilSuffix` in Poppler's XML, so a per-element substring query
+failed despite correct styling. Native MuPDF painting confirmed red/bold and
+blue/italic output. The oracle now compares the complete red and blue text
+after joining extraction fragments, rather than checking short substrings.
+The production filter did not change for this correction; all 16 checks were
+rerun successfully. Logs, PDFs, native trace and comparisons are under
+`../mdgui-build/code-composite-prefix-check/`.
+
+Selected legacy regressions passed another 9 style/copying checks and 6
+AST/no-code checks in 128.385 s and 10.094 s, with no failures/skips: 31 focused
+checks in total. The complete 39-set suite was not run in this step, and the
+Windows archive was not rebuilt.
+
+Only the current Java lecture was repeated: six diagrams/full preview in both
+themes, five exports, no failures, 93.348 s, unchanged source SHA-256. Its full
+`pdftotext -bbox` output and five ASCII/Unicode baseline PDFs matched
+FT-PDF-CODE-04b9 after excluding only CreationDate. All 21 pages stayed A4
+portrait and 21 images retained 150 PPI; ODT/EPUB ZIP and FB2/ODT XML checks passed.
+The composite before/after samples, styled prefix and lecture page 4 were
+inspected visually; mark positioning remains unresolved. The complete native
+trace before/after the test-only oracle correction matched exactly after
+excluding the document filename and random subset-font prefixes.
+Artifacts: `../mdgui-build/java-platform-composite-prefix-2DQVta/` and the check
+directory above. The next document, real readers and Typst were not run.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,
@@ -625,7 +689,7 @@ bases and the known escapes, plus multi-character ASCII bases, and counts succes
 An 80-character first argument verifies wrapping without boxing the whole token;
 red/bold and blue/italic styles are checked independently. Independent Qt
 grapheme boundaries are checked against PDF extraction. Replay tests reject
-Unicode bases with internal multi-point clusters, nested groups, active quotes and command or
+unsupported nested groups, active quotes and command or
 character aliases without losing text. Existing color/font, mapper-canary,
 width-boundary and destination-preservation checks remain. Set
 `MDGUI_CODE_STYLE_ARTIFACTS` to a fresh existing directory to retain its PDFs.
