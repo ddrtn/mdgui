@@ -208,6 +208,10 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
         return {{}, QStringLiteral("Mermaid: некорректный SVG: %1").arg(xml.errorString())};
     }
     svg = SvgText::normalizeLines(svg);
+    static const QRegularExpression stateDiagram(QStringLiteral("\\A\\s*stateDiagram(?:-v2)?\\b"));
+    if (stateDiagram.match(source).hasMatch()) {
+        svg = SvgText::separateStateLoopLabels(svg);
+    }
     if (!layoutFile.fileName().isEmpty() && QFileInfo(layoutFile.fileName()).size() <= 4 * 1024 * 1024) {
         QFile layout(layoutFile.fileName());
         if (layout.open(QIODevice::ReadOnly)) {

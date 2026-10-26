@@ -18,6 +18,7 @@
 #include <QElapsedTimer>
 #include <QDialog>
 #include <QDir>
+#include <QDomDocument>
 #include <QFile>
 #include <QImage>
 #include <QLabel>
@@ -173,6 +174,8 @@ private slots:
     void mermaidFenceEditingKeepsUndo();
     void mermaidRealDiagrams_data();
     void mermaidRealDiagrams();
+    void stateLoopLabelGeometry();
+    void nativeStateLoopLabels();
     void mermaidErrorsAndLimits();
     void mermaidCancellationAndCache();
     void mermaidAsynchronousAndTheme();
@@ -754,6 +757,83 @@ void PreviewTests::mermaidRealDiagrams()
     QCOMPARE(diagramCount(document.get()), 1);
     QVERIFY(document->toPlainText().startsWith(QStringLiteral("Before")));
     QVERIFY(document->toPlainText().endsWith(QStringLiteral("After")));
+}
+
+void PreviewTests::stateLoopLabelGeometry()
+{
+    const QByteArray source = QByteArrayLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"230\" height=\"200\" viewBox=\"0 0 230 200\">"
+        "<rect x=\"0\" y=\"0\" width=\"230\" height=\"200\" fill=\"#303030\"/>"
+        "<path data-edge-id=\"one\" d=\"M 150,40 L 150,80\"/>"
+        "<rect data-edge-id=\"one\" data-label-kind=\"center\" x=\"80\" y=\"50\" width=\"120\" height=\"20\"/>"
+        "<g data-edge-id=\"one\" data-label-kind=\"center\"><text x=\"140\" y=\"65\">forward</text></g>"
+        "<path data-edge-id=\"loop\" d=\"M 100,100 L 8,100 L 8,30 L 120,30\"/>"
+        "<rect data-edge-id=\"loop\" data-label-kind=\"center\" x=\"20\" y=\"52\" width=\"120\" height=\"20\"/>"
+        "<g data-edge-id=\"loop\" data-label-kind=\"center\"><text x=\"80\" y=\"67\">backward</text></g>"
+        "</svg>");
+    const QByteArray repaired = SvgText::separateStateLoopLabels(source);
+    QVERIFY(repaired != source);
+    QSvgRenderer renderer(repaired);
+    QVERIFY(renderer.isValid());
+    QVERIFY(renderer.viewBoxF().left() < -100);
+    QDomDocument xml;
+    QVERIFY(xml.setContent(repaired));
+    const auto rectangles = xml.elementsByTagName(QStringLiteral("rect"));
+    QCOMPARE(rectangles.size(), 3);
+    const auto background = rectangles.at(0).toElement();
+    QCOMPARE(background.attribute(QStringLiteral("x")).toDouble(), renderer.viewBoxF().left());
+    QCOMPARE(background.attribute(QStringLiteral("width")).toDouble(), renderer.viewBoxF().width());
+    const auto forward = rectangles.at(1).toElement();
+    const auto backward = rectangles.at(2).toElement();
+    QVERIFY(backward.attribute(QStringLiteral("x")).toDouble()
+            + backward.attribute(QStringLiteral("width")).toDouble()
+        < forward.attribute(QStringLiteral("x")).toDouble());
+    QCOMPARE(SvgText::separateStateLoopLabels(repaired), repaired);
+    const QByteArray noLoop = QByteArray(source).replace("L 8,100 L 8,30 L 120,30", "L 120,100");
+    QCOMPARE(SvgText::separateStateLoopLabels(noLoop), noLoop);
+}
+
+void PreviewTests::nativeStateLoopLabels()
+{
+    const QString program = MermaidRenderer::findProgram();
+    if (program.isEmpty()) { QSKIP("Native mmdr is required"); }
+    const QString source = QStringLiteral("stateDiagram-v2\n"
+        "[*] --> ValidOld\n"
+        "ValidOld --> Temporary: close old installation\n"
+        "Temporary --> ValidNew: insert new + outbox\n"
+        "Temporary --> ValidOld: rollback on failure\n"
+        "ValidNew --> [*]: commit\n");
+    MermaidRenderer renderer;
+    for (const bool dark : {false, true}) {
+        const auto result = renderer.render(source, program, dark, [] { return false; });
+        QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+        QSvgRenderer image(result.svg);
+        QVERIFY(image.isValid());
+        QDomDocument xml;
+        QVERIFY(xml.setContent(result.svg));
+        const auto background = xml.documentElement().firstChildElement(QStringLiteral("rect"));
+        QCOMPARE(background.attribute(QStringLiteral("x")).toDouble(), image.viewBoxF().left());
+        QCOMPARE(background.attribute(QStringLiteral("width")).toDouble(), image.viewBoxF().width());
+        QMap<QString, QRectF> labels;
+        const auto rectangles = xml.elementsByTagName(QStringLiteral("rect"));
+        for (int i = 0; i < rectangles.size(); ++i) {
+            const auto rect = rectangles.at(i).toElement();
+            if (rect.attribute(QStringLiteral("data-label-kind")) != QStringLiteral("center")) { continue; }
+            labels.insert(rect.attribute(QStringLiteral("data-edge-id")),
+                QRectF(rect.attribute(QStringLiteral("x")).toDouble(),
+                       rect.attribute(QStringLiteral("y")).toDouble(),
+                       rect.attribute(QStringLiteral("width")).toDouble(),
+                       rect.attribute(QStringLiteral("height")).toDouble()));
+        }
+        QCOMPARE(labels.size(), 4);
+        for (auto first = labels.cbegin(); first != labels.cend(); ++first) {
+            auto second = first;
+            for (++second; second != labels.cend(); ++second) {
+                QVERIFY2(!first.value().intersects(second.value()), qPrintable(first.key() + ", " + second.key()));
+            }
+        }
+        QVERIFY(image.viewBoxF().left() < 0);
+    }
 }
 
 void PreviewTests::mermaidErrorsAndLimits()

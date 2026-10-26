@@ -1,6 +1,9 @@
 #include "svg_text.h"
 
+#include <QDomDocument>
 #include <QMap>
+#include <QRegularExpression>
+#include <QRectF>
 #include <QSet>
 #include <QXmlStreamReader>
 #include <QXmlStreamWriter>
@@ -211,6 +214,149 @@ QByteArray SvgText::normalizeLines(const QByteArray& svg)
         }
     }
     return reader.hasError() || !changed ? svg : result;
+}
+
+QByteArray SvgText::separateStateLoopLabels(const QByteArray& svg)
+{
+    QDomDocument document;
+    if (!document.setContent(svg)) {
+        return svg;
+    }
+    QDomElement root = document.documentElement();
+    const QStringList view = root.attribute(QStringLiteral("viewBox"))
+        .split(QRegularExpression(QStringLiteral("\\s+")), Qt::SkipEmptyParts);
+    if (view.size() != 4) {
+        return svg;
+    }
+    bool valid = false;
+    double canvasLeft = view.at(0).toDouble(&valid);
+    if (!valid) { return svg; }
+    const double canvasTop = view.at(1).toDouble(&valid);
+    if (!valid) { return svg; }
+    const double canvasWidth = view.at(2).toDouble(&valid);
+    if (!valid || canvasWidth <= 0) { return svg; }
+    const double canvasHeight = view.at(3).toDouble(&valid);
+    if (!valid || canvasHeight <= 0) { return svg; }
+    const double originalLeft = canvasLeft;
+    const double right = canvasLeft + canvasWidth;
+    double declaredWidth = root.attribute(QStringLiteral("width")).toDouble(&valid);
+    if (!valid || !std::isfinite(declaredWidth) || declaredWidth <= 0) { return svg; }
+
+    struct Label {
+        QDomElement rect;
+        QDomElement text;
+        QDomElement path;
+        QRectF bounds;
+    };
+    QList<Label> labels;
+    for (QDomElement rect = root.firstChildElement(QStringLiteral("rect")); !rect.isNull();
+         rect = rect.nextSiblingElement(QStringLiteral("rect"))) {
+        if (rect.attribute(QStringLiteral("data-label-kind")) != QStringLiteral("center")) {
+            continue;
+        }
+        const QString id = rect.attribute(QStringLiteral("data-edge-id"));
+        QDomElement path, text;
+        for (QDomElement element = root.firstChildElement(); !element.isNull();
+             element = element.nextSiblingElement()) {
+            if (element.attribute(QStringLiteral("data-edge-id")) != id) { continue; }
+            if (element.tagName() == QStringLiteral("path")) { path = element; }
+            if (element.tagName() == QStringLiteral("g")
+                && element.attribute(QStringLiteral("data-label-kind")) == QStringLiteral("center")
+                && element.attribute(QStringLiteral("transform")).isEmpty()) {
+                text = element.firstChildElement(QStringLiteral("text"));
+            }
+        }
+        if (id.isEmpty() || path.isNull() || text.isNull()
+            || !text.attribute(QStringLiteral("transform")).isEmpty()
+            || text.childNodes().count() != 1 || !text.firstChild().isText()) {
+            continue;
+        }
+        const double x = rect.attribute(QStringLiteral("x")).toDouble(&valid);
+        if (!valid) { continue; }
+        const double y = rect.attribute(QStringLiteral("y")).toDouble(&valid);
+        if (!valid) { continue; }
+        const double width = rect.attribute(QStringLiteral("width")).toDouble(&valid);
+        if (!valid) { continue; }
+        const double height = rect.attribute(QStringLiteral("height")).toDouble(&valid);
+        if (!valid || width <= 0 || height <= 0) { continue; }
+        text.attribute(QStringLiteral("x")).toDouble(&valid);
+        if (!valid) { continue; }
+        labels.append({rect, text, path, QRectF(x, y, width, height)});
+    }
+
+    const auto loopLeft = [](const Label& label) {
+        const QString route = label.path.attribute(QStringLiteral("d"));
+        if (route.contains(QLatin1Char('C')) || route.contains(QLatin1Char('Q'))
+            || route.count(QLatin1Char('L')) < 3) {
+            return std::numeric_limits<double>::infinity();
+        }
+        static const QRegularExpression number(QStringLiteral("[-+]?(?:\\d+\\.?\\d*|\\.\\d+)"));
+        auto matches = number.globalMatch(route);
+        QList<double> coordinates;
+        while (matches.hasNext()) {
+            coordinates.append(matches.next().captured().toDouble());
+        }
+        if (coordinates.size() < 8 || coordinates.size() % 2 != 0) {
+            return std::numeric_limits<double>::infinity();
+        }
+        double left = std::numeric_limits<double>::infinity();
+        for (qsizetype i = 0; i < coordinates.size(); i += 2) {
+            left = qMin(left, coordinates.at(i));
+        }
+        return left < label.bounds.left() ? left : std::numeric_limits<double>::infinity();
+    };
+    bool changed = false;
+    for (qsizetype i = 0; i < labels.size(); ++i) {
+        for (qsizetype j = 0; j < i; ++j) {
+            const QRectF overlap = labels.at(i).bounds.intersected(labels.at(j).bounds);
+            if (overlap.width() <= 1 || overlap.height() <= 1) { continue; }
+            qsizetype candidate = i;
+            double left = loopLeft(labels.at(i));
+            const double previousLeft = loopLeft(labels.at(j));
+            if (previousLeft < left) {
+                candidate = j;
+                left = previousLeft;
+            }
+            if (!std::isfinite(left)) { continue; }
+            Label& label = labels[candidate];
+            const double delta = left - 8 - label.bounds.right();
+            const QRectF moved = label.bounds.translated(delta, 0);
+            bool collision = false;
+            for (qsizetype other = 0; other < labels.size(); ++other) {
+                collision |= other != candidate && moved.intersects(labels.at(other).bounds);
+            }
+            if (collision) { continue; }
+            const double textX = label.text.attribute(QStringLiteral("x")).toDouble();
+            label.rect.setAttribute(QStringLiteral("x"), QString::number(moved.x(), 'g', 15));
+            label.text.setAttribute(QStringLiteral("x"), QString::number(textX + delta, 'g', 15));
+            label.bounds = moved;
+            canvasLeft = qMin(canvasLeft, moved.left() - 8);
+            changed = true;
+        }
+    }
+    if (!changed) { return svg; }
+    // mmdr paints its theme background as the first full-canvas rectangle.
+    // Extend it with the viewBox so a dark preview has no differently colored strip.
+    for (QDomElement rect = root.firstChildElement(QStringLiteral("rect")); !rect.isNull();
+         rect = rect.nextSiblingElement(QStringLiteral("rect"))) {
+        if (rect.hasAttribute(QStringLiteral("data-edge-id"))) { continue; }
+        const double x = rect.attribute(QStringLiteral("x")).toDouble(&valid);
+        if (!valid || qAbs(x - originalLeft) > 0.01) { continue; }
+        const double y = rect.attribute(QStringLiteral("y")).toDouble(&valid);
+        if (!valid || qAbs(y - canvasTop) > 0.01) { continue; }
+        const double width = rect.attribute(QStringLiteral("width")).toDouble(&valid);
+        if (!valid || qAbs(width - canvasWidth) > 0.01) { continue; }
+        const double height = rect.attribute(QStringLiteral("height")).toDouble(&valid);
+        if (!valid || qAbs(height - canvasHeight) > 0.01) { continue; }
+        rect.setAttribute(QStringLiteral("x"), QString::number(canvasLeft, 'g', 15));
+        rect.setAttribute(QStringLiteral("width"), QString::number(right - canvasLeft, 'g', 15));
+        break;
+    }
+    root.setAttribute(QStringLiteral("viewBox"), QStringLiteral("%1 %2 %3 %4")
+        .arg(canvasLeft, 0, 'g', 15).arg(canvasTop, 0, 'g', 15)
+        .arg(right - canvasLeft, 0, 'g', 15).arg(canvasHeight, 0, 'g', 15));
+    root.setAttribute(QStringLiteral("width"), QString::number(declaredWidth * (right - canvasLeft) / canvasWidth, 'g', 15));
+    return document.toByteArray(-1);
 }
 
 double SvgText::minimumExplicitFontSize(const QByteArray& svg)
