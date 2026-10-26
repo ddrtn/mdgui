@@ -2374,7 +2374,9 @@ void ExportTests::realFormats()
         "\nКод внутри абзаца: `ВстроенныйКод`.\n")
         + (MermaidRenderer::findProgram().isEmpty() ? QString() : QStringLiteral(
             "\n```mermaid\nflowchart LR\n A[Начало] --> B[Конец]\n```\n"
-            "\n```mermaid\nsequenceDiagram\n A->>B: Запрос\n B-->>A: Ответ\n```\n"));
+            "\n```mermaid\nsequenceDiagram\n A->>B: Запрос\n B-->>A: Ответ\n```\n"
+            "\n  1.\t> ~~~~mermaid\n\t\t> flowchart LR\n"
+            "\t\t> A[Вложенный] --> B[Готово]\n\t\t> ~~~~\n"));
     ExportOptions options;
     options.title = QStringLiteral("Русский заголовок");
     options.author = QStringLiteral("Тестовый автор");
@@ -2398,12 +2400,15 @@ void ExportTests::realFormats()
             QVERIFY(text.contains(QStringLiteral("КириллицаКомментарий").toUtf8()));
             QVERIFY(text.contains(QStringLiteral("РусскаяСтрока").toUtf8()));
             QVERIFY(text.contains(QStringLiteral("ВстроенныйКод").toUtf8()));
+            if (source.contains(QStringLiteral("Вложенный"))) {
+                QVERIFY(text.contains(QStringLiteral("Диаграмма Mermaid 3").toUtf8()));
+            }
         }
         if (source.contains(QStringLiteral("```mermaid"))) {
             const QString images = QStandardPaths::findExecutable(QStringLiteral("pdfimages"));
             if (!images.isEmpty()) {
                 const QByteArray listing = runTool(images, {QStringLiteral("-list"), target});
-                QVERIFY(listing.count(" image ") >= 3);
+                QVERIFY(listing.count(" image ") >= 4);
             }
         }
     } else if (format == ExportService::Format::Odt || format == ExportService::Format::Epub) {
@@ -2420,7 +2425,8 @@ void ExportTests::realFormats()
             if (source.contains(QStringLiteral("```mermaid"))) {
                 QVERIFY(content.contains(QStringLiteral("Диаграмма Mermaid").toUtf8()));
                 QVERIFY(!content.contains(".mdgui-export-"));
-                QVERIFY(listing.count(".png") >= 3);
+                QVERIFY(content.contains(QStringLiteral("Диаграмма Mermaid 3").toUtf8()));
+                QVERIFY(listing.count(".png") >= 4);
             }
         }
     } else if (format == ExportService::Format::Html) {
@@ -2429,7 +2435,8 @@ void ExportTests::realFormats()
         QVERIFY(bytes.contains("SnapshotMarker"));
         QVERIFY(bytes.contains(QStringLiteral("Русский заголовок").toUtf8()));
         if (source.contains(QStringLiteral("```mermaid"))) {
-            QVERIFY(bytes.count("data:image/svg+xml") >= 2);
+            QVERIFY(bytes.contains(QStringLiteral("Диаграмма Mermaid 3").toUtf8()));
+            QVERIFY(bytes.count("data:image/svg+xml") >= 3);
             QVERIFY(!bytes.contains(".mdgui-export-"));
         }
     } else {
@@ -2450,7 +2457,8 @@ void ExportTests::realFormats()
         QVERIFY(text.contains(QStringLiteral("SnapshotMarker")));
         QVERIFY(text.contains(QStringLiteral("Русский заголовок")));
         if (source.contains(QStringLiteral("```mermaid"))) {
-            QVERIFY(bytes.count("<binary") >= 3);
+            QVERIFY(bytes.contains(QStringLiteral("Диаграмма Mermaid 3").toUtf8()));
+            QVERIFY(bytes.count("<binary") >= 4);
             QVERIFY(!bytes.contains(".mdgui-export-"));
         }
     }
