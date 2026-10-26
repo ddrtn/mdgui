@@ -339,7 +339,7 @@ QList<Block> parse(const QString& source)
             // Keep outer quotes and the parent list margin separate from the
             // inner quote chain; tabs may contribute to any of those margins.
             const auto inner = quotes.match(content);
-            if ((item.capturedLength(1) == 0 || (depth > 0 && item.capturedLength(1) <= 3))
+            if (item.capturedLength(1) <= 3
                 && !item.captured().contains(QLatin1Char('\t')) && inner.capturedLength() > 0) {
                 const int quoted = static_cast<int>(inner.capturedLength());
                 depth += static_cast<int>(content.left(quoted).count(QLatin1Char('>')));
