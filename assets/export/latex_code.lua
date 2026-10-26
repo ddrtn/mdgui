@@ -236,7 +236,7 @@ local clusterHeader = [=[\makeatletter
   }
 % Literal Unicode bases must retain their actual grapheme class (e.g. LV),
 % not the dummy's class. Only the known escapes still use a dummy. A multiple
-% character argument is transparent only for validated flat literal graphemes.
+% character argument is transparent only for validated literals/known escapes.
 \tl_new:N \l_mdgui_code_style_base_tl
 \tl_new:N \l_mdgui_code_style_leading_tl
 \bool_new:N \l_mdgui_code_style_flat_bool
@@ -310,6 +310,108 @@ local clusterHeader = [=[\makeatletter
       }
       { \prg_return_false: }
   }
+% An encoded argument is a sequence of exact literals and known writer escapes.
+% Keep one original unit per logical character. Only the logical string enters
+% text_map; an escape uses a dummy with the same grapheme class. Unknown macros,
+% aliases, active tokens, spaces, nested groups and context-dependent RI abort.
+\bool_new:N \l_mdgui_code_style_encoded_bool
+\seq_new:N \l_mdgui_code_style_units_seq
+\seq_new:N \l_mdgui_code_style_encoded_leading_seq
+\tl_new:N \l_mdgui_code_style_logical_tl
+\tl_new:N \l_mdgui_code_style_last_encoded_tl
+\tl_new:N \l_mdgui_code_style_unit_tl
+\cs_new_protected:Npn \mdgui_code_encoded_collect:
+  {
+    \peek_N_type:TF { \mdgui_code_encoded_token:N }
+      { \mdgui_code_flat_abort:w }
+  }
+\cs_new_protected:Npn \mdgui_code_encoded_unit:nn #1#2
+  {
+    \tl_put_right:Nn \l_mdgui_code_style_logical_tl {#1}
+    \seq_put_right:Nn \l_mdgui_code_style_units_seq {#2}
+    \mdgui_code_encoded_collect:
+  }
+\cs_new_protected:Npn \mdgui_code_encoded_backslash:n #1
+  {
+    \tl_if_empty:nTF {#1}
+      { \mdgui_code_encoded_unit:nn {a} {\textbackslash{}} }
+      { \mdgui_code_flat_abort:w }
+  }
+\cs_new_protected:Npn \mdgui_code_encoded_token:N #1
+  {
+    \tl_if_eq:nnTF {#1} {\q_stop} { }
+      {
+        \mdgui_code_if_escape:NTF #1
+          {
+            \bool_set_true:N \l_mdgui_code_style_encoded_bool
+            \mdgui_code_encoded_unit:nn {a} {#1}
+          }
+          {
+            \str_if_eq:nnTF {#1} {\textbackslash}
+              {
+                \bool_set_true:N \l_mdgui_code_style_encoded_bool
+                \peek_catcode:NTF \c_group_begin_token
+                  { \mdgui_code_encoded_backslash:n }
+                  { \mdgui_code_flat_abort:w }
+              }
+              {
+                \mdgui_code_if_literal:NTF #1
+                  {
+                    \bool_lazy_all:nTF
+                      {
+                        { \int_compare_p:nNn {`#1} > {32} }
+                        { \bool_lazy_or_p:nn
+                            { \int_compare_p:nNn {`#1} < {127} }
+                            { \int_compare_p:nNn {`#1} > {159} } }
+                        { \bool_lazy_or_p:nn
+                            { \int_compare_p:nNn {`#1} < {"1F1E6} }
+                            { \int_compare_p:nNn {`#1} > {"1F1FF} } }
+                      }
+                      { \mdgui_code_encoded_unit:nn {#1} {#1} }
+                      { \mdgui_code_flat_abort:w }
+                  }
+                  { \mdgui_code_flat_abort:w }
+              }
+          }
+      }
+  }
+\prg_new_protected_conditional:Npnn \mdgui_code_if_encoded_base:n #1 { TF }
+  {
+    \bool_set_true:N \l_mdgui_code_style_flat_bool
+    \bool_set_false:N \l_mdgui_code_style_encoded_bool
+    \seq_clear:N \l_mdgui_code_style_units_seq
+    \tl_clear:N \l_mdgui_code_style_logical_tl
+    \mdgui_code_encoded_collect: #1 \q_stop
+    \bool_lazy_and:nnTF
+      { \l_mdgui_code_style_flat_bool } { \l_mdgui_code_style_encoded_bool }
+      {
+        \seq_clear:N \l_mdgui_code_style_encoded_leading_seq
+        \tl_clear:N \l_mdgui_code_style_base_tl
+        \tl_clear:N \l_mdgui_code_style_last_encoded_tl
+        \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_logical_tl
+          {
+            \tl_if_empty:NF \l_mdgui_code_style_base_tl
+              {
+                \seq_put_right:Nx \l_mdgui_code_style_encoded_leading_seq
+                  { { \exp_not:V \l_mdgui_code_style_base_tl }
+                    { \exp_not:V \l_mdgui_code_style_last_encoded_tl } }
+              }
+            \tl_set:Nn \l_mdgui_code_style_base_tl {##1}
+            \tl_clear:N \l_mdgui_code_style_last_encoded_tl
+            \int_step_inline:nn { \tl_count:n {##1} }
+              {
+                \seq_pop_left:NN \l_mdgui_code_style_units_seq \l_mdgui_code_style_unit_tl
+                \tl_put_right:Nx \l_mdgui_code_style_last_encoded_tl
+                  { \exp_not:V \l_mdgui_code_style_unit_tl }
+              }
+          }
+        \prg_return_true:
+      }
+      {
+        \bool_set_false:N \l_mdgui_code_style_encoded_bool
+        \prg_return_false:
+      }
+  }
 \prg_new_protected_conditional:Npnn \mdgui_code_if_base_token:N #1 { TF }
   {
     \mdgui_code_if_escape:NTF #1
@@ -346,7 +448,9 @@ local clusterHeader = [=[\makeatletter
               { \prg_return_false: }
           }
           { \mdgui_code_if_flat_base:nTF {#1}
-              { \prg_return_true: } { \prg_return_false: } }
+              { \prg_return_true: }
+              { \mdgui_code_if_encoded_base:nTF {#1}
+                  { \prg_return_true: } { \prg_return_false: } } }
       }
   }
 \tl_new:N \l_mdgui_code_style_command_tl
@@ -388,6 +492,7 @@ local clusterHeader = [=[\makeatletter
 \cs_new_protected:Npn \mdgui_code_style_base:n #1
   {
     \tl_clear:N \l_mdgui_code_style_leading_tl
+    \bool_set_false:N \l_mdgui_code_style_encoded_bool
     \tl_set:Nx \l_mdgui_code_style_prefix_tl
       { \exp_not:V \l_mdgui_code_style_command_tl { \exp_not:n {#1} } }
     \mdgui_code_if_base:nTF {#1}
@@ -481,6 +586,38 @@ local clusterHeader = [=[\makeatletter
 \cs_new_protected:Npn \mdgui_code_style_resume_replay:n #1
   { \mdgui_code_style_resume:n {} #1 }
 \cs_new_protected:Npn \mdgui_code_style_emit_leading:
+  {
+    \bool_if:NTF \l_mdgui_code_style_encoded_bool
+      {
+        \tl_clear:N \l_mdgui_code_style_leading_output_tl
+        \seq_map_inline:Nn \l_mdgui_code_style_encoded_leading_seq
+          { \mdgui_code_style_encoded_leading:nn ##1 }
+        \tl_if_empty:NF \l_mdgui_code_style_leading_output_tl
+          {
+            \tl_set:Nx \l_mdgui_code_style_output_tl
+              { \exp_not:V \l_mdgui_code_style_command_tl
+                  { \exp_not:V \l_mdgui_code_style_leading_output_tl } }
+            \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
+          }
+        \tl_set:Nx \l_mdgui_code_style_prefix_tl
+          { \exp_not:V \l_mdgui_code_style_command_tl
+              { \exp_not:V \l_mdgui_code_style_last_encoded_tl } }
+      }
+      { \mdgui_code_style_emit_literal_leading: }
+  }
+\cs_new_protected:Npn \mdgui_code_style_encoded_leading:nn #1#2
+  {
+    \tl_if_empty:NF \l_mdgui_code_style_leading_output_tl
+      { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
+          {\FancyVerbBreakAnywhereBreak} }
+    % Count logical characters, not the command and its empty group. Width is
+    % measured with the original tokens inside the first style's actual font.
+    \tl_if_single_token:nF {#1}
+      { \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl
+          {\MDGUICodeCheckCluster{#2}} }
+    \tl_put_right:Nn \l_mdgui_code_style_leading_output_tl {#2}
+  }
+\cs_new_protected:Npn \mdgui_code_style_emit_literal_leading:
   {
     \tl_if_empty:NF \l_mdgui_code_style_leading_tl
       {

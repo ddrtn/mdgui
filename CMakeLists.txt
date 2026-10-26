@@ -355,6 +355,13 @@ if(BUILD_TESTING)
     add_test(NAME mdgui_code_style_chain_tests COMMAND mdgui_code_style_chain_tests)
     set_tests_properties(mdgui_code_style_chain_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 480 RUN_SERIAL TRUE)
+    add_executable(mdgui_code_escaped_prefix_tests tests/unit/code_escaped_prefix_tests.cpp)
+    target_link_libraries(mdgui_code_escaped_prefix_tests PRIVATE Qt6::Test)
+    target_compile_definitions(mdgui_code_escaped_prefix_tests PRIVATE
+        MDGUI_CODE_FILTER="${CMAKE_CURRENT_SOURCE_DIR}/assets/export/latex_code.lua")
+    add_test(NAME mdgui_code_escaped_prefix_tests COMMAND mdgui_code_escaped_prefix_tests)
+    set_tests_properties(mdgui_code_escaped_prefix_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 480 RUN_SERIAL TRUE)
     add_executable(mdgui_actualtext_position_tests tests/unit/actualtext_position_tests.cpp)
     target_link_libraries(mdgui_actualtext_position_tests PRIVATE Qt6::Gui Qt6::Test)
     target_compile_definitions(mdgui_actualtext_position_tests PRIVATE

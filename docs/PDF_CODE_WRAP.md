@@ -708,6 +708,55 @@ visually; mark positioning remains unresolved. Artifacts:
 `../mdgui-build/java-platform-style-chain-SsRmij/`. The next document, reader
 applications, Typst and Windows execution were not tested.
 
+### Mixed literal/escaped bases (FT-PDF-CODE-04b12)
+
+The first standard style argument may mix validated flat literals with the
+writer's exact single-character escapes (`\{`, `\}`, `\_`, `\#`, `\$`, `\%`,
+`\&`) and `\textbackslash{}`. A protected unit list retains the original TeX
+tokens. A separate logical string substitutes `a` only for those escapes;
+the public text mapper never receives a command. Mapped cluster lengths select
+the original units for output, preserving the complete last cluster and its
+continuations in later standard styles.
+
+The prefix remains wrappable by complete graphemes in its original style.
+Multi-character prefix clusters are checked using their original tokens and
+actual styled font; the final shared box still checks the total cluster width.
+Without a continuation, the argument is replayed unchanged. Unknown commands,
+aliases, active tokens, spaces, nested groups, nonempty/missing backslash groups,
+C0/C1 controls and regional indicators keep the entire argument opaque.
+Empty style bridges and unwrapped literals after a style remain unsupported.
+This extends wrapping, not complex font shaping or PDF-reader compatibility.
+
+`mdgui_code_escaped_prefix_tests` checks real Pandoc Python/JavaScript/Java
+escape tokens followed by a differently styled mark, plus trusted standard-token
+fixtures for all eight escapes, composite clusters, long colored prefixes,
+opaque-command replay and strict width failure. Its disabled-adapter controls
+retain full text but expose interior grapheme breaks or coordinate overflow.
+Set `MDGUI_ESCAPED_PREFIX_ARTIFACTS` to a fresh existing directory to retain PDFs.
+
+Verification on 2026-10-26: the previous adapter preserved text but broke a
+mixed escaped grapheme at ten interior line boundaries. The corrected set
+passed 17 checks in 310.322 s (CTest: 310.40 s), with no failures or skips.
+The three real lexer examples, all eight escapes, composite bases, three styles,
+colored long prefix, opaque replay and both strict-width controls passed. The
+first full run failed only because the test read a color attribute after moving
+the XML cursor; PDF colors were correct. The test now captures the attribute
+before reading the element text. The independent negative control still exposes
+breaks, and disabling only the prefix width guard still produces bbox overflow.
+
+The full one-job Linux build had no warnings. The previous Unicode-prefix set
+passed 16 checks, the style-chain set 14, and six AST/no-code checks passed:
+53 focused checks total. There are 41 registered CTest sets; the full suite was
+not rerun. Only the current Java lecture was repeated (94.253 s): six diagrams
+and full preview in both themes, five exports, no failures, unchanged source
+SHA-256. Its complete PDF bbox matched the previous accepted PDF after removing
+only CreationDate. All 21 pages stayed A4 portrait with 21 images at 150 PPI;
+ODT/EPUB ZIP and FB2/ODT XML passed integrity checks. The real Python example
+before/after and lecture page 4 were inspected. Artifacts:
+`../mdgui-build/code-escaped-prefix-check/` and
+`../mdgui-build/java-platform-escaped-prefix-tQOrox/`. The next corpus document,
+real readers, Typst and Windows execution were not tested.
+
 ### Font-positioning diagnosis
 
 A standalone XeLaTeX/fontspec/fvextra probe, without Pandoc or this filter,

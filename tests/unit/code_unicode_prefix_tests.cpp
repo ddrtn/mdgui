@@ -371,7 +371,7 @@ void CodeUnicodePrefixTests::replay()
 \ErrorTok{{я́я}}\CommentTok{̒}
 \ErrorTok{{яя}}\CommentTok{̒}
 \ErrorTok{я\MDGUIAlias}\CommentTok{̒}
-\ErrorTok{я\textbackslash{}}\CommentTok{̒}
+\ErrorTok{я\textbackslash{{}}}\CommentTok{̒}
 \ErrorTok{я̒я̒}\CommentTok{A}
 \end{Highlighting}
 )tex");
