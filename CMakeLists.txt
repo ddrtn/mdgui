@@ -260,7 +260,7 @@ if(BUILD_TESTING)
     add_test(NAME mdgui_hidpi_tests COMMAND mdgui_preview_tests
         resizesAndThemeChanges keyboardFocusAndTreeOrder actionIcons tablesHaveBorders
         codeHighlighting mermaidRealDiagrams mermaidMultilineLabels outerHeadingGeometry
-        unfinishedMermaid mermaidFenceEditingKeepsUndo)
+        unfinishedMermaid mermaidFenceEditingKeepsUndo mermaidZoomViewer)
     set_tests_properties(mdgui_hidpi_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5"
         TIMEOUT 60 RUN_SERIAL TRUE)

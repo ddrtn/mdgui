@@ -31,6 +31,7 @@
 #include <QMenuBar>
 #include <QScopeGuard>
 #include <QScrollBar>
+#include <QScrollArea>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QSlider>
@@ -175,6 +176,7 @@ private slots:
     void mermaidErrorsAndLimits();
     void mermaidCancellationAndCache();
     void mermaidAsynchronousAndTheme();
+    void mermaidZoomViewer_data();
     void mermaidZoomViewer();
     void mermaidMultilineLabels_data();
     void mermaidMultilineLabels();
@@ -1115,26 +1117,55 @@ void PreviewTests::previewFeaturesScreenshots()
     QVERIFY(window.grab().save(output + QStringLiteral("/preview-features-dark.png")));
 }
 
+void PreviewTests::mermaidZoomViewer_data()
+{
+    QTest::addColumn<QString>("marker");
+    QTest::addColumn<int>("width");
+    QTest::newRow("normal") << QStringLiteral("OK") << 520;
+    QTest::newRow("wide-narrow-panel") << QStringLiteral("WIDE") << 320;
+    QTest::newRow("wide-wide-panel") << QStringLiteral("WIDE") << 800;
+    QTest::newRow("tall-narrow-panel") << QStringLiteral("TALL") << 320;
+}
+
 void PreviewTests::mermaidZoomViewer()
 {
+    QFETCH(QString, marker);
+    QFETCH(int, width);
     MarkdownPreview preview;
-    auto document = preparePreview(diagramRequest(QStringLiteral("```mermaid\nOK\n```\n"),
-        QStringLiteral(MDGUI_FAKE_MERMAID)), [] { return false; });
+    auto request = diagramRequest(QStringLiteral("```mermaid\n") + marker
+        + QStringLiteral("\n```\n"), QStringLiteral(MDGUI_FAKE_MERMAID));
+    request.width = width;
+    request.pixelRatio = 1.5;
+    auto document = preparePreview(request, [] { return false; });
     QVERIFY(document);
     QString imageUrl;
     QString svgUrl;
+    QSizeF thumbnail;
     for (QTextBlock block = document->begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const auto format = it.fragment().charFormat();
             if (format.isImageFormat()) {
-                imageUrl = format.toImageFormat().name();
+                const auto image = format.toImageFormat();
+                imageUrl = image.name();
                 svgUrl = format.anchorHref();
+                thumbnail = QSizeF(image.width(), image.height());
                 QCOMPARE(QUrl(svgUrl).scheme(), QStringLiteral("mdgui-mermaid-svg"));
                 QVERIFY(!document->resource(PreviewMarkup::DiagramSvgResource, QUrl(svgUrl)).toByteArray().isEmpty());
             }
         }
     }
     QVERIFY(!imageUrl.isEmpty());
+    const QByteArray svgBytes = document->resource(PreviewMarkup::DiagramSvgResource, QUrl(svgUrl)).toByteArray();
+    QSvgRenderer svg(svgBytes);
+    QVERIFY(svg.isValid());
+    const QSizeF natural = svg.viewBoxF().size();
+    QVERIFY(thumbnail.width() <= width - 40);
+    QVERIFY(thumbnail.height() <= 4096);
+    QVERIFY(qAbs(thumbnail.width() / thumbnail.height() - natural.width() / natural.height()) < 0.01);
+    const QImage raster = document->resource(QTextDocument::ImageResource, QUrl(imageUrl)).value<QImage>();
+    QVERIFY(!raster.isNull());
+    QVERIFY(raster.width() >= qFloor(thumbnail.width() * request.pixelRatio));
+    QVERIFY(raster.height() >= qFloor(thumbnail.height() * request.pixelRatio));
     document->setParent(&preview);
     preview.setDocument(document.release());
     preview.anchorClicked(QUrl(svgUrl));
@@ -1143,8 +1174,14 @@ void PreviewTests::mermaidZoomViewer()
     QVERIFY(viewer->isVisible());
     auto* canvas = viewer->findChild<QWidget*>(QStringLiteral("diagramCanvas"));
     auto* zoom = viewer->findChild<QSlider*>(QStringLiteral("diagramZoom"));
-    QVERIFY(canvas && zoom);
+    auto* scroll = viewer->findChild<QScrollArea*>();
+    QVERIFY(canvas && zoom && scroll);
     const QSize initial = canvas->size();
+    QCOMPARE(initial, natural.toSize());
+    if (marker != QStringLiteral("OK")) {
+        QTRY_VERIFY(scroll->horizontalScrollBar()->maximum() > 0
+                    || scroll->verticalScrollBar()->maximum() > 0);
+    }
     zoom->setValue(200);
     QCOMPARE(canvas->size(), initial * 2);
     viewer->close();
