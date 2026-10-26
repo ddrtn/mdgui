@@ -101,6 +101,8 @@ add_library(mdgui_core STATIC
     src/preview/mermaid_renderer.h
     src/preview/svg_text.cpp
     src/preview/svg_text.h
+    src/preview/svg_routes.cpp
+    src/preview/svg_routes.h
     src/preview/svg_groups.cpp
     src/preview/svg_groups.h
     src/preview/preview_markup.cpp

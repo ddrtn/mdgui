@@ -7,6 +7,7 @@
 #include "preview/code_tokens.h"
 #include "preview/mermaid_renderer.h"
 #include "preview/svg_text.h"
+#include "preview/svg_routes.h"
 #include "preview/svg_groups.h"
 #include "preview/preview_markup.h"
 #include "preview/preview_worker.h"
@@ -176,6 +177,7 @@ private slots:
     void mermaidRealDiagrams();
     void stateLoopLabelGeometry();
     void nativeStateLoopLabels();
+    void flowchartBranchStubs();
     void mermaidErrorsAndLimits();
     void mermaidCancellationAndCache();
     void mermaidAsynchronousAndTheme();
@@ -834,6 +836,33 @@ void PreviewTests::nativeStateLoopLabels()
         }
         QVERIFY(image.viewBoxF().left() < 0);
     }
+}
+
+void PreviewTests::flowchartBranchStubs()
+{
+    const QByteArray svg = QByteArrayLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"230\" height=\"200\" viewBox=\"0 0 230 200\">"
+        "<path id=\"down\" class=\"edgePath\" d=\"M 100,100 L 100,107 Q 100,112 105,112 L 112,112 Q 118,112 118,107 L 118,106 Q 118,100 124,101 L 200,101\"/>"
+        "<path id=\"up\" class=\"edgePath\" d=\"M 100,100 L 100,93 Q 100,88 105,88 L 112,88 Q 118,88 118,93 L 118,94 Q 118,100 124,103 L 200,140\"/>"
+        "<path id=\"ordinary\" class=\"edgePath\" d=\"M 0,0 L 20,0\"/>"
+        "<path id=\"other\" d=\"M 100,100 L 100,107 Q 100,112 105,112 L 112,112 Q 118,112 118,107 L 118,106 Q 118,100 124,101 L 200,101\"/>"
+        "</svg>");
+    const QByteArray repaired = SvgRoutes::straightenBranchStubs(svg);
+    QVERIFY(repaired != svg);
+    QVERIFY(QSvgRenderer(repaired).isValid());
+    QCOMPARE(elementAttributes(repaired, QStringLiteral("down")).value(QStringLiteral("d")),
+             QStringLiteral("M 100,100 L 124,101 L 200,101"));
+    QCOMPARE(elementAttributes(repaired, QStringLiteral("up")).value(QStringLiteral("d")),
+             QStringLiteral("M 100,100 L 124,103 L 200,140"));
+    QCOMPARE(elementAttributes(repaired, QStringLiteral("ordinary")).value(QStringLiteral("d")),
+             QStringLiteral("M 0,0 L 20,0"));
+    QCOMPARE(elementAttributes(repaired, QStringLiteral("other")).value(QStringLiteral("d")),
+             elementAttributes(svg, QStringLiteral("other")).value(QStringLiteral("d")));
+    QCOMPARE(SvgRoutes::straightenBranchStubs(repaired), repaired);
+    const QByteArray largeBend = QByteArray(svg).replace("L 100,107", "L 100,150");
+    QCOMPARE(elementAttributes(SvgRoutes::straightenBranchStubs(largeBend), QStringLiteral("down"))
+                 .value(QStringLiteral("d")),
+             elementAttributes(largeBend, QStringLiteral("down")).value(QStringLiteral("d")));
 }
 
 void PreviewTests::mermaidErrorsAndLimits()

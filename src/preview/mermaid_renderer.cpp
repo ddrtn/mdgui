@@ -1,5 +1,6 @@
 #include "mermaid_renderer.h"
 #include "svg_text.h"
+#include "svg_routes.h"
 #include "svg_groups.h"
 
 #include <QCoreApplication>
@@ -208,6 +209,9 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
         return {{}, QStringLiteral("Mermaid: некорректный SVG: %1").arg(xml.errorString())};
     }
     svg = SvgText::normalizeLines(svg);
+    if (flowchart.match(source).hasMatch()) {
+        svg = SvgRoutes::straightenBranchStubs(svg);
+    }
     static const QRegularExpression stateDiagram(QStringLiteral("\\A\\s*stateDiagram(?:-v2)?\\b"));
     if (stateDiagram.match(source).hasMatch()) {
         svg = SvgText::separateStateLoopLabels(svg);
