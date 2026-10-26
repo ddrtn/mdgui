@@ -464,11 +464,13 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_style_leading_output_tl
 \tl_new:N \l_mdgui_code_style_cluster_tl
 \tl_new:N \l_mdgui_code_style_joined_tl
+\tl_new:N \l_mdgui_code_style_empty_tl
 \cs_new_protected:Npn \mdgui_code_style_pair:
   { \mdgui_code_style_begin: }
 \cs_new_protected:Npn \mdgui_code_style_begin:
   {
     \tl_clear:N \l_mdgui_code_style_joined_tl
+    \tl_clear:N \l_mdgui_code_style_empty_tl
     \tl_set_eq:NN \l_mdgui_code_style_prefix_tl \l_mdgui_code_style_command_tl
     \peek_catcode:NTF \c_group_begin_token
       { \mdgui_code_style_base:n }
@@ -480,9 +482,21 @@ local clusterHeader = [=[\makeatletter
   {
     \tl_if_empty:NTF \l_mdgui_code_style_joined_tl
       {
-        \tl_set:Nx \l_mdgui_code_style_output_tl
-          { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
-        \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+        \tl_if_empty:NTF \l_mdgui_code_style_empty_tl
+          {
+            \tl_set:Nx \l_mdgui_code_style_output_tl
+              { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
+            \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+          }
+          {
+            % Preserve each empty style, then let fvextra reclassify the next
+            % token: it may be a new base with a later independent continuation.
+            \tl_set:Nx \l_mdgui_code_style_output_tl
+              { \exp_not:V \l_mdgui_code_style_prefix_tl
+                  \exp_not:V \l_mdgui_code_style_empty_tl }
+            \tl_clear:N \l_mdgui_code_style_empty_tl
+            \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl #1
+          }
       }
       {
         \mdgui_code_style_emit_joined:
@@ -515,9 +529,22 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_style_argument:n #1
   {
-    \tl_set:Nn \l_mdgui_code_style_arg_tl {#1}
-    \tl_set_eq:NN \l_mdgui_code_style_run_tl \l_mdgui_code_style_base_tl
-    \mdgui_code_style_collect: #1 \q_stop
+    \tl_if_empty:nTF {#1}
+      { \mdgui_code_style_empty: }
+      {
+        \tl_set:Nn \l_mdgui_code_style_arg_tl {#1}
+        \tl_set_eq:NN \l_mdgui_code_style_run_tl \l_mdgui_code_style_base_tl
+        \mdgui_code_style_collect: #1 \q_stop
+      }
+  }
+\cs_new_protected:Npn \mdgui_code_style_empty:
+  {
+    \tl_if_empty:NTF \l_mdgui_code_style_joined_tl
+      { \tl_put_right:Nx \l_mdgui_code_style_empty_tl
+          { \exp_not:V \l_mdgui_code_style_mark_command_tl {} } }
+      { \tl_put_right:Nx \l_mdgui_code_style_joined_tl
+          { \exp_not:V \l_mdgui_code_style_mark_command_tl {} } }
+    \mdgui_code_style_continue:
   }
 \cs_new_protected:Npn \mdgui_code_style_collect:
   {
@@ -550,6 +577,9 @@ local clusterHeader = [=[\makeatletter
           {
             \mdgui_code_style_emit_leading:
             \tl_set_eq:NN \l_mdgui_code_style_joined_tl \l_mdgui_code_style_prefix_tl
+            \tl_put_right:Nx \l_mdgui_code_style_joined_tl
+              { \exp_not:V \l_mdgui_code_style_empty_tl }
+            \tl_clear:N \l_mdgui_code_style_empty_tl
           }
         \tl_set:Nx \l_mdgui_code_style_rest_tl
           { \tl_range:Nnn \l_mdgui_code_style_arg_tl

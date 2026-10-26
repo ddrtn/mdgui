@@ -134,6 +134,13 @@ private slots:
     void negativeControl();
     void chains_data();
     void chains();
+    void emptyBridgeNegativeControl();
+    void emptyBridges_data();
+    void emptyBridges();
+    void emptyReentry();
+    void emptyColors();
+    void emptyOpaque();
+    void emptyStops();
     void colors();
     void standardStyles();
     void reentry_data();
@@ -225,6 +232,227 @@ void CodeStyleChainTests::chains()
         QCOMPARE(breaks.interior, 0);
         QVERIFY(breaks.total >= 2);
     }
+}
+
+void CodeStyleChainTests::emptyBridgeNegativeControl()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("opaque-empty-bridge.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString tex = QStringLiteral("\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\mdgui_code_style_empty: "
+        "{\\mdgui_code_style_fallback:n {}}\\ExplSyntaxOff");
+    QString lines;
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Case%1_").arg(shift) + QString(shift, u'A');
+        lines += prefix + QStringLiteral("\\NormalTok{x}\\VariableTok{}\\CommentTok{̒}")
+            .repeated(20) + u'\n';
+        expected.append(prefix + QStringLiteral("x̒").repeated(20));
+    }
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex + block(lines)));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    int interior = 0;
+    for (const auto& line : expected) {
+        const auto breaks = inspectBreaks(extracted.output, line);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        interior += breaks.interior;
+    }
+    QVERIFY(interior > 0);
+}
+
+void CodeStyleChainTests::emptyBridges_data()
+{
+    QTest::addColumn<QString>("encoded");
+    QTest::addColumn<QString>("text");
+    QTest::newRow("before-first-mark")
+        << QStringLiteral("\\NormalTok{x}\\VariableTok{}\\CommentTok{̒}")
+        << QStringLiteral("x̒");
+    QTest::newRow("between-marks")
+        << QStringLiteral("\\NormalTok{x}\\VariableTok{̒}\\CommentTok{}\\ErrorTok{̒}")
+        << QStringLiteral("x̒̒");
+    QTest::newRow("multiple-bridges")
+        << QStringLiteral("\\NormalTok{я̒}\\VariableTok{}\\CommentTok{}"
+                          "\\ErrorTok{̣}\\StringTok{}\\AnnotationTok{̒}")
+        << QStringLiteral("я̣̒̒");
+    QTest::newRow("unicode-prefix")
+        << QStringLiteral("\\NormalTok{ABCя̒}\\VariableTok{}\\CommentTok{̒}")
+        << QStringLiteral("ABCя̒̒");
+    QTest::newRow("escaped-prefix")
+        << QStringLiteral("\\NormalTok{ABC\\_}\\VariableTok{}\\CommentTok{̒}")
+        << QStringLiteral("ABC_̒");
+}
+
+void CodeStyleChainTests::emptyBridges()
+{
+    QFETCH(QString, encoded);
+    QFETCH(QString, text);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath(
+        QString::fromLatin1(QTest::currentDataTag()) + ".pdf");
+    QVERIFY(!QFile::exists(target));
+    QString lines;
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Case%1_").arg(shift) + QString(shift, u'A');
+        lines += prefix + encoded.repeated(20) + u'\n';
+        expected.append(prefix + text.repeated(20));
+    }
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), block(lines, 100)));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    for (const auto& line : expected) {
+        const auto breaks = inspectBreaks(extracted.output, line);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QCOMPARE(breaks.interior, 0);
+        QVERIFY(breaks.total >= 2);
+    }
+}
+
+void CodeStyleChainTests::emptyReentry()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("empty-reentry.pdf");
+    QVERIFY(!QFile::exists(target));
+    QString lines;
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Case%1_").arg(shift) + QString(shift, u'A');
+        lines += prefix + QStringLiteral(
+            "\\NormalTok{x}\\VariableTok{}\\CommentTok{TailY}\\ErrorTok{̒}")
+            .repeated(10) + u'\n';
+        expected.append(prefix + QStringLiteral("xTailY̒").repeated(10));
+    }
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), block(lines, 50)));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    for (const auto& line : expected) {
+        const auto breaks = inspectBreaks(extracted.output, line);
+        QVERIFY2(breaks.complete, extracted.output.constData());
+        QCOMPARE(breaks.interior, 0);
+    }
+}
+
+void CodeStyleChainTests::emptyColors()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("empty-colors.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString prefix = QStringLiteral("1234567890").repeated(8) + u'x';
+    const QString body = QStringLiteral("\\ErrorTok{%1}\\VariableTok{}"
+        "\\CommentTok{̒TailSuffix}").arg(prefix);
+    const QString tex = QStringLiteral(
+        "\\newcount\\MDGUIEmptyCalls"
+        "\\renewcommand{\\ErrorTok}[1]{{\\color[rgb]{1,0,0}\\bfseries #1}}"
+        "\\renewcommand{\\VariableTok}[1]{\\global\\advance\\MDGUIEmptyCalls by1\\relax #1}"
+        "\\renewcommand{\\CommentTok}[1]{{\\color[rgb]{0,0,1}\\itshape #1}}")
+        + block(body, 1)
+        + QStringLiteral("\\newcount\\MDGUIBridgedCalls"
+            "\\MDGUIBridgedCalls=\\MDGUIEmptyCalls\\relax"
+            "\\MDGUIEmptyCalls=0\\relax"
+            "\\ExplSyntaxOn"
+            "\\cs_set_protected:Npn \\mdgui_code_style_empty: "
+            "{\\mdgui_code_style_fallback:n {}}"
+            "\\ExplSyntaxOff")
+        + block(body)
+        + QStringLiteral("\\ifnum\\MDGUIEmptyCalls=\\MDGUIBridgedCalls\\relax\\else"
+            "\\PackageError{mdgui-test}{Bridge count \\the\\MDGUIBridgedCalls; "
+            "control count \\the\\MDGUIEmptyCalls}{}\\fi");
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, prefix + QStringLiteral("̒TailSuffix"));
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+    QVERIFY(breaks.total >= 3);
+    const auto html = run("pdftohtml", {"-xml", "-stdout", "-i", target});
+    QCOMPARE(html.code, 0);
+    QHash<QString, QString> colors;
+    QHash<QString, QString> textByColor;
+    QXmlStreamReader xml(html.output);
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (!xml.isStartElement()) { continue; }
+        if (xml.name() == "fontspec") {
+            colors.insert(xml.attributes().value("id").toString(),
+                          xml.attributes().value("color").toString());
+        } else if (xml.name() == "text") {
+            const QString color = colors.value(xml.attributes().value("font").toString());
+            textByColor[color] += xml.readElementText(QXmlStreamReader::IncludeChildElements);
+        }
+    }
+    QVERIFY(!xml.hasError());
+    QCOMPARE(canonical(textByColor.value("#ff0000")), canonical(prefix.repeated(2)));
+    QCOMPARE(canonical(textByColor.value("#0000ff")),
+             canonical(QStringLiteral("̒TailSuffix̒TailSuffix#é")));
+    const auto fonts = run("pdffonts", {target});
+    QCOMPARE(fonts.code, 0);
+    QVERIFY(fonts.output.contains("DejaVuSansMono-Bold"));
+    QVERIFY(fonts.output.contains("DejaVuSansMono-Oblique"));
+    QVERIFY(!fonts.output.contains("DejaVuSansMono-BoldOblique"));
+}
+
+void CodeStyleChainTests::emptyOpaque()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("empty-opaque.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString tex = QString::fromUtf8(R"tex(
+\newif\ifMDGUITypesetting
+\let\MDGUIComment\CommentTok
+\renewcommand{\CommentTok}[1]{\MDGUITypesettingtrue\MDGUIComment{#1}\MDGUITypesettingfalse}
+\newcommand{\MDGUIOpaque}{\ifMDGUITypesetting Opaque\else
+\PackageError{mdgui-test}{Command expanded during lookahead}{}\fi}
+)tex") + block(QStringLiteral("\\NormalTok{x}\\VariableTok{}"
+                            "\\CommentTok{̒\\MDGUIOpaque{}Tail}"), 1);
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    const auto breaks = inspectBreaks(extracted.output, QStringLiteral("x̒OpaqueTail"));
+    QVERIFY2(breaks.complete, extracted.output.constData());
+    QCOMPARE(breaks.interior, 0);
+}
+
+void CodeStyleChainTests::emptyStops()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("empty-stops.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString tex = QString::fromUtf8(R"tex(
+\newif\ifMDGUITypesetting
+\let\MDGUIOther\OtherTok
+\renewcommand{\OtherTok}[1]{\MDGUITypesettingtrue\MDGUIOther{#1}\MDGUITypesettingfalse}
+\newcommand{\MDGUIOpaque}{\ifMDGUITypesetting Opaque\else
+\PackageError{mdgui-test}{Command expanded during lookahead}{}\fi}
+)tex") + block(QStringLiteral(
+        "\\NormalTok{x}\\VariableTok{}\\OtherTok{\\MDGUIOpaque{}Tail}\\CommentTok{̒}\n"
+        "\\NormalTok{x}\\VariableTok{ }\\CommentTok{̒}"), 0);
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    QVERIFY2(inspectBreaks(extracted.output, QStringLiteral("xOpaqueTail̒")).complete,
+             extracted.output.constData());
+    QVERIFY2(inspectBreaks(extracted.output, QStringLiteral("x̒")).complete,
+             extracted.output.constData());
 }
 
 void CodeStyleChainTests::colors()
@@ -375,13 +603,17 @@ void CodeStyleChainTests::opaque()
 void CodeStyleChainTests::width_data()
 {
     QTest::addColumn<bool>("unchecked");
-    QTest::newRow("guarded") << false;
-    QTest::newRow("unchecked") << true;
+    QTest::addColumn<bool>("bridge");
+    QTest::newRow("guarded") << false << false;
+    QTest::newRow("unchecked") << true << false;
+    QTest::newRow("bridge-guarded") << false << true;
+    QTest::newRow("bridge-unchecked") << true << true;
 }
 
 void CodeStyleChainTests::width()
 {
     QFETCH(bool, unchecked);
+    QFETCH(bool, bridge);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
     const QString target = QDir(root).filePath(
@@ -392,9 +624,12 @@ void CodeStyleChainTests::width()
         tex = QStringLiteral("\\renewcommand{\\MDGUICodeStyledCluster}[1]"
             "{\\sbox{\\MDGUICodeStyledClusterBox}{#1}\\usebox{\\MDGUICodeStyledClusterBox}}");
     }
-    const QString marks = QString(QChar(0x0eb3)).repeated(4);
-    tex += block(QStringLiteral("StartPrefixForWrapping\\NormalTok{x}"
-                                "\\VariableTok{%1}\\CommentTok{%1}").arg(marks));
+    const QString marks = QString(QChar(0x0eb3)).repeated(bridge ? 8 : 4);
+    tex += block(bridge
+        ? QStringLiteral("StartPrefixForWrapping\\NormalTok{x}"
+            "\\VariableTok{}\\CommentTok{%1}").arg(marks)
+        : QStringLiteral("StartPrefixForWrapping\\NormalTok{x}"
+            "\\VariableTok{%1}\\CommentTok{%1}").arg(marks));
     const auto result = run("pandoc", arguments(target),
                             trustedDocument(source(QStringLiteral("# é")), tex));
     if (!unchecked) {
@@ -407,7 +642,8 @@ void CodeStyleChainTests::width()
         const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
         QCOMPARE(extracted.code, 0);
         QVERIFY(inspectBreaks(extracted.output,
-            QStringLiteral("StartPrefixForWrappingx") + marks + marks).complete);
+            QStringLiteral("StartPrefixForWrappingx") + marks
+                + (bridge ? QString() : marks)).complete);
         const auto bounds = run("pdftotext", {"-bbox", target, "-"});
         QCOMPARE(bounds.code, 0);
         QXmlStreamReader xml(bounds.output);

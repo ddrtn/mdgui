@@ -708,6 +708,46 @@ visually; mark positioning remains unresolved. Artifacts:
 `../mdgui-build/java-platform-style-chain-SsRmij/`. The next document, reader
 applications, Typst and Windows execution were not tested.
 
+### Exact empty style bridges (FT-PDF-CODE-04b13)
+
+An exactly empty argument of an adjacent standard Pandoc style token may sit
+between a visible base and a later grapheme continuation. The adapter now
+holds those original style tokens without expanding them. Before the first
+continuation they remain pending; after a join they are appended as sibling
+fragments in the same checked box. Each empty style macro stays in source order.
+The complete cluster is measured in its styled font and the saved box is used
+for output. A long first argument still wraps by grapheme before that box.
+
+If the next standard argument does not extend the cluster, the pending base
+and empty styles are replayed through fvextra. The unread next token is scanned
+again, so it can start an independent join. Unknown commands and nonempty
+arguments stop the lookahead. An argument containing a space is nonempty;
+an empty style before any visible base does not provide one. This is limited
+to exact standard style tokens and does not implement arbitrary macro parsing
+or cross-style font shaping.
+
+The expanded `mdgui_code_style_chain_tests` uses a disabled-bridge control and
+checks five positive patterns across line offsets, reentry after a failed join,
+colors/fonts, opaque and whitespace boundaries, and the total-width guard.
+Its color fixture compares the number of empty-style macro invocations with
+the disabled adapter under the same TeX line layout, without assuming the
+formatting hook invokes a macro only once.
+
+Verification on 2026-10-26: the previous filter broke the grapheme in the
+minimal control. The expanded set passed all 26 checks in 536.070 s (CTest:
+536.26 s) with no failures or skips; its CTest timeout is now 720 s. The
+selected escaped-prefix regression passed 6 checks, and AST/no-code passed
+6 more. The full one-job Linux build had no warnings. Only the current Java
+lecture was repeated (99.794 s): six diagrams and full preview in both themes,
+all five exports, no failures, unchanged source SHA-256. Its complete PDF bbox
+matched the previous accepted PDF after removing only CreationDate. All 21
+pages remained A4 portrait, with 21 images at 150 PPI; ODT/EPUB ZIP and
+FB2/ODT XML passed integrity checks. The minimal PDF before/after and lecture
+page 4 were inspected. Artifacts: `../mdgui-build/code-empty-bridge-check/`
+and `../mdgui-build/java-platform-empty-bridge-B5J7x4/`. There are 41 CTest
+sets; the complete suite, next corpus document, real readers, Typst and
+Windows execution were not rerun.
+
 ### Mixed literal/escaped bases (FT-PDF-CODE-04b12)
 
 The first standard style argument may mix validated flat literals with the
