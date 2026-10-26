@@ -9,6 +9,7 @@
 #include "export/odt_styles.h"
 #include "document/markdown_fences.h"
 #include "preview/mermaid_renderer.h"
+#include "preview/markdown_preview.h"
 
 #include <QAction>
 #include <QAbstractButton>
@@ -236,6 +237,7 @@ private slots:
     void interfaceStaysResponsive();
     void optionsDialog();
     void openingDoesNotShowExportProgress();
+    void openingBeforeShowDoesNotShowExportProgress();
     void sharedFenceParser();
     void unfinishedMermaidPreservesTarget_data();
     void unfinishedMermaidPreservesTarget();
@@ -2230,6 +2232,54 @@ void ExportTests::openingDoesNotShowExportProgress()
         }
     }
     qApp->removeEventFilter(&observer);
+}
+
+void ExportTests::openingBeforeShowDoesNotShowExportProgress()
+{
+    QTemporaryDir dir;
+    const QString workspace = dir.filePath(QStringLiteral("Заметки с пробелами"));
+    QVERIFY(QDir().mkpath(workspace));
+    const QString path = workspace + QStringLiteral("/Документ.md");
+    const QByteArray source = QByteArray("# Preview after startup\n\n| A | B |\n|---|---|\n| 1 | 2 |\n\n")
+                                  .repeated(500);
+    QVERIFY(writeBytes(path, source));
+    QSettings settings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
+    ExportShowObserver observer;
+    qApp->installEventFilter(&observer);
+    {
+        MainWindow window(settings);
+        QSignalSpy started(window.exportService(), &ExportService::started);
+        QVERIFY(window.openDocument(path)); // The same order as a positional CLI file.
+        window.show();
+        QSignalSpy previewRendering(window.preview(), &MarkdownPreview::renderingChanged);
+        window.setDisplayMode(MainWindow::DisplayMode::Split);
+        QTest::qWait(4200);
+        QVERIFY(!previewRendering.isEmpty());
+        QVERIFY(!window.preview()->isRendering());
+        QCOMPARE(observer.shows, 0);
+        QVERIFY(started.isEmpty());
+        QVERIFY(window.findChildren<QProgressDialog*>().isEmpty());
+        QVERIFY(window.openWorkspace(workspace));
+        QVERIFY(window.openDocument(path));
+        QTest::qWait(400); // Let the workspace layout persist its active document.
+    }
+    {
+        MainWindow window(settings);
+        QSignalSpy started(window.exportService(), &ExportService::started);
+        QVERIFY(window.openWorkspace(workspace)); // The same order as a positional CLI directory.
+        QCOMPARE(window.session()->filePath(), path);
+        window.show();
+        QSignalSpy previewRendering(window.preview(), &MarkdownPreview::renderingChanged);
+        window.setDisplayMode(MainWindow::DisplayMode::Split);
+        QTest::qWait(4200);
+        QVERIFY(!previewRendering.isEmpty());
+        QVERIFY(!window.preview()->isRendering());
+        QCOMPARE(observer.shows, 0);
+        QVERIFY(started.isEmpty());
+        QVERIFY(window.findChildren<QProgressDialog*>().isEmpty());
+    }
+    qApp->removeEventFilter(&observer);
+    QCOMPARE(readBytes(path), source);
 }
 
 void ExportTests::realFormats_data()
