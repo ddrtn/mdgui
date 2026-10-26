@@ -237,8 +237,8 @@ void ExportPreparation::run()
             continue;
         }
         const QString overviewCaption = parts.isEmpty() ? QStringLiteral("Диаграмма Mermaid %1").arg(index)
-            : QStringLiteral("Диаграмма Mermaid %1 — обзор. Далее крупные фрагменты с перекрытием; "
-                             "X/Y — проценты ширины/высоты обзора. Компоновка и связи не изменены.").arg(index);
+            : QStringLiteral("Диаграмма Mermaid %1 — обзор. Далее крупные области с подписями и узлами; "
+                             "X/Y — проценты ширины/высоты обзора. Все связи видны на обзоре.").arg(index);
         const auto url = [](const QString& filename) {
             // Pandoc decodes escaped filesystem paths, but not escaped file://
             // URLs. The latter silently lose images in Unicode/spaced folders.
@@ -257,7 +257,7 @@ void ExportPreparation::run()
             + QStringLiteral("*%1*\n").arg(overviewCaption)
             + block.continuationPrefix + QLatin1Char('\n');
         for (qsizetype part = 0; part < parts.size(); ++part) {
-            const QString caption = QStringLiteral("Диаграмма Mermaid %1 — фрагмент %2/%3 (перекрытие)")
+            const QString caption = QStringLiteral("Диаграмма Mermaid %1 — фрагмент %2/%3")
                 .arg(index).arg(part + 1).arg(parts.size()) + QStringLiteral(". ") + positions.at(part);
             registerFigure(parts.at(part), caption);
             image += block.continuationPrefix + QStringLiteral("![%1](<%2>)\n").arg(caption,

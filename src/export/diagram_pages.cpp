@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <vector>
 
 namespace {
 constexpr int maximumParts = 16;
@@ -169,6 +170,7 @@ DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, 
             result.regions.append(QRectF(x, y, width, height));
         }
     }
+    QList<QRectF> meaningfulBounds;
     for (const auto& probe : probes) {
         QRectF bounds = renderer.transformForElement(probe.id).mapRect(renderer.boundsOnElement(probe.id));
         if (bounds.isEmpty()) {
@@ -185,6 +187,7 @@ DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, 
         if (!contains(canvas, bounds) || bounds.width() > width || bounds.height() > height) {
             return fail(QStringLiteral("подпись/узел не помещается целиком в читаемый фрагмент."));
         }
+        meaningfulBounds.append(bounds);
         bool covered = false;
         for (const auto& region : result.regions) {
             covered |= contains(region, bounds);
@@ -201,5 +204,47 @@ DiagramPages::Plan DiagramPages::prepare(const QByteArray& svg, double widthMm, 
     std::stable_sort(result.regions.begin(), result.regions.end(), [](const QRectF& a, const QRectF& b) {
         return a.y() == b.y() ? a.x() < b.x() : a.y() < b.y();
     });
+    // The overview retains connectors and large frames. A detail page is useful
+    // only when it makes at least one whole label or node readable. Prefer the
+    // few windows that cover every measured element.
+    std::vector<bool> selected(result.regions.size(), false);
+    std::vector<bool> covered(meaningfulBounds.size(), false);
+    qsizetype remaining = meaningfulBounds.size();
+    while (remaining > 0) {
+        qsizetype best = -1;
+        qsizetype bestGain = 0;
+        for (qsizetype region = 0; region < result.regions.size(); ++region) {
+            if (selected.at(region)) {
+                continue;
+            }
+            qsizetype gain = 0;
+            for (qsizetype element = 0; element < meaningfulBounds.size(); ++element) {
+                gain += !covered.at(element)
+                    && contains(result.regions.at(region), meaningfulBounds.at(element));
+            }
+            if (gain > bestGain) {
+                best = region;
+                bestGain = gain;
+            }
+        }
+        if (best < 0) {
+            return fail(QStringLiteral("не удалось сохранить все подписи в читаемых фрагментах."));
+        }
+        selected.at(best) = true;
+        for (qsizetype element = 0; element < meaningfulBounds.size(); ++element) {
+            if (!covered.at(element)
+                && contains(result.regions.at(best), meaningfulBounds.at(element))) {
+                covered.at(element) = true;
+                --remaining;
+            }
+        }
+    }
+    QList<QRectF> useful;
+    for (qsizetype region = 0; region < result.regions.size(); ++region) {
+        if (selected.at(region)) {
+            useful.append(result.regions.at(region));
+        }
+    }
+    result.regions = std::move(useful);
     return result;
 }

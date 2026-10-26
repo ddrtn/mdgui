@@ -202,6 +202,7 @@ private slots:
     void realPdfDiagramSize();
     void diagramHeightConstraint();
     void diagramPageGeometry();
+    void sparseDiagramPages();
     void fragmentPositions();
     void diagramFigureFilter();
     void realPdfFigureCaptions();
@@ -800,7 +801,7 @@ void ExportTests::diagramPageGeometry()
         "<text id=\"last\" x=\"1300\" y=\"2000\" font-size=\"16\">Last</text></svg>");
     const auto plan = DiagramPages::prepare(svg, 160, 227);
     QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
-    QVERIFY(plan.regions.size() > 3 && plan.regions.size() <= 16);
+    QVERIFY(plan.regions.size() >= 2 && plan.regions.size() <= 16);
     QVERIFY(plan.millimetersPerUnit * 16 / 25.4 * 72 >= 8);
     QSvgRenderer renderer(svg);
     for (const auto& id : {QStringLiteral("first"), QStringLiteral("middle"), QStringLiteral("last")}) {
@@ -815,7 +816,6 @@ void ExportTests::diagramPageGeometry()
         QVERIFY2(covered, qPrintable(id));
     }
     QCOMPARE(plan.regions.first().top(), -30.0);
-    QVERIFY(plan.regions.at(1).left() < plan.regions.first().right());
     QVERIFY(!DiagramPages::prepare(svg, 1, 1).error.isEmpty());
     QVERIFY(!DiagramPages::prepare(svg, 0, 227).error.isEmpty());
     QVERIFY(!DiagramPages::prepare(svg, std::numeric_limits<double>::quiet_NaN(), 227).error.isEmpty());
@@ -827,6 +827,29 @@ void ExportTests::diagramPageGeometry()
     QByteArray tiny = svg;
     tiny.replace("font-size=\"16\"", "font-size=\"0\"");
     QVERIFY(!DiagramPages::prepare(tiny, 160, 227).error.isEmpty());
+}
+
+void ExportTests::sparseDiagramPages()
+{
+    const QByteArray svg = QByteArrayLiteral(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 5000 120\">"
+        "<line x1=\"80\" y1=\"60\" x2=\"4750\" y2=\"60\" stroke=\"black\"/>"
+        "<rect x=\"10\" y=\"30\" width=\"180\" height=\"60\" fill=\"white\"/>"
+        "<text id=\"first\" x=\"20\" y=\"65\" font-size=\"16\">First node</text>"
+        "<rect x=\"4700\" y=\"30\" width=\"250\" height=\"60\" fill=\"white\"/>"
+        "<text id=\"last\" x=\"4710\" y=\"65\" font-size=\"16\">Last node</text>"
+        "</svg>");
+    const auto plan = DiagramPages::prepare(svg, 160, 227);
+    QVERIFY2(plan.error.isEmpty(), qPrintable(plan.error));
+    QCOMPARE(plan.regions.size(), 2);
+    QSvgRenderer renderer(svg);
+    for (const auto& id : {QStringLiteral("first"), QStringLiteral("last")}) {
+        const QRectF bounds = renderer.boundsOnElement(id).adjusted(-2, -2, 2, 2);
+        QVERIFY(std::any_of(plan.regions.begin(), plan.regions.end(),
+            [&](const QRectF& region) { return region.contains(bounds); }));
+    }
+    QCOMPARE(plan.regions.first().left(), 0.0);
+    QVERIFY(plan.regions.last().right() > 4900);
 }
 
 void ExportTests::fragmentPositions()
@@ -952,7 +975,7 @@ void ExportTests::realPdfFigureCaptions()
     while (images.hasNext()) {
         imagePages.append(images.next().captured(1).toInt());
     }
-    QVERIFY2(imagePages.size() == 7, qPrintable(listing));
+    QVERIFY2(imagePages.size() == 5, qPrintable(listing));
     QList<int> captionPages;
     int page = 0;
     QXmlStreamReader xml(runTool(pdftotext, {QStringLiteral("-bbox"), target, QStringLiteral("-")}));
@@ -1171,7 +1194,7 @@ void ExportTests::realOdtFragments()
     const QString xlinkNs = QStringLiteral("http://www.w3.org/1999/xlink");
     const QString styleNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:style:1.0");
     const QString foNs = QStringLiteral("urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0");
-    const int expected = paginate ? 9 : 4;
+    const int expected = paginate ? 7 : 4;
     QCOMPARE(content.elementsByTagNameNS(drawNs, QStringLiteral("frame")).size(), expected + 1);
     int figures = 0, captions = 0;
     const auto paragraphs = content.elementsByTagNameNS(textNs, QStringLiteral("p"));
@@ -1276,7 +1299,7 @@ void ExportTests::realEbookFragments()
     QVERIFY(awaitResult(prepared));
     worker.wait();
     QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
-    const int figures = paginate ? 12 : 4; // Four wide tiles, four tall tiles, two small diagrams.
+    const int figures = paginate ? 7 : 4; // One wide tile, two tall tiles, two small diagrams.
     QCOMPARE(worker.result.figureManifest.count('\n'), figures);
     QHash<QByteArray, double> widths;
     for (const auto& line : worker.result.figureManifest.split('\n')) {
@@ -1496,12 +1519,12 @@ void ExportTests::paginatedPreparation()
     QVERIFY(worker.result.warnings.isEmpty());
     QVERIFY(worker.result.markdown.startsWith(QStringLiteral("Before\n")));
     QVERIFY(worker.result.markdown.endsWith(QStringLiteral("After\n")));
-    QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 3/3")));
+    QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 1/1")));
     QVERIFY(worker.result.markdown.contains(QStringLiteral("фрагмент 2/2")));
     QVERIFY(worker.result.markdown.contains(QStringLiteral("X 0–63%, Y 0–100%; продолжение: справа")));
     QVERIFY(worker.result.markdown.contains(QStringLiteral("X 0–100%, Y 0–70%; продолжение: снизу")));
-    QCOMPARE(worker.result.figureManifest.count('\n'), 7);
-    QCOMPARE(QDir(dir.path()).entryList({QStringLiteral("*.png")}, QDir::Files).size(), 7);
+    QCOMPARE(worker.result.figureManifest.count('\n'), 5);
+    QCOMPARE(QDir(dir.path()).entryList({QStringLiteral("*.png")}, QDir::Files).size(), 5);
     const QImage wide(dir.filePath(QStringLiteral("mermaid-1-part-1.png")));
     const QImage tallFirst(dir.filePath(QStringLiteral("mermaid-2-part-1.png")));
     const QImage tallLast(dir.filePath(QStringLiteral("mermaid-2-part-2.png")));
@@ -1596,14 +1619,14 @@ void ExportTests::realA4Fragments()
         const double xppi = match.captured(3).toDouble();
         const double yppi = match.captured(4).toDouble();
         QVERIFY2(xppi >= 149 && xppi <= 151 && yppi >= 149 && yppi <= 151, qPrintable(listing));
-        // Images 0 and 4 are explicitly small overviews; the rest are >=8 pt.
-        if (images != 0 && images != 4) {
-            const double regionWidth = images < 4 ? 160 / (8.2 / 72 * 25.4 / 16) : 160;
+        // Images 0 and 2 are explicitly small overviews; the rest are >=8 pt.
+        if (images != 0 && images != 2) {
+            const double regionWidth = images < 2 ? 160 / (8.2 / 72 * 25.4 / 16) : 160;
             QVERIFY(16 * width / regionWidth / xppi * 72 >= 8);
         }
         ++images;
     }
-    QCOMPARE(images, 7);
+    QCOMPARE(images, 5);
 }
 
 void ExportTests::diagramSettings()
