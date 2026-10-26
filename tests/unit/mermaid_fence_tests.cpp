@@ -492,6 +492,12 @@ void MermaidFenceTests::listTabQuote_data()
         << QStringLiteral("     > ") << QStringLiteral("     > ") << 1 << true << false << 0;
     QTest::newRow("three-space-star-quote") << QStringLiteral("   * > ")
         << QStringLiteral("     > ") << QStringLiteral("     > ") << 1 << false << false << 0;
+    QTest::newRow("indented-minus-tab-quote") << QStringLiteral(" -\t> ")
+        << QStringLiteral("\t> ") << QStringLiteral("    > ") << 1 << false << false << 0;
+    QTest::newRow("indented-ordered-tab-quote") << QStringLiteral("  1.\t> ")
+        << QStringLiteral("\t\t> ") << QStringLiteral("        > ") << 1 << true << false << 0;
+    QTest::newRow("three-space-star-tab-quote") << QStringLiteral("   *\t> ")
+        << QStringLiteral("\t\t> ") << QStringLiteral("        > ") << 1 << false << false << 0;
     QTest::newRow("two-quotes") << QStringLiteral("-\t> >\t") << QStringLiteral("\t> >\t")
         << QStringLiteral("    > > ") << 2 << false << false << 0;
     QTest::newRow("two-tabbed-quotes") << QStringLiteral("-\t>\t>\t")

@@ -164,14 +164,14 @@ MappedLine openingLine(const QString& source)
         }
     }
     static const QRegularExpression rootList(
-        QStringLiteral("^(?:[-+*]|[0-9]{1,9}[.)])([ \\t]+)(?=>)"));
+        QStringLiteral("^( {0,3})(?:[-+*]|[0-9]{1,9}[.)])([ \\t]+)(?=>)"));
     const auto root = rootList.match(source.mid(markerOrigin.offset));
-    if (root.hasMatch() && markerOrigin.padding <= 3) {
+    if (root.hasMatch() && markerOrigin.padding + root.capturedLength(1) <= 3) {
         QuoteStart start{markerOrigin.offset + root.capturedLength(), markerOrigin.column, 0};
         for (const QChar character : root.captured()) {
             start.column += character == QLatin1Char('\t') ? 4 - start.column % 4 : 1;
         }
-        if (start.column - markerOrigin.column - root.capturedStart(1) <= 4) {
+        if (start.column - markerOrigin.column - root.capturedStart(2) <= 4) {
             return quoteTabs(source, -1, 0, {}, 0, start);
         }
     }
