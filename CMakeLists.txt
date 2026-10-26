@@ -393,7 +393,7 @@ if(BUILD_TESTING)
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
     target_link_libraries(mdgui_fake_mermaid PRIVATE Qt6::Core)
     add_executable(mdgui_corpus_check_tests tests/integration/corpus_check_tests.cpp)
-    target_link_libraries(mdgui_corpus_check_tests PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(mdgui_corpus_check_tests PRIVATE Qt6::Core Qt6::Gui Qt6::Test)
     target_compile_definitions(mdgui_corpus_check_tests PRIVATE
         MDGUI_CORPUS_CHECK="$<TARGET_FILE:mdgui_corpus_check>"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")

@@ -20,7 +20,9 @@
 #include <QTemporaryDir>
 #include <QTextBlock>
 #include <QTextDocument>
+#include <QTextImageFormat>
 #include <QTimer>
+#include <QUrl>
 #include <QtMath>
 #include <cstdio>
 
@@ -167,10 +169,16 @@ int main(int argc, char* argv[])
                 request.source = QStringLiteral("```mermaid\n") + block.source + QStringLiteral("```\n");
                 const auto document = preparePreview(request, [] { return false; }, &renderer);
                 bool image = false;
+                QImage previewImage;
                 if (document) {
                     for (QTextBlock line = document->begin(); line.isValid(); line = line.next()) {
                         for (auto it = line.begin(); !it.atEnd(); ++it) {
-                            image |= it.fragment().charFormat().isImageFormat();
+                            const auto format = it.fragment().charFormat();
+                            if (format.isImageFormat()) {
+                                image = true;
+                                previewImage = document->resource(QTextDocument::ImageResource,
+                                    QUrl(format.toImageFormat().name())).value<QImage>();
+                            }
                         }
                     }
                 }
@@ -193,6 +201,7 @@ int main(int argc, char* argv[])
                         + (dark ? QStringLiteral("dark") : QStringLiteral("light"));
                     const QString svgPath = QDir(artifacts).filePath(name + QStringLiteral(".svg"));
                     const QString pngPath = QDir(artifacts).filePath(name + QStringLiteral(".png"));
+                    const QString previewPath = QDir(artifacts).filePath(name + QStringLiteral("-preview.png"));
                     QSaveFile svgFile(svgPath);
                     QSvgRenderer svg(diagram.svg);
                     const QSizeF natural = svg.viewBoxF().size();
@@ -214,6 +223,19 @@ int main(int argc, char* argv[])
                     }
                     row.insert(dark ? "darkArtifacts" : "lightArtifacts", saved);
                     if (!saved) {
+                        ++failures;
+                    }
+                    bool previewSaved = !QFileInfo::exists(previewPath) && !previewImage.isNull();
+                    if (previewSaved) {
+                        QImage raster(previewImage.size(), QImage::Format_ARGB32_Premultiplied);
+                        raster.fill(dark ? QColor("#1f2937") : Qt::white);
+                        QPainter painter(&raster);
+                        painter.drawImage(QPoint(), previewImage);
+                        painter.end();
+                        previewSaved = raster.save(previewPath);
+                    }
+                    row.insert(dark ? "darkPreviewArtifact" : "lightPreviewArtifact", previewSaved);
+                    if (!previewSaved) {
                         ++failures;
                     }
                 }

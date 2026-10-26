@@ -2,6 +2,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -54,6 +55,7 @@ private slots:
     void existingOutput_data();
     void existingOutput();
     void unwritableOutput();
+    void previewArtifacts();
     void missingConverter_data();
     void missingConverter();
     void interruptedStage();
@@ -161,6 +163,36 @@ void CorpusCheckTests::unwritableOutput()
     QCOMPARE(process.exitCode(), 2);
     QVERIFY(!QFileInfo::exists(report));
     QVERIFY(process.readAllStandardError().contains("new writable file"));
+}
+
+void CorpusCheckTests::previewArtifacts()
+{
+    QTemporaryDir temporary;
+    QVERIFY(temporary.isValid());
+    const QString source = temporary.filePath(QStringLiteral("Документ.md"));
+    const QString report = temporary.filePath(QStringLiteral("report.json"));
+    const QString artifacts = temporary.filePath(QStringLiteral("artifacts"));
+    QVERIFY(QDir().mkpath(artifacts));
+    const QByteArray sourceBytes = "# Example\n\n```mermaid\ngraph TD\nA-->B\n```\n";
+    QVERIFY(writeBytes(source, sourceBytes));
+    auto isolated = environment(temporary.path());
+    isolated.insert(QStringLiteral("MDGUI_CORPUS_ARTIFACTS"), artifacts);
+    QProcess process;
+    process.setProcessEnvironment(isolated);
+    process.start(QString::fromUtf8(MDGUI_CORPUS_CHECK), {source, report});
+    QVERIFY(process.waitForFinished(20000));
+    QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+    const auto checks = readReport(report).value("checks").toArray();
+    QVERIFY(!checks.isEmpty());
+    const auto diagram = checks.first().toObject();
+    QVERIFY(diagram.value("lightPreviewArtifact").toBool());
+    QVERIFY(diagram.value("darkPreviewArtifact").toBool());
+    for (const QString& theme : {QStringLiteral("light"), QStringLiteral("dark")}) {
+        const QImage image(artifacts + QStringLiteral("/Документ-mermaid-1-")
+            + theme + QStringLiteral("-preview.png"));
+        QCOMPARE(image.size(), QSize(160, 60));
+    }
+    QCOMPARE(readBytes(source), sourceBytes);
 }
 
 void CorpusCheckTests::missingConverter_data()
