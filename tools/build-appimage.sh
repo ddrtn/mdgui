@@ -3,10 +3,12 @@ set -euo pipefail
 
 usage() {
     cat <<'EOF'
-Usage: tools/build-appimage.sh [--prepare-only]
+Usage: tools/build-appimage.sh [--prepare-only|--fetch-tools]
 
 Builds MDGUI with one job, stages a separate AppDir, and creates an AppImage.
 --prepare-only stages the AppDir without requiring linuxdeploy.
+--fetch-tools downloads and verifies the AppImage tools, then exits.
+Missing tools are fetched automatically for a full build.
 
 Optional environment variables:
   MDGUI_APPIMAGE_TOOLS_DIR  directory with linuxdeploy-x86_64.AppImage,
@@ -14,17 +16,16 @@ Optional environment variables:
                             appimagetool-x86_64.AppImage and runtime-x86_64
   MDGUI_APPIMAGE_OUTPUT_DIR new directory for AppDir and the AppImage
   MDGUI_BUILD_DIR           existing CMake build directory
+  QMAKE                     Qt 6 qmake path (auto-detected if omitted)
 EOF
 }
 
-if [[ ${1:-} == --help ]]; then
-    usage
-    exit 0
-fi
-if [[ $# -gt 1 || ( $# -eq 1 && $1 != --prepare-only ) ]]; then
-    usage >&2
-    exit 2
-fi
+case ${1:-} in
+    --help) usage; exit 0 ;;
+    --prepare-only|--fetch-tools|'') ;;
+    *) usage >&2; exit 2 ;;
+esac
+if [[ $# -gt 1 ]]; then usage >&2; exit 2; fi
 
 source_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 workspace_dir=$(dirname -- "$source_dir")
@@ -36,6 +37,66 @@ linuxdeploy="$tools_dir/linuxdeploy-x86_64.AppImage"
 qt_plugin="$tools_dir/linuxdeploy-plugin-qt-x86_64.AppImage"
 appimagetool="$tools_dir/appimagetool-x86_64.AppImage"
 runtime="$tools_dir/runtime-x86_64"
+
+if [[ $(uname -m) != x86_64 ]]; then
+    printf 'This script currently supports Linux x86_64 only.\n' >&2
+    exit 1
+fi
+
+downloaded=0
+fetchAsset() {
+    local repo=$1 name=$2 target="$tools_dir/$2" digest part
+    if [[ -f "$target" ]]; then return; fi
+    for program in curl python3 sha256sum; do
+        if ! command -v "$program" >/dev/null 2>&1; then
+            printf 'Required for downloading AppImage tools: %s\n' "$program" >&2
+            exit 1
+        fi
+    done
+    digest=$(curl -fLsS --retry 2 --max-time 30 \
+        "https://api.github.com/repos/$repo/releases/tags/continuous" |
+        python3 -c 'import json, sys
+name = sys.argv[1]
+assets = json.load(sys.stdin).get("assets", [])
+matches = [asset for asset in assets if asset.get("name") == name]
+if len(matches) != 1 or not str(matches[0].get("digest", "")).startswith("sha256:"):
+    raise SystemExit("GitHub release has no SHA-256 digest for " + name)
+print(matches[0]["digest"][7:])' "$name")
+    if [[ ! $digest =~ ^[0-9a-f]{64}$ ]]; then
+        printf 'Invalid SHA-256 digest for %s\n' "$name" >&2
+        exit 1
+    fi
+    part="$target.part"
+    printf 'Downloading %s from %s\n' "$name" "$repo"
+    curl -fLsS --retry 2 --max-time 300 --output "$part" \
+        "https://github.com/$repo/releases/download/continuous/$name"
+    if ! printf '%s  %s\n' "$digest" "$part" | sha256sum -c -; then
+        rm -f -- "$part"
+        printf 'Checksum mismatch for %s; retry the build.\n' "$name" >&2
+        exit 1
+    fi
+    mv -- "$part" "$target"
+    downloaded=1
+}
+
+if [[ ${1:-} != --prepare-only ]]; then
+    mkdir -p -- "$tools_dir"
+    fetchAsset linuxdeploy/linuxdeploy linuxdeploy-x86_64.AppImage
+    fetchAsset linuxdeploy/linuxdeploy-plugin-qt linuxdeploy-plugin-qt-x86_64.AppImage
+    fetchAsset AppImage/appimagetool appimagetool-x86_64.AppImage
+    fetchAsset AppImage/type2-runtime runtime-x86_64
+    if [[ $downloaded -eq 0 && -f "$tools_dir/SHA256SUMS" ]]; then
+        (cd -- "$tools_dir" && sha256sum -c SHA256SUMS)
+    fi
+    chmod +x -- "$linuxdeploy" "$qt_plugin" "$appimagetool"
+    (cd -- "$tools_dir" && sha256sum linuxdeploy-x86_64.AppImage \
+        linuxdeploy-plugin-qt-x86_64.AppImage appimagetool-x86_64.AppImage \
+        runtime-x86_64 > SHA256SUMS)
+    if [[ ${1:-} == --fetch-tools ]]; then
+        printf 'Tools ready: %s\n' "$tools_dir"
+        exit 0
+    fi
+fi
 
 if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
     printf 'Configure the project first: cmake -S mdgui -B mdgui-build -DCMAKE_BUILD_TYPE=Release\n' >&2
@@ -56,10 +117,26 @@ if [[ ${1:-} != --prepare-only ]]; then
         printf 'Missing AppImage runtime: %s\nSee docs/APPIMAGE_BUILD.md.\n' "$runtime" >&2
         exit 1
     fi
-    if [[ ! -x /usr/bin/qmake6 ]]; then
-        printf 'Qt 6 qmake is required: /usr/bin/qmake6\n' >&2
+    qmake_path=$(command -v "${QMAKE:-qmake6}" 2>/dev/null || true)
+    if [[ -z "$qmake_path" && -z ${QMAKE:-} ]]; then
+        qmake_path=$(command -v qmake 2>/dev/null || true)
+    fi
+    if [[ -z "$qmake_path" || ! -x "$qmake_path" || \
+          $("$qmake_path" -query QT_VERSION 2>/dev/null) != 6.* ]]; then
+        printf 'Qt 6 qmake is required; set QMAKE=/path/to/qmake6.\n' >&2
         exit 1
     fi
+    qt_plugins_dir=$("$qmake_path" -query QT_INSTALL_PLUGINS)
+    if [[ ! -d "$qt_plugins_dir/platforms" ]]; then
+        printf 'Qt platform plugins not found under %s\n' "$qt_plugins_dir" >&2
+        exit 1
+    fi
+    platform_plugins=()
+    for plugin in libqoffscreen.so libqwayland.so libqwayland-egl.so libqwayland-generic.so; do
+        if [[ -f "$qt_plugins_dir/platforms/$plugin" ]]; then
+            platform_plugins+=("$plugin")
+        fi
+    done
 fi
 
 cmake --build "$build_dir" --target mdgui --parallel 1
@@ -84,8 +161,9 @@ fi
 # appimagetool packs SquashFS with one processor for this Atom host.
 cd -- "$output_dir"
 export APPIMAGE_EXTRACT_AND_RUN=1
-export QMAKE=/usr/bin/qmake6
-export EXTRA_PLATFORM_PLUGINS='libqoffscreen.so;libqwayland.so'
+export QMAKE="$qmake_path"
+export EXTRA_PLATFORM_PLUGINS
+EXTRA_PLATFORM_PLUGINS=$(IFS=';'; printf '%s' "${platform_plugins[*]}")
 "$linuxdeploy" --appdir "$appdir" \
     --executable "$appdir/usr/bin/mdgui" \
     --desktop-file "$appdir/usr/share/applications/mdgui.desktop" \

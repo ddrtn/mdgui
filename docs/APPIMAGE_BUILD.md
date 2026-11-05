@@ -6,28 +6,35 @@
 
 ## Инструменты
 
-Нужны `linuxdeploy-x86_64.AppImage`, `linuxdeploy-plugin-qt-x86_64.AppImage`,
-`appimagetool-x86_64.AppImage` и `runtime-x86_64` в каталоге
-`../mdgui-appimage-tools/`. Получите их из официальных выпусков
+Скрипт сам загружает недостающие `linuxdeploy-x86_64.AppImage`,
+`linuxdeploy-plugin-qt-x86_64.AppImage`, `appimagetool-x86_64.AppImage` и
+`runtime-x86_64` в `../mdgui-appimage-tools/` из официальных выпусков
 [linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases),
 [Qt-плагина](https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases),
 [appimagetool](https://github.com/AppImage/appimagetool/releases) и
 [runtime](https://github.com/AppImage/type2-runtime/releases).
-Сверьте SHA-256 с полем `digest` в GitHub API и разрешите запуск трёх `.AppImage`
-через `chmod +x`. На этом хосте инструменты загружены в этот локальный каталог.
-Путь можно переопределить переменной `MDGUI_APPIMAGE_TOOLS_DIR`.
+Для каждого нового файла скрипт сверяет SHA-256 с полем `digest` в GitHub API и
+записывает `SHA256SUMS`. Требуются `curl`, Python 3 и `sha256sum`; при отсутствии
+сети перенесите эти четыре файла и `SHA256SUMS` с другого хоста.
+Для отдельной загрузки выполните `mdgui/tools/build-appimage.sh --fetch-tools`.
+Путь инструментов задаётся через `MDGUI_APPIMAGE_TOOLS_DIR`.
 
 ## Команды
 
 Из корня рабочего пространства:
 
 ```sh
-cmake -S mdgui -B mdgui-build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-  -DMDGUI_MERMAID_EXECUTABLE=/absolute/path/to/mmdr
+cmake -S mdgui -B mdgui-build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 mdgui/tools/build-appimage.sh
 ```
 
-Если `mmdr` не нужен в комплекте, пропустите его параметр CMake. Скрипт
+Перед сборкой установите CMake, компилятор C++20, libzip, Qt 6 с модулями Core,
+Gui, Widgets, Svg, Xml, Test и программой `qmake6`. Если `qmake6` не находится в `PATH`,
+укажите `QMAKE=/path/to/qmake6` перед командой сборки. Сценарий рассчитан на
+Linux x86_64 и сам находит доступные плагины платформы Qt.
+
+Для включения Mermaid-обработчика добавьте при конфигурации CMake параметр
+`-DMDGUI_MERMAID_EXECUTABLE=/absolute/path/to/mmdr`. Скрипт
 устанавливает программу, значки SVG/PNG и ярлык в `AppDir`, затем `linuxdeploy` собирает
 зависимости и Qt-плагины для X11, Wayland и offscreen. `appimagetool` упаковывает
 образ с одним процессором SquashFS. Готовый файл появляется в
