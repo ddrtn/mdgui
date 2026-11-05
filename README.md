@@ -74,8 +74,8 @@ ctest --test-dir mdgui-build --parallel 1 --output-on-failure
 
 Подготовлена кросс-сборка с Windows Qt 6.9.3 из `/opt/qt` и MinGW POSIX GCC 16.
 Отдельный каталог — `../mdgui-build-win64/`, без изменения системных настроек.
-Актуальный архив с иконкой и формулами —
-`../mdgui-build-win64/MDGUI-Windows-x64-icon-math.zip`; старые ZIP сохранены.
+Актуальный архив — `../mdgui-build-win64/MDGUI-Windows-x64-20261105.zip`;
+старые ZIP сохранены.
 Значок приложения встроен и в PE-ресурсы EXE (16–256 px), и в ресурсы Qt окна.
 EXE и переносимый ZIP с Qt DLL/плагинами формируются локально; Pandoc,
 PDF-движок и `mmdr.exe` в комплект не входят. Описание зависимостей, команд
