@@ -2,6 +2,7 @@
 #include "document/document_session.h"
 #include "document/document_statistics.h"
 #include "editor/markdown_editor.h"
+#include "mdgui_version.h"
 
 #include <QAction>
 #include <QApplication>
@@ -48,7 +49,7 @@ private slots:
 
 void DocumentInfoTests::initTestCase()
 {
-    QCoreApplication::setApplicationVersion("0.1.0");
+    QCoreApplication::setApplicationVersion(QStringLiteral(MDGUI_VERSION));
 }
 
 void DocumentInfoTests::statistics_data()
@@ -142,7 +143,8 @@ void DocumentInfoTests::about()
 {
     const QString previousVersion = QCoreApplication::applicationVersion();
     const auto restore = qScopeGuard([&] { QCoreApplication::setApplicationVersion(previousVersion); });
-    QCoreApplication::setApplicationVersion("0.1.0-test");
+    const QString version = QStringLiteral(MDGUI_VERSION) + QStringLiteral("<test>");
+    QCoreApplication::setApplicationVersion(version);
     QTemporaryDir dir;
     QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
     MainWindow window(settings);
@@ -157,7 +159,9 @@ void DocumentInfoTests::about()
     QVERIFY(dialog);
     QVERIFY(dialog->isVisible());
     QCOMPARE(dialog->textFormat(), Qt::RichText);
-    QVERIFY(dialog->text().contains("MDGUI 0.1.0-test"));
+    QVERIFY(dialog->text().contains(QStringLiteral("Версия приложения:")));
+    QVERIFY(dialog->text().contains(version.toHtmlEscaped()));
+    QVERIFY(!dialog->text().contains(version));
     QVERIFY(dialog->text().contains(QString::fromLatin1(qVersion())));
     QVERIFY(dialog->text().contains("https://gitflic.ru/project/egbobryshev/mdgui"));
     action->trigger();
@@ -206,6 +210,7 @@ void DocumentInfoTests::appearance()
     window.findChild<QAction*>("aboutAction")->trigger();
     auto* dialog = window.findChild<QMessageBox*>("aboutDialog");
     QVERIFY(dialog);
+    QVERIFY(dialog->text().contains(QStringLiteral(MDGUI_VERSION)));
     QTest::qWait(40);
     QVERIFY(dialog->isVisible());
     if (!output.isEmpty()) {

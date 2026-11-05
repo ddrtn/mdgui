@@ -1,0 +1,4 @@
+#pragma once
+
+// Generated from VERSION by CMake. Change VERSION to prepare a new release.
+#define MDGUI_VERSION "@PROJECT_VERSION@"

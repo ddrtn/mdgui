@@ -170,6 +170,12 @@ if [[ ${1:-} != --prepare-only ]]; then
 fi
 
 cmake --build "$build_dir" --target mdgui --parallel 1
+release_version=$(tr -d '\r\n' < "$source_dir/VERSION")
+built_version=$(tr -d '\r\n' < "$build_dir/release-version.txt")
+if [[ "$built_version" != "$release_version" ]]; then
+    printf 'Build version differs from VERSION; reconfigure the project.\n' >&2
+    exit 1
+fi
 mkdir -p -- "$appdir"
 DESTDIR="$appdir" cmake --install "$build_dir" --prefix /usr
 
@@ -220,6 +226,7 @@ fi
 cd -- "$output_dir"
 export APPIMAGE_EXTRACT_AND_RUN=1
 export QMAKE="$qmake_path"
+export VERSION="$release_version"
 export EXTRA_PLATFORM_PLUGINS
 EXTRA_PLATFORM_PLUGINS=$(IFS=';'; printf '%s' "${platform_plugins[*]}")
 "$linuxdeploy" --appdir "$appdir" \
@@ -229,7 +236,7 @@ EXTRA_PLATFORM_PLUGINS=$(IFS=';'; printf '%s' "${platform_plugins[*]}")
     --plugin qt
 "$appimagetool" --runtime-file "$runtime" \
     --mksquashfs-opt=-processors --mksquashfs-opt=1 \
-    "$appdir" "$output_dir/MDGUI-x86_64.AppImage"
+    "$appdir" "$output_dir/MDGUI-$release_version-x86_64.AppImage"
 
 shopt -s nullglob
 images=("$output_dir"/*.AppImage)

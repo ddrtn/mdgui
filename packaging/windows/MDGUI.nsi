@@ -17,7 +17,7 @@ Unicode true
   !error "Pass /DUNINSTALL_INCLUDE=/path/to/UninstallFiles.nsh"
 !endif
 !ifndef APP_VERSION
-  !define APP_VERSION "0.1.0"
+  !error "Pass /DAPP_VERSION=MAJOR.MINOR.PATCH from the bundle VERSION"
 !endif
 
 Name "MDGUI ${APP_VERSION}"
@@ -28,6 +28,11 @@ RequestExecutionLevel user
 SetCompressor /SOLID zlib
 Icon "${ICON_FILE}"
 UninstallIcon "${ICON_FILE}"
+VIProductVersion "${APP_VERSION}.0"
+VIAddVersionKey "ProductName" "MDGUI"
+VIAddVersionKey "ProductVersion" "${APP_VERSION}"
+VIAddVersionKey "FileVersion" "${APP_VERSION}"
+VIAddVersionKey "FileDescription" "MDGUI Setup"
 
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_DIRECTORY
@@ -39,6 +44,7 @@ UninstallIcon "${ICON_FILE}"
 !insertmacro MUI_LANGUAGE "English"
 
 Function .onInit
+  SetShellVarContext current
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "MDGUI требует 64-разрядную Windows."
     Abort
@@ -48,6 +54,16 @@ Function .onInit
     SetErrorLevel 1
     Abort
   ${EndIf}
+  SetRegView 64
+  ReadRegStr $0 HKCU "Software\MDGUI" "InstallDir"
+  ${If} $0 != ""
+    StrCpy $INSTDIR $0
+  ${EndIf}
+FunctionEnd
+
+Function un.onInit
+  SetShellVarContext current
+  SetRegView 64
 FunctionEnd
 
 Section "MDGUI" SecApp
@@ -70,6 +86,12 @@ Section "MDGUI" SecApp
     "DisplayIcon" "$INSTDIR\mdgui.exe"
   WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
     "UninstallString" '$\"$INSTDIR\Uninstall.exe$\"'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
+    "QuietUninstallString" '$\"$INSTDIR\Uninstall.exe$\" /S'
+  WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
+    "InstallLocation" "$INSTDIR"
+  WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
+    "EstimatedSize" ${APP_SIZE_KB}
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
     "NoModify" 1
   WriteRegDWORD HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\MDGUI" \
@@ -79,9 +101,9 @@ Section "MDGUI" SecApp
   StrCpy $0 0
   ReadRegDWORD $0 HKLM "Software\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"
   ${If} $0 != 1
-    SetRegView 64
-    ReadRegDWORD $0 HKLM "Software\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"
     SetRegView 32
+    ReadRegDWORD $0 HKLM "Software\Microsoft\VisualStudio\14.0\VC\Runtimes\x64" "Installed"
+    SetRegView 64
   ${EndIf}
   ${If} $0 != 1
     IfSilent runtime_done

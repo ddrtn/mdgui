@@ -1,3 +1,5 @@
+#include "mdgui_version.h"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -49,7 +51,7 @@ void LaunchTests::helpAndVersion()
     process.start(binary(), {QStringLiteral("--version")});
     QVERIFY(process.waitForFinished(10000));
     QCOMPARE(process.exitCode(), 0);
-    QVERIFY(process.readAllStandardOutput().contains("mdgui 0.1.0"));
+    QCOMPARE(process.readAllStandardOutput().trimmed(), QByteArray("mdgui " MDGUI_VERSION));
 }
 
 void LaunchTests::tooManyPathsRejected()

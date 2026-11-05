@@ -1,3 +1,5 @@
+#include "mdgui_version.h"
+
 #include <QDir>
 #include <QFile>
 #include <QIcon>
@@ -195,6 +197,18 @@ void IconTests::windowsResources()
     if (path.isEmpty()) { QSKIP("Set MDGUI_WINDOWS_EXE for a read-only PE resource check"); }
     try {
         const PeResources pe(read(path));
+        const Bytes version(pe.resource(16, 1)); // RT_VERSION.
+        qsizetype fixed = 6;
+        while (version.u16(fixed) != 0) { fixed += 2; }
+        fixed = (fixed + 2 + 3) & ~qsizetype(3);
+        QCOMPARE(version.u32(fixed), 0xfeef04bdu);
+        const auto parts = QStringLiteral(MDGUI_VERSION).split(QLatin1Char('.'));
+        const quint32 majorMinor = (parts.at(0).toUInt() << 16) | parts.at(1).toUInt();
+        const quint32 patch = parts.at(2).toUInt() << 16;
+        QCOMPARE(version.u32(fixed + 8), majorMinor);
+        QCOMPARE(version.u32(fixed + 12), patch);
+        QCOMPARE(version.u32(fixed + 16), majorMinor);
+        QCOMPARE(version.u32(fixed + 20), patch);
         const Bytes group(pe.resource(14, 1)); // RT_GROUP_ICON, IDI_MDGUI.
         const Bytes ico(read(QStringLiteral(MDGUI_ASSET_DIR) + "/windows/mdgui.ico"));
         QCOMPARE(group.u16(0), 0);

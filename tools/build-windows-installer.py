@@ -19,6 +19,7 @@ def bundle_files(bundle: Path) -> list[Path]:
         "licenses/mmdr-LICENSE.txt",
         "README.txt",
         "PE-IMPORTS.txt",
+        "VERSION",
     )
     for name in required:
         if not (bundle / name).is_file():
@@ -46,13 +47,24 @@ def bundle_files(bundle: Path) -> list[Path]:
     return sorted(actual)
 
 
+def bundle_version(bundle: Path, requested=None) -> str:
+    version = (bundle / "VERSION").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
+        raise ValueError("Bundle VERSION must contain MAJOR.MINOR.PATCH")
+    if any(int(part) > 65535 for part in version.split(".")):
+        raise ValueError("Version components must fit Windows version resources")
+    if requested is not None and requested != version:
+        raise ValueError("Requested installer version differs from bundle VERSION")
+    return version
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bundle", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--makensis", default="makensis")
     parser.add_argument("--nsis-dir", type=Path)
-    parser.add_argument("--version", default="0.1.0")
+    parser.add_argument("--version", help="Optional version check; must match bundle VERSION")
     args = parser.parse_args()
 
     bundle = args.bundle.resolve(strict=True)
@@ -62,6 +74,7 @@ def main() -> int:
     if output.exists():
         raise ValueError(f"Installer already exists: {output}")
     files = bundle_files(bundle)
+    version = bundle_version(bundle, args.version)
     output.parent.mkdir(parents=True, exist_ok=True)
     project = Path(__file__).resolve().parent.parent
 
@@ -83,7 +96,8 @@ def main() -> int:
             f"-DOUTPUT_FILE={output}",
             f"-DICON_FILE={project / 'assets/windows/mdgui.ico'}",
             f"-DUNINSTALL_INCLUDE={manifest}",
-            f"-DAPP_VERSION={args.version}",
+            f"-DAPP_VERSION={version}",
+            f"-DAPP_SIZE_KB={sum((bundle / path).stat().st_size for path in files) // 1024}",
             str(project / "packaging/windows/MDGUI.nsi"),
         ]
         environment = os.environ.copy()

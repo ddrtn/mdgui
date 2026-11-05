@@ -434,7 +434,7 @@ void MainWindow::showAbout()
         return;
     }
     auto* dialog = new QMessageBox(QMessageBox::Information, tr("О программе"),
-        tr("<h3>MDGUI %1</h3>"
+        tr("<h3>MDGUI</h3><p>Версия приложения: <b>%1</b></p>"
            "<p>Markdown-редактор на Qt Widgets без веб-движка.</p>"
            "<p>Редактирование и превью, рабочие каталоги с ручным порядком документов, "
            "экспорт в PDF, ODT, HTML, EPUB и FB2 через внешние инструменты.</p>"

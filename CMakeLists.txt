@@ -1,5 +1,13 @@
 cmake_minimum_required(VERSION 3.22)
-project(mdgui VERSION 0.1.0 LANGUAGES CXX)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" mdgui_version)
+string(STRIP "${mdgui_version}" mdgui_version)
+if(NOT mdgui_version MATCHES "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$")
+    message(FATAL_ERROR "VERSION must contain MAJOR.MINOR.PATCH")
+endif()
+project(mdgui VERSION ${mdgui_version} LANGUAGES CXX)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
+configure_file(src/app/version.h.in generated/mdgui_version.h @ONLY)
+configure_file(VERSION release-version.txt COPYONLY)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Use an external build directory: cmake -S . -B ../mdgui-build")
@@ -130,6 +138,7 @@ if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
 endif()
 
 add_executable(mdgui src/app/main.cpp assets/application.qrc)
+target_include_directories(mdgui PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 if(WIN32)
     enable_language(RC)
     configure_file(assets/windows/mdgui.rc.in "${CMAKE_CURRENT_BINARY_DIR}/mdgui.rc" @ONLY)
@@ -152,10 +161,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS README.md)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" mdgui_installed_readme)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
     CONTENT "${mdgui_installed_readme}")
-install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
+install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md VERSION CHANGELOG.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
-    docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md
+    docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md docs/RELEASING.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -199,6 +208,7 @@ include(CPack)
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(mdgui_icon_tests tests/unit/icon_tests.cpp assets/application.qrc)
+    target_include_directories(mdgui_icon_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(mdgui_icon_tests PRIVATE Qt6::Gui Qt6::Svg Qt6::Test)
     target_compile_definitions(mdgui_icon_tests PRIVATE
         MDGUI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
@@ -251,6 +261,7 @@ if(BUILD_TESTING)
     set_tests_properties(mdgui_workflow_hidpi_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_document_info_tests tests/unit/document_info_tests.cpp)
+    target_include_directories(mdgui_document_info_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(mdgui_document_info_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_document_info_tests COMMAND mdgui_document_info_tests)
     add_test(NAME mdgui_document_info_hidpi_tests COMMAND mdgui_document_info_tests appearance)
@@ -270,6 +281,7 @@ if(BUILD_TESTING)
         TIMEOUT 60 RUN_SERIAL TRUE)
     set_tests_properties(mdgui_hidpi_tests PROPERTIES TIMEOUT 120)
     add_executable(mdgui_launch_tests tests/integration/launch_tests.cpp)
+    target_include_directories(mdgui_launch_tests PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
     target_link_libraries(mdgui_launch_tests PRIVATE Qt6::Core Qt6::Test)
     target_compile_definitions(mdgui_launch_tests PRIVATE
         MDGUI_BINARY="$<TARGET_FILE:mdgui>"

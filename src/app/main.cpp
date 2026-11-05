@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "mdgui_version.h"
 
 #include <QApplication>
 #include <QCommandLineParser>
@@ -15,7 +16,7 @@ int main(int argc, char* argv[])
     QApplication app(argc, argv);
     QCoreApplication::setOrganizationName(QStringLiteral("MDGUI"));
     QCoreApplication::setApplicationName(QStringLiteral("mdgui"));
-    QCoreApplication::setApplicationVersion(QStringLiteral("0.1.0"));
+    QCoreApplication::setApplicationVersion(QStringLiteral(MDGUI_VERSION));
     QGuiApplication::setDesktopFileName(QStringLiteral("mdgui"));
 #ifdef Q_OS_WIN
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/app/mdgui.ico")));
