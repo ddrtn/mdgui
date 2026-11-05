@@ -15,8 +15,9 @@
 [runtime](https://github.com/AppImage/type2-runtime/releases).
 Для каждого нового файла скрипт сверяет SHA-256 с полем `digest` в GitHub API и
 записывает `SHA256SUMS`. Требуются `curl`, Python 3 и `sha256sum`; при отсутствии
-сети перенесите эти четыре файла и `SHA256SUMS` с другого хоста.
-Для отдельной загрузки выполните `mdgui/tools/build-appimage.sh --fetch-tools`.
+сети перенесите инструменты и `SHA256SUMS` с другого хоста.
+Для отдельной загрузки выполните `mdgui/tools/build-appimage.sh --fetch-tools`:
+команда также скачает `mmdr` 0.3.1.
 Путь инструментов задаётся через `MDGUI_APPIMAGE_TOOLS_DIR`.
 
 ## Команды
@@ -33,8 +34,12 @@ Gui, Widgets, Svg, Xml, Test и программой `qmake6`. Если `qmake6`
 укажите `QMAKE=/path/to/qmake6` перед командой сборки. Сценарий рассчитан на
 Linux x86_64 и сам находит доступные плагины платформы Qt.
 
-Для включения Mermaid-обработчика добавьте при конфигурации CMake параметр
-`-DMDGUI_MERMAID_EXECUTABLE=/absolute/path/to/mmdr`. Скрипт
+Скрипт всегда включает в AppImage `mmdr`: по умолчанию загружает закреплённый выпуск
+[mermaid-rs-renderer v0.3.1](https://github.com/1jehuang/mermaid-rs-renderer/releases/tag/v0.3.1)
+для x86_64 и сверяет SHA-256 архива. Для своего бинарника задайте
+`MDGUI_MERMAID_EXECUTABLE=/absolute/path/to/mmdr` при запуске скрипта.
+Вместе с обработчиком включается MIT-лицензия; перед упаковкой строится пробная
+схема. Скрипт
 устанавливает программу, значки SVG/PNG и ярлык в `AppDir`, затем `linuxdeploy` собирает
 зависимости и Qt-плагины для X11, Wayland и offscreen. `appimagetool` упаковывает
 образ с одним процессором SquashFS. Готовый файл появляется в

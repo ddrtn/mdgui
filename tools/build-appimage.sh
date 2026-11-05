@@ -7,8 +7,8 @@ Usage: tools/build-appimage.sh [--prepare-only|--fetch-tools]
 
 Builds MDGUI with one job, stages a separate AppDir, and creates an AppImage.
 --prepare-only stages the AppDir without requiring linuxdeploy.
---fetch-tools downloads and verifies the AppImage tools, then exits.
-Missing tools are fetched automatically for a full build.
+--fetch-tools downloads and verifies the AppImage tools and mmdr, then exits.
+Missing tools and mmdr are fetched automatically for a full build.
 
 Optional environment variables:
   MDGUI_APPIMAGE_TOOLS_DIR  directory with linuxdeploy-x86_64.AppImage,
@@ -16,6 +16,7 @@ Optional environment variables:
                             appimagetool-x86_64.AppImage and runtime-x86_64
   MDGUI_APPIMAGE_OUTPUT_DIR new directory for AppDir and the AppImage
   MDGUI_BUILD_DIR           existing CMake build directory
+  MDGUI_MERMAID_EXECUTABLE  optional local mmdr instead of the pinned release
   QMAKE                     Qt 6 qmake path (auto-detected if omitted)
 EOF
 }
@@ -37,6 +38,9 @@ linuxdeploy="$tools_dir/linuxdeploy-x86_64.AppImage"
 qt_plugin="$tools_dir/linuxdeploy-plugin-qt-x86_64.AppImage"
 appimagetool="$tools_dir/appimagetool-x86_64.AppImage"
 runtime="$tools_dir/runtime-x86_64"
+mmdr_archive="$tools_dir/mmdr-x86_64-unknown-linux-gnu.tar.gz"
+mmdr_tool="$tools_dir/mmdr"
+mmdr_archive_sha256=e1da47b758769bff21b82a480fad640a3b893a90fc0dc321551486f8b50c7200
 
 if [[ $(uname -m) != x86_64 ]]; then
     printf 'This script currently supports Linux x86_64 only.\n' >&2
@@ -79,6 +83,32 @@ print(matches[0]["digest"][7:])' "$name")
     downloaded=1
 }
 
+fetchMmdr() {
+    if [[ ! -f "$mmdr_archive" ]]; then
+        if ! command -v curl >/dev/null 2>&1; then
+            printf 'curl is required to download mmdr.\n' >&2
+            exit 1
+        fi
+        printf 'Downloading mmdr 0.3.1 for Linux x86_64\n'
+        curl -fLsS --retry 2 --max-time 300 --output "$mmdr_archive.part" \
+            'https://github.com/1jehuang/mermaid-rs-renderer/releases/download/v0.3.1/mmdr-x86_64-unknown-linux-gnu.tar.gz'
+        mv -- "$mmdr_archive.part" "$mmdr_archive"
+    fi
+    printf '%s  %s\n' "$mmdr_archive_sha256" "$mmdr_archive" | sha256sum -c -
+    tar -xOzf "$mmdr_archive" ./mmdr > "$mmdr_tool.part"
+    chmod +x -- "$mmdr_tool.part"
+    mv -- "$mmdr_tool.part" "$mmdr_tool"
+    "$mmdr_tool" --help >/dev/null
+}
+
+writeToolChecksums() {
+    local files=(linuxdeploy-x86_64.AppImage linuxdeploy-plugin-qt-x86_64.AppImage
+        appimagetool-x86_64.AppImage runtime-x86_64)
+    if [[ -f "$mmdr_archive" ]]; then files+=("${mmdr_archive##*/}"); fi
+    if [[ -f "$mmdr_tool" ]]; then files+=(mmdr); fi
+    (cd -- "$tools_dir" && sha256sum "${files[@]}" > SHA256SUMS)
+}
+
 if [[ ${1:-} != --prepare-only ]]; then
     mkdir -p -- "$tools_dir"
     fetchAsset linuxdeploy/linuxdeploy linuxdeploy-x86_64.AppImage
@@ -86,16 +116,16 @@ if [[ ${1:-} != --prepare-only ]]; then
     fetchAsset AppImage/appimagetool appimagetool-x86_64.AppImage
     fetchAsset AppImage/type2-runtime runtime-x86_64
     if [[ $downloaded -eq 0 && -f "$tools_dir/SHA256SUMS" ]]; then
-        (cd -- "$tools_dir" && sha256sum -c SHA256SUMS)
+        (cd -- "$tools_dir" && sha256sum --ignore-missing -c SHA256SUMS)
     fi
     chmod +x -- "$linuxdeploy" "$qt_plugin" "$appimagetool"
-    (cd -- "$tools_dir" && sha256sum linuxdeploy-x86_64.AppImage \
-        linuxdeploy-plugin-qt-x86_64.AppImage appimagetool-x86_64.AppImage \
-        runtime-x86_64 > SHA256SUMS)
     if [[ ${1:-} == --fetch-tools ]]; then
+        fetchMmdr
+        writeToolChecksums
         printf 'Tools ready: %s\n' "$tools_dir"
         exit 0
     fi
+    writeToolChecksums
 fi
 
 if [[ ! -f "$build_dir/CMakeCache.txt" ]]; then
@@ -142,6 +172,34 @@ fi
 cmake --build "$build_dir" --target mdgui --parallel 1
 mkdir -p -- "$appdir"
 DESTDIR="$appdir" cmake --install "$build_dir" --prefix /usr
+
+if [[ ${1:-} != --prepare-only ]]; then
+    bundled_mmdr="$appdir/usr/libexec/mdgui/mmdr"
+    if [[ -n ${MDGUI_MERMAID_EXECUTABLE:-} ]]; then
+        mmdr_source=$(realpath -e -- "$MDGUI_MERMAID_EXECUTABLE")
+        if [[ ! -x "$mmdr_source" ]]; then
+            printf 'mmdr is not executable: %s\n' "$mmdr_source" >&2
+            exit 1
+        fi
+    else
+        fetchMmdr
+        writeToolChecksums
+        mmdr_source="$mmdr_tool"
+    fi
+    if [[ "$mmdr_source" != "$bundled_mmdr" ]]; then
+        install -Dm755 -- "$mmdr_source" "$bundled_mmdr"
+    fi
+    install -Dm644 -- "$source_dir/docs/third-party/mmdr-LICENSE.txt" \
+        "$appdir/usr/share/doc/mdgui/third-party/mmdr-LICENSE.txt"
+    if ! diagram_svg=$(printf 'graph TD\nA-->B\n' | "$bundled_mmdr" --input -); then
+        printf 'Bundled mmdr failed to render a test diagram.\n' >&2
+        exit 1
+    fi
+    if [[ $diagram_svg != *'<svg'* ]]; then
+        printf 'Bundled mmdr failed to render a test diagram.\n' >&2
+        exit 1
+    fi
+fi
 
 test -x "$appdir/usr/bin/mdgui"
 test -f "$appdir/usr/share/applications/mdgui.desktop"
