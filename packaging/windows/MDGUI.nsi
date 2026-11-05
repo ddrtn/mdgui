@@ -2,6 +2,7 @@ Unicode true
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
 !include "x64.nsh"
+!include "WinVer.nsh"
 
 !ifndef BUNDLE_DIR
   !error "Pass /DBUNDLE_DIR=/path/to/portable"
@@ -40,6 +41,11 @@ UninstallIcon "${ICON_FILE}"
 Function .onInit
   ${IfNot} ${RunningX64}
     MessageBox MB_OK|MB_ICONSTOP "MDGUI требует 64-разрядную Windows."
+    Abort
+  ${EndIf}
+  ${IfNot} ${AtLeastBuild} 17763
+    MessageBox MB_OK|MB_ICONSTOP "Для этой сборки MDGUI требуется Windows 10 версии 1809 (сборка 17763) или новее. Установленные библиотеки Qt 6.9 не поддерживают более ранние версии Windows. Версию системы можно посмотреть командой winver."
+    SetErrorLevel 1
     Abort
   ${EndIf}
 FunctionEnd

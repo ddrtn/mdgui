@@ -1,8 +1,23 @@
 # Экспериментальная сборка Windows x64
 
+## Минимальная версия Windows
+
+Комплект Qt 6.9 требует **Windows 10 x64 версии 1809 (сборка 17763) или новее**
+либо Windows 11 x64. Установщик проверяет номер сборки перед копированием файлов.
+Для переносимого ZIP проверьте его самостоятельно командой `winver`.
+См. [официальные требования Qt 6.9](https://doc.qt.io/archives/qt-6.9/supported-platforms.html).
+
+Если при запуске отсутствует `SystemParametersInfoForDpi`, это ошибка загрузки
+системного API. Наши `Qt6Gui.dll`, `Qt6Widgets.dll` и `qwindows.dll` импортируют её
+из `USER32.dll`. По [документации Microsoft](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-systemparametersinfofordpi)
+функция появилась в Windows 10 версии 1607. Такая ошибка согласуется с более
+старой ОС, но для вывода требуется номер сборки и полное сообщение с DLL.
+VC Redistributable не добавляет функции `USER32.dll`. На Windows 1809+ нужно
+проверять фактически загруженные библиотеки, а не заменять их наугад.
+
 Актуальная поставка:
-`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe` и
-`../mdgui-build-win64/MDGUI-Windows-x64-mmdr-20261105.zip`.
+`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-1809-Setup.exe` и
+`../mdgui-build-win64/MDGUI-Windows-x64-1809-20261105.zip`.
 
 Кросс-сборка выполняется на Linux без изменения `/opt/qt`, `/usr`,
 системного PATH, настроек компилятора или пользовательских профилей.
@@ -92,7 +107,7 @@ CMake включает RC только на Windows и создаёт `mdgui.rc`
 ```sh
 cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
   -DQT_ROOT=/opt/qt/6.9.3/mingw_64 \
-  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable-20261105-mmdr" \
+  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable-20261105-win10-1809" \
   -DLICENSE_DIR="$PWD/mdgui-build-win64/licenses" \
   -DMMDR_BINARY="$PWD/mdgui-build-win64/mmdr.exe" \
   -P mdgui/cmake/BundleWindows.cmake
@@ -117,8 +132,8 @@ cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
 
 ```sh
 python3 mdgui/tools/build-windows-installer.py \
-  --bundle mdgui-build-win64/portable-20261105-mmdr \
-  --output mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe
+  --bundle mdgui-build-win64/portable-20261105-win10-1809 \
+  --output mdgui-build-win64/MDGUI-0.1.0-Windows-x64-1809-Setup.exe
 ```
 
 Для локально распакованного NSIS дополнительно укажите `--makensis` (путь к
@@ -129,8 +144,8 @@ python3 mdgui/tools/build-windows-installer.py \
 удаляет только файлы поставки. Отдельный переносимый ZIP можно собрать командой:
 
 ```sh
-(cd mdgui-build-win64 && cmake -E tar cf MDGUI-Windows-x64-mmdr-20261105.zip \
-  --format=zip -- portable-20261105-mmdr)
+(cd mdgui-build-win64 && cmake -E tar cf MDGUI-Windows-x64-1809-20261105.zip \
+  --format=zip -- portable-20261105-win10-1809)
 ```
 
 ## Ограничения и ручная проверка
@@ -197,3 +212,10 @@ CTest: **163 passed, 0 failed, 0 skipped / 242,64 с**. Это редактор 
 сверены все 27 записей SHA-256; ZIP прошёл проверку CRC. Установщик распакован
 через 7-Zip: все 28 файлов поставки побайтно совпали, лицензия присутствует.
 Запуск установщика и Mermaid на Windows остаётся ручной проверкой.
+
+После сообщения об отсутствующей `SystemParametersInfoForDpi` уточнены требования
+ОС и собран установщик `MDGUI-0.1.0-Windows-x64-1809-Setup.exe` с проверкой
+build 17763 до установки. В новом ZIP и установщике сверены все 28 файлов,
+27 записей SHA-256 и CRC ZIP. Это проверка упаковки; устранение ошибки запуска
+на компьютере пользователя не подтверждено, ожидаются данные `winver` и названия
+остальных процедур/DLL.

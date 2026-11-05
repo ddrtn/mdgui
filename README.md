@@ -72,11 +72,15 @@ ctest --test-dir mdgui-build --parallel 1 --output-on-failure
 
 ## Windows x64 — экспериментальная сборка
 
+Требуется **Windows 10 x64 1809 (сборка 17763) или новее / Windows 11 x64**:
+это минимальная версия ОС для используемого Qt 6.9. Установщик проверяет номер
+сборки до копирования файлов. Номер установленной Windows показывает `winver`.
+
 Подготовлена кросс-сборка с Windows Qt 6.9.3 из `/opt/qt` и MinGW POSIX GCC 16.
 Отдельный каталог — `../mdgui-build-win64/`, без изменения системных настроек.
 Актуальная поставка с `mmdr.exe` —
-`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe` (установщик для текущего
-пользователя) и `../mdgui-build-win64/MDGUI-Windows-x64-mmdr-20261105.zip`
+`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-1809-Setup.exe` (установщик для текущего
+пользователя) и `../mdgui-build-win64/MDGUI-Windows-x64-1809-20261105.zip`
 (переносимый архив). Прежние ZIP сохранены.
 Значок приложения встроен и в PE-ресурсы EXE (16–256 px), и в ресурсы Qt окна.
 EXE и переносимый ZIP содержат Qt DLL/плагины и `mmdr.exe` 0.3.1. Для Mermaid
