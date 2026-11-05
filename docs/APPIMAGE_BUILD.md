@@ -6,12 +6,15 @@
 
 ## Инструменты
 
-Нужны исполняемые файлы `linuxdeploy-x86_64.AppImage` и
-`linuxdeploy-plugin-qt-x86_64.AppImage` в каталоге
+Нужны `linuxdeploy-x86_64.AppImage`, `linuxdeploy-plugin-qt-x86_64.AppImage`,
+`appimagetool-x86_64.AppImage` и `runtime-x86_64` в каталоге
 `../mdgui-appimage-tools/`. Получите их из официальных выпусков
-[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases) и
+[linuxdeploy](https://github.com/linuxdeploy/linuxdeploy/releases),
 [Qt-плагина](https://github.com/linuxdeploy/linuxdeploy-plugin-qt/releases),
-сверьте опубликованные контрольные суммы и разрешите запуск через `chmod +x`.
+[appimagetool](https://github.com/AppImage/appimagetool/releases) и
+[runtime](https://github.com/AppImage/type2-runtime/releases).
+Сверьте SHA-256 с полем `digest` в GitHub API и разрешите запуск трёх `.AppImage`
+через `chmod +x`. На этом хосте инструменты загружены в этот локальный каталог.
 Путь можно переопределить переменной `MDGUI_APPIMAGE_TOOLS_DIR`.
 
 ## Команды
@@ -25,10 +28,16 @@ mdgui/tools/build-appimage.sh
 ```
 
 Если `mmdr` не нужен в комплекте, пропустите его параметр CMake. Скрипт
-устанавливает программу, значок и ярлык в `AppDir`, затем `linuxdeploy` собирает
-зависимости и Qt-плагины для X11, Wayland и offscreen. Готовый файл появляется в
+устанавливает программу, значки SVG/PNG и ярлык в `AppDir`, затем `linuxdeploy` собирает
+зависимости и Qt-плагины для X11, Wayland и offscreen. `appimagetool` упаковывает
+образ с одним процессором SquashFS. Готовый файл появляется в
 `../mdgui-appimage/`. Для повторной сборки укажите **новый** каталог через
 `MDGUI_APPIMAGE_OUTPUT_DIR`; существующие результаты скрипт сохраняет.
+
+На этом хосте 2026-11-05 образ собран в `../mdgui-appimage-final/`.
+Контрольные суммы локальных инструментов записаны в
+`../mdgui-appimage-tools/SHA256SUMS`; итоговый образ проверяется отдельно через
+`sha256sum ../mdgui-appimage-final/MDGUI-x86_64.AppImage`.
 
 Для проверки раскладки без инструментов упаковки:
 

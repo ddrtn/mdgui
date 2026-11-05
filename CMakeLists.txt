@@ -145,6 +145,8 @@ if(NOT WIN32)
     install(FILES assets/mdgui.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
     install(FILES assets/icons/mdgui.svg
         DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
+    install(FILES assets/icons/mdgui.png
+        DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps)
 endif()
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS README.md)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" mdgui_installed_readme)
