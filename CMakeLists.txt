@@ -153,7 +153,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
-    docs/WINDOWS_BUILD.md docs/MATH.md
+    docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
