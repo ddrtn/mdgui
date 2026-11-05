@@ -74,11 +74,15 @@ ctest --test-dir mdgui-build --parallel 1 --output-on-failure
 
 Подготовлена кросс-сборка с Windows Qt 6.9.3 из `/opt/qt` и MinGW POSIX GCC 16.
 Отдельный каталог — `../mdgui-build-win64/`, без изменения системных настроек.
-Актуальный архив — `../mdgui-build-win64/MDGUI-Windows-x64-20261105.zip`;
-старые ZIP сохранены.
+Актуальная поставка с `mmdr.exe` —
+`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe` (установщик для текущего
+пользователя) и `../mdgui-build-win64/MDGUI-Windows-x64-mmdr-20261105.zip`
+(переносимый архив). Прежние ZIP сохранены.
 Значок приложения встроен и в PE-ресурсы EXE (16–256 px), и в ресурсы Qt окна.
-EXE и переносимый ZIP с Qt DLL/плагинами формируются локально; Pandoc,
-PDF-движок и `mmdr.exe` в комплект не входят. Описание зависимостей, команд
+EXE и переносимый ZIP содержат Qt DLL/плагины и `mmdr.exe` 0.3.1. Для Mermaid
+требуется Microsoft Visual C++ Redistributable x64; установщик предлагает открыть
+официальную ссылку для загрузки. Pandoc и PDF-движок в комплект не входят.
+Описание зависимостей, команд
 и проверки PE-импортов — в [руководстве Windows](docs/WINDOWS_BUILD.md).
 
 Компиляция и проверка DLL не заменяют запуск на Windows. Wine на этом хосте

@@ -1,7 +1,8 @@
 # Экспериментальная сборка Windows x64
 
-Актуальный архив:
-`../mdgui-build-win64/MDGUI-Windows-x64-20261105.zip`.
+Актуальная поставка:
+`../mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe` и
+`../mdgui-build-win64/MDGUI-Windows-x64-mmdr-20261105.zip`.
 
 Кросс-сборка выполняется на Linux без изменения `/opt/qt`, `/usr`,
 системного PATH, настроек компилятора или пользовательских профилей.
@@ -91,8 +92,9 @@ CMake включает RC только на Windows и создаёт `mdgui.rc`
 ```sh
 cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
   -DQT_ROOT=/opt/qt/6.9.3/mingw_64 \
-  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable" \
+  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable-20261105-mmdr" \
   -DLICENSE_DIR="$PWD/mdgui-build-win64/licenses" \
+  -DMMDR_BINARY="$PWD/mdgui-build-win64/mmdr.exe" \
   -P mdgui/cmake/BundleWindows.cmake
 ```
 
@@ -101,14 +103,43 @@ cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
 `qwindows`, изображения и стиль Windows, находит замыкание PE-импортов и отдаёт
 приоритет MinGW runtime текущего компилятора, а не старым DLL из SDK Qt.
 Системные DLL Windows не копируются. Формируются `qt.conf`, русский перевод,
-`PE-IMPORTS.txt` и `SHA256SUMS`. Windows-EXE и `windeployqt.exe` не запускаются.
+`PE-IMPORTS.txt` и `SHA256SUMS`. С `MMDR_BINARY` в комплект копируются Windows x64
+`mmdr.exe` версии 0.3.1 и его лицензия. Архив официального выпуска
+`mmdr-x86_64-pc-windows-msvc.zip` имеет SHA-256
+`11df20c6a2b22c6dad95a8f0176c5530d4dc9de36ef289653ee9fea13027b14c`;
+перед сборкой распакуйте из него `mmdr.exe` в указанный путь. Скрипт проверяет
+формат PE и импорты. Windows-EXE и `windeployqt.exe` не запускаются.
+
+## Установщик EXE
+
+Требуются Python 3.9+ и NSIS 3 с `makensis`. NSIS можно распаковать в отдельный каталог,
+не устанавливая в систему. После проверки переносимого каталога:
+
+```sh
+python3 mdgui/tools/build-windows-installer.py \
+  --bundle mdgui-build-win64/portable-20261105-mmdr \
+  --output mdgui-build-win64/MDGUI-0.1.0-Windows-x64-Setup.exe
+```
+
+Для локально распакованного NSIS дополнительно укажите `--makensis` (путь к
+исполняемому файлу) и `--nsis-dir` (путь к `share/nsis`). Скрипт сверяет все
+файлы с `SHA256SUMS`, создаёт список удаления и отказывается заменять готовый
+установщик. Установка выполняется для текущего пользователя в
+`%LOCALAPPDATA%\Programs\MDGUI`, добавляет ярлыки и запись удаления; деинсталлятор
+удаляет только файлы поставки. Отдельный переносимый ZIP можно собрать командой:
+
+```sh
+(cd mdgui-build-win64 && cmake -E tar cf MDGUI-Windows-x64-mmdr-20261105.zip \
+  --format=zip -- portable-20261105-mmdr)
+```
 
 ## Ограничения и ручная проверка
 
-Pandoc, XeLaTeX/Typst и `mmdr.exe` не входят в комплект. См. `README.txt` внутри
-переносимого каталога. PDF-шрифты нужно выбирать из установленных на Windows.
-Проверенный выпуск `mmdr.exe` 0.3.1 импортирует `VCRUNTIME140.dll`, которого нет
-в переносимом каталоге; для добавления Mermaid нужен отдельный комплект runtime.
+Pandoc и XeLaTeX/Typst не входят в комплект. PDF-шрифты нужно выбирать из
+установленных на Windows. Вложенный `mmdr.exe` 0.3.1 требует `VCRUNTIME140.dll`:
+для Mermaid установите [Microsoft Visual C++ Redistributable x64](https://aka.ms/vc14/vc_redist.x64.exe).
+Установщик проверяет наличие runtime и предлагает открыть официальную ссылку;
+сам runtime не распространяется в нашем архиве.
 Идентификаторы файлов читаются Windows API, junction не обходятся;
 дерево конвертера управляется Windows Job Object, без Unix-сигналов.
 
@@ -158,3 +189,11 @@ CTest: **163 passed, 0 failed, 0 skipped / 242,64 с**. Это редактор 
 Нативный тест значка: 12 успешных проверок, включая семь кадров и PE-ресурсы.
 Реальный запуск Windows не проводился; `mmdr.exe` и инструменты экспорта
 в комплект не входят.
+
+### Поставка с Mermaid и установщиком
+
+Собраны новый переносимый ZIP и установщик NSIS для текущего пользователя.
+`mmdr.exe` 0.3.1 и его лицензия включены в оба артефакта. В переносимом каталоге
+сверены все 27 записей SHA-256; ZIP прошёл проверку CRC. Установщик распакован
+через 7-Zip: все 28 файлов поставки побайтно совпали, лицензия присутствует.
+Запуск установщика и Mermaid на Windows остаётся ручной проверкой.

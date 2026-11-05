@@ -105,10 +105,47 @@ while(queue)
     endforeach()
 endwhile()
 
+if(DEFINED MMDR_BINARY AND NOT "${MMDR_BINARY}" STREQUAL "")
+    if(NOT EXISTS "${MMDR_BINARY}" OR IS_DIRECTORY "${MMDR_BINARY}")
+        message(FATAL_ERROR "Windows mmdr.exe is missing: ${MMDR_BINARY}")
+    endif()
+    execute_process(COMMAND "${OBJDUMP}" -p "${MMDR_BINARY}" OUTPUT_VARIABLE mmdr_info
+        COMMAND_ERROR_IS_FATAL ANY)
+    if(NOT mmdr_info MATCHES "file format pei-x86-64")
+        message(FATAL_ERROR "mmdr must be a Windows x64 PE executable")
+    endif()
+    string(REGEX MATCHALL "DLL Name: [^\r\n]+" mmdr_imports "${mmdr_info}")
+    set(mmdr_prerequisites)
+    foreach(line IN LISTS mmdr_imports)
+        string(REGEX REPLACE "^DLL Name: " "" name "${line}")
+        string(STRIP "${name}" name)
+        string(TOLOWER "${name}" lower)
+        if(lower STREQUAL "vcruntime140.dll")
+            list(APPEND mmdr_prerequisites "VCRUNTIME140.dll")
+        elseif(NOT lower IN_LIST system_dlls AND NOT lower STREQUAL "bcryptprimitives.dll"
+                AND NOT lower MATCHES "^(api-ms-win-|ext-ms-win-)")
+            message(FATAL_ERROR "Unexpected mmdr dependency: ${name}")
+        endif()
+    endforeach()
+    if(NOT mmdr_prerequisites)
+        message(FATAL_ERROR "Expected mmdr prerequisite VCRUNTIME140.dll was not found")
+    endif()
+    configure_file("${MMDR_BINARY}" "${OUTPUT_DIR}/mmdr.exe" COPYONLY)
+    file(MAKE_DIRECTORY "${OUTPUT_DIR}/licenses")
+    configure_file("${CMAKE_CURRENT_LIST_DIR}/../docs/third-party/mmdr-LICENSE.txt"
+        "${OUTPUT_DIR}/licenses/mmdr-LICENSE.txt" COPYONLY)
+    string(APPEND report "mmdr.exe: PE x64\n  External prerequisite: VCRUNTIME140.dll\n")
+    set(MDGUI_MERMAID_STATUS
+        "- mmdr.exe 0.3.1 для Mermaid включён рядом с mdgui.exe. Для него требуется Microsoft Visual C++ Redistributable x64: https://aka.ms/vc14/vc_redist.x64.exe")
+else()
+    set(MDGUI_MERMAID_STATUS
+        "- mmdr.exe для Mermaid не включён. Его можно положить рядом с mdgui.exe или задать MDGUI_MERMAID_RENDERER.")
+endif()
+
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../assets/windows/qt.conf"
     "${OUTPUT_DIR}/qt.conf" COPYONLY)
 configure_file("${CMAKE_CURRENT_LIST_DIR}/../assets/windows/README.txt"
-    "${OUTPUT_DIR}/README.txt" COPYONLY)
+    "${OUTPUT_DIR}/README.txt" @ONLY)
 if(EXISTS "${QT_ROOT}/translations/qtbase_ru.qm")
     file(MAKE_DIRECTORY "${OUTPUT_DIR}/translations")
     file(COPY "${QT_ROOT}/translations/qtbase_ru.qm" DESTINATION "${OUTPUT_DIR}/translations")
