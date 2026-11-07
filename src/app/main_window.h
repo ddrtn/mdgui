@@ -52,6 +52,7 @@ private:
     void rebuildRecentMenu(bool directory);
     void openRecent(const QString& path, bool directory);
     void restoreSettings();
+    void setPreviewOnLeft(bool previewOnLeft);
     void updatePreview();
     void updateStatus();
     void updateDocumentStatistics();
@@ -87,6 +88,7 @@ private:
     QWidget* m_searchBar;
     QLineEdit* m_searchInput;
     QAction* m_modeActions[3]{};
+    QAction* m_swapPanelsAction = nullptr;
     QAction* m_undoAction = nullptr;
     QAction* m_redoAction = nullptr;
     QAction* m_moveUpAction = nullptr;
@@ -99,6 +101,7 @@ private:
     QMenu* m_formatMenu = nullptr;
     QToolBar* m_formatToolBar = nullptr;
     DisplayMode m_mode = DisplayMode::Split;
+    bool m_previewOnLeft = false;
     QByteArray m_splitState;
     bool m_previewDirty = true;
     bool m_restoringTree = false;

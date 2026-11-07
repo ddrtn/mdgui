@@ -9,11 +9,14 @@
 #include <QElapsedTimer>
 #include <QAction>
 #include <QApplication>
+#include <QDir>
 #include <QImage>
 #include <QLineEdit>
 #include <QMessageBox>
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QScrollBar>
 #include <QSignalSpy>
 #include <QSplitter>
 #include <QTemporaryDir>
@@ -22,6 +25,8 @@
 #include <QTextDocument>
 #include <QTextLayout>
 #include <QTimer>
+#include <QToolBar>
+#include <QToolButton>
 
 namespace {
 bool writeFile(const QString& path, const QByteArray& bytes)
@@ -61,6 +66,10 @@ private slots:
     void saveAsDoesNotOverwriteAndFailureKeepsSession();
     void newDocumentCanSaveEmptyFile();
     void modesPreserveSourceCursorAndUndo();
+    void swappingPanesPreservesDocument_data();
+    void swappingPanesPreservesDocument();
+    void paneOrderRestoresWithModes_data();
+    void paneOrderRestoresWithModes();
     void previewIsLazyAndDebounced();
     void settingsRestoreModeAndSplitter();
     void invalidStoredModeFallsBackToSplit();
@@ -245,6 +254,158 @@ void EditorTests::modesPreserveSourceCursorAndUndo()
     QCOMPARE(window.session()->sourceText(), QString());
     window.editor()->redo();
     QCOMPARE(window.session()->sourceText(), source);
+}
+
+void EditorTests::swappingPanesPreservesDocument_data()
+{
+    QTest::addColumn<bool>("previewFocused");
+    QTest::newRow("writing") << false;
+    QTest::newRow("proofreading") << true;
+}
+
+void EditorTests::swappingPanesPreservesDocument()
+{
+    QFETCH(bool, previewFocused);
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+    MainWindow window(settings);
+    window.show();
+    window.activateWindow();
+    window.editor()->setLineWrapMode(QPlainTextEdit::NoWrap);
+    const QString source = QStringLiteral("# Вычитка\n\n")
+        + QStringLiteral("Строка **документа** для проверки перестановки панелей.\n\n").repeated(80);
+    window.editor()->insertPlainText(source);
+    QTRY_VERIFY(window.preview()->toPlainText().contains(QStringLiteral("Вычитка")));
+    auto* splitter = window.findChild<QSplitter*>("documentSplitter");
+    auto* action = window.findChild<QAction*>("swapPanelsAction");
+    auto* menu = window.findChild<QMenu*>("viewMenu");
+    auto* toolbar = window.findChild<QToolBar*>("mainToolBar");
+    QVERIFY(splitter && action && menu && toolbar);
+    QVERIFY(menu->actions().contains(action));
+    QVERIFY(toolbar->actions().contains(action));
+    QVERIFY(action->isEnabled());
+    QVERIFY(action->isCheckable());
+    QVERIFY(!action->isChecked());
+    QVERIFY(!action->icon().isNull());
+    QCOMPARE(action->shortcut(), QKeySequence("Ctrl+Alt+4"));
+    auto* button = qobject_cast<QToolButton*>(toolbar->widgetForAction(action));
+    QVERIFY(button);
+    splitter->setSizes({250, 650});
+    QCoreApplication::processEvents();
+    const auto widths = splitter->sizes();
+    QTextCursor editorCursor = window.editor()->textCursor();
+    editorCursor.setPosition(2);
+    editorCursor.setPosition(8, QTextCursor::KeepAnchor);
+    window.editor()->setTextCursor(editorCursor);
+    QTextCursor previewCursor = window.preview()->textCursor();
+    previewCursor.setPosition(3);
+    previewCursor.setPosition(9, QTextCursor::KeepAnchor);
+    window.preview()->setTextCursor(previewCursor);
+    QWidget* focused = previewFocused ? static_cast<QWidget*>(window.preview())
+                                     : static_cast<QWidget*>(window.editor());
+    focused->setFocus();
+    QTRY_VERIFY(focused->hasFocus());
+    QVERIFY(window.editor()->verticalScrollBar()->maximum() > 30);
+    QVERIFY(window.editor()->horizontalScrollBar()->maximum() > 30);
+    QVERIFY(window.preview()->verticalScrollBar()->maximum() > 120);
+    window.editor()->verticalScrollBar()->setValue(30);
+    window.editor()->horizontalScrollBar()->setValue(30);
+    window.preview()->verticalScrollBar()->setValue(120);
+    const auto* document = window.session()->document();
+    const auto* previewDocument = window.preview()->document();
+    const QString rendered = window.preview()->toPlainText();
+    QSignalSpy edits(window.editor(), &QPlainTextEdit::textChanged);
+
+    QTest::mouseClick(button, Qt::LeftButton);
+    QCoreApplication::processEvents();
+    QVERIFY(action->isChecked());
+    QCOMPARE(splitter->widget(0), window.preview());
+    QCOMPARE(splitter->widget(1), window.editor());
+    QVERIFY(qAbs(splitter->sizes().at(0) - widths.at(1)) <= 2);
+    QVERIFY(qAbs(splitter->sizes().at(1) - widths.at(0)) <= 2);
+    QVERIFY(focused->hasFocus());
+    QCOMPARE(window.editor()->verticalScrollBar()->value(), 30);
+    QCOMPARE(window.editor()->horizontalScrollBar()->value(), 30);
+    QCOMPARE(window.preview()->verticalScrollBar()->value(), 120);
+    QCOMPARE(window.editor()->textCursor().position(), editorCursor.position());
+    QCOMPARE(window.editor()->textCursor().anchor(), editorCursor.anchor());
+    QCOMPARE(window.preview()->textCursor().position(), previewCursor.position());
+    QCOMPARE(window.preview()->textCursor().anchor(), previewCursor.anchor());
+    QCOMPARE(window.session()->document(), document);
+    QCOMPARE(window.preview()->document(), previewDocument);
+    QCOMPARE(window.session()->sourceText(), source);
+    QCOMPARE(window.preview()->toPlainText(), rendered);
+    QCOMPARE(edits.count(), 0);
+    QVERIFY(window.session()->isModified());
+
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty()) {
+        QVERIFY(QDir().mkpath(output));
+        QVERIFY(window.grab().save(output + (previewFocused
+            ? "/split-proofreading.png" : "/split-writing.png")));
+    }
+    action->trigger();
+    QVERIFY(!action->isChecked());
+    QCOMPARE(splitter->widget(0), window.editor());
+    QCOMPARE(splitter->widget(1), window.preview());
+    QCOMPARE(splitter->sizes(), widths);
+    window.editor()->undo();
+    QCOMPARE(window.session()->sourceText(), QString());
+    window.editor()->redo();
+    QCOMPARE(window.session()->sourceText(), source);
+}
+
+void EditorTests::paneOrderRestoresWithModes_data()
+{
+    QTest::addColumn<bool>("previewOnLeft");
+    QTest::addColumn<int>("mode");
+    for (bool left : {false, true}) {
+        for (int mode = 0; mode < 3; ++mode) {
+            QTest::newRow(qPrintable(QStringLiteral("%1-mode-%2").arg(left).arg(mode)))
+                << left << mode;
+        }
+    }
+}
+
+void EditorTests::paneOrderRestoresWithModes()
+{
+    QFETCH(bool, previewOnLeft);
+    QFETCH(int, mode);
+    QTemporaryDir directory;
+    QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
+    const auto displayMode = static_cast<MainWindow::DisplayMode>(mode);
+    {
+        MainWindow window(settings);
+        window.show();
+        QCoreApplication::processEvents();
+        window.findChild<QSplitter*>("documentSplitter")->setSizes({200, 600});
+        auto* action = window.findChild<QAction*>("swapPanelsAction");
+        if (previewOnLeft) {
+            action->trigger();
+        }
+        window.setDisplayMode(displayMode);
+        QCOMPARE(action->isEnabled(), displayMode == MainWindow::DisplayMode::Split);
+        window.persistSettings();
+    }
+    MainWindow restored(settings);
+    restored.show();
+    QCoreApplication::processEvents();
+    QCOMPARE(restored.displayMode(), displayMode);
+    auto* action = restored.findChild<QAction*>("swapPanelsAction");
+    auto* splitter = restored.findChild<QSplitter*>("documentSplitter");
+    QCOMPARE(action->isChecked(), previewOnLeft);
+    QCOMPARE(action->isEnabled(), displayMode == MainWindow::DisplayMode::Split);
+    if (!action->isEnabled()) {
+        action->trigger();
+        QCOMPARE(action->isChecked(), previewOnLeft);
+    }
+    restored.setDisplayMode(MainWindow::DisplayMode::Split);
+    QVERIFY(action->isEnabled());
+    QCOMPARE(splitter->widget(0), previewOnLeft ? static_cast<QWidget*>(restored.preview())
+                                              : static_cast<QWidget*>(restored.editor()));
+    const auto widths = splitter->sizes();
+    QVERIFY(widths.at(previewOnLeft ? 0 : 1) > widths.at(previewOnLeft ? 1 : 0) * 2);
+    QVERIFY(widths.at(0) > 0 && widths.at(1) > 0);
 }
 
 void EditorTests::previewIsLazyAndDebounced()

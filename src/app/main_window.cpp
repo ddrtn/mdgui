@@ -19,6 +19,7 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QApplication>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QCoreApplication>
@@ -395,6 +396,13 @@ void MainWindow::createActions()
         connect(action, &QAction::triggered, this,
                 [this, i] { setDisplayMode(static_cast<DisplayMode>(i)); });
     }
+    m_swapPanelsAction = viewMenu->addAction(tr("Превью слева"));
+    m_swapPanelsAction->setObjectName(QStringLiteral("swapPanelsAction"));
+    m_swapPanelsAction->setCheckable(true);
+    m_swapPanelsAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+4")));
+    m_swapPanelsAction->setStatusTip(tr("Поменять редактор и превью местами в двухпанельном режиме"));
+    toolBar->addAction(m_swapPanelsAction);
+    connect(m_swapPanelsAction, &QAction::toggled, this, &MainWindow::setPreviewOnLeft);
     auto* wrapAction = viewMenu->addAction(tr("Перенос длинных строк"));
     wrapAction->setCheckable(true);
     wrapAction->setChecked(m_settings.value(QStringLiteral("editor/wordWrap"), true).toBool());
@@ -413,7 +421,7 @@ void MainWindow::createActions()
     };
     decorate(fileMenu, {"new", "open", "folder", "save", "save-as", "export", "quit"});
     decorate(editMenu, {"undo", "redo", "search", "next", "previous", "line", "up", "down"});
-    decorate(viewMenu, {"editor", "preview", "split", "wrap"});
+    decorate(viewMenu, {"editor", "preview", "split", "swap-panels", "wrap"});
     createThemeMenu(viewMenu);
     createDocumentActions(fileMenu);
     createFormattingActions();
@@ -706,6 +714,7 @@ void MainWindow::setDisplayMode(DisplayMode mode)
         m_documentSplitter->restoreState(m_splitState);
     }
     m_modeActions[static_cast<int>(mode)]->setChecked(true);
+    m_swapPanelsAction->setEnabled(mode == DisplayMode::Split);
     m_formatToolBar->setVisible(mode != DisplayMode::Preview);
     m_formatMenu->setEnabled(mode != DisplayMode::Preview);
     for (auto* action : m_formatMenu->actions()) {
@@ -721,6 +730,35 @@ void MainWindow::setDisplayMode(DisplayMode mode)
     }
     (mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview)
                                  : static_cast<QWidget*>(m_editor))->setFocus();
+}
+
+void MainWindow::setPreviewOnLeft(bool previewOnLeft)
+{
+    if (m_previewOnLeft == previewOnLeft) {
+        return;
+    }
+    QWidget* focused = QApplication::focusWidget();
+    const bool paneFocused = focused && (focused == m_editor || focused == m_preview
+        || m_editor->isAncestorOf(focused) || m_preview->isAncestorOf(focused));
+    const QList<QScrollBar*> bars{m_editor->verticalScrollBar(), m_editor->horizontalScrollBar(),
+                                m_preview->verticalScrollBar(), m_preview->horizontalScrollBar()};
+    QList<int> positions;
+    for (auto* bar : bars) {
+        positions.append(bar->value());
+    }
+    const auto sizes = m_documentSplitter->sizes();
+    m_previewOnLeft = previewOnLeft;
+    m_documentSplitter->insertWidget(0, previewOnLeft ? static_cast<QWidget*>(m_preview)
+                                                    : static_cast<QWidget*>(m_editor));
+    // Widths belong to their panes, regardless of the left/right arrangement.
+    m_documentSplitter->setSizes({sizes.at(1), sizes.at(0)});
+    m_splitState = m_documentSplitter->saveState();
+    if (paneFocused) {
+        focused->setFocus(Qt::OtherFocusReason);
+    }
+    for (qsizetype i = 0; i < bars.size(); ++i) {
+        bars.at(i)->setValue(positions.at(i));
+    }
 }
 
 void MainWindow::documentChanged()
@@ -1250,6 +1288,10 @@ void MainWindow::restoreSettings()
 {
     restoreGeometry(m_settings.value(QStringLiteral("window/geometry")).toByteArray());
     restoreState(m_settings.value(QStringLiteral("window/state")).toByteArray());
+    m_previewOnLeft = m_settings.value(QStringLiteral("window/previewOnLeft"), false).toBool();
+    m_documentSplitter->insertWidget(0, m_previewOnLeft ? static_cast<QWidget*>(m_preview)
+                                                     : static_cast<QWidget*>(m_editor));
+    m_swapPanelsAction->setChecked(m_previewOnLeft);
     m_splitState = m_settings.value(QStringLiteral("window/splitter")).toByteArray();
     const int mode = m_settings.value(QStringLiteral("window/mode"), 2).toInt();
     // Start outside split mode so restoring a single-pane mode cannot overwrite saved widths.
@@ -1267,6 +1309,7 @@ void MainWindow::persistSettings()
     m_settings.setValue(QStringLiteral("window/state"), saveState());
     m_settings.setValue(QStringLiteral("window/splitter"), m_splitState);
     m_settings.setValue(QStringLiteral("window/mode"), static_cast<int>(m_mode));
+    m_settings.setValue(QStringLiteral("window/previewOnLeft"), m_previewOnLeft);
     m_settings.setValue(QStringLiteral("editor/wordWrap"),
                         m_editor->lineWrapMode() != QPlainTextEdit::NoWrap);
     m_settings.sync();

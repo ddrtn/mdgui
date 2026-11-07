@@ -16,6 +16,7 @@
     <file alias="editor.svg">icons/actions/editor.svg</file>
     <file alias="preview.svg">icons/actions/preview.svg</file>
     <file alias="split.svg">icons/actions/split.svg</file>
+    <file alias="swap-panels.svg">icons/actions/swap-panels.svg</file>
     <file alias="wrap.svg">icons/actions/wrap.svg</file>
     <file alias="theme.svg">icons/actions/theme.svg</file>
     <file alias="theme-system.svg">icons/actions/theme-system.svg</file>
