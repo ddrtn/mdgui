@@ -2,6 +2,7 @@
 #include "mermaid_renderer.h"
 #include "preview_markup.h"
 #include "math_markup.h"
+#include "image_markup.h"
 
 #include <QAbstractTextDocumentLayout>
 #include <QDir>
@@ -58,7 +59,7 @@ std::unique_ptr<QTextDocument> preparePreview(const PreviewRequest& request,
     features.setFlag(QTextDocument::MarkdownNoHTML);
     const auto math = MathMarkup::annotate(request.source);
     const auto source = PreviewMarkup::annotateFences(math.markdown);
-    rendered->setMarkdown(source.markdown, features);
+    if (!ImageMarkup::setMarkdown(*rendered, source.markdown, features, cancelled)) { return {}; }
     if (cancelled()) {
         return {};
     }

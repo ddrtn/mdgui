@@ -75,6 +75,8 @@ add_library(mdgui_core STATIC
     src/preview/math_renderer.h
     src/preview/math_markup.cpp
     src/preview/math_markup.h
+    src/preview/image_markup.cpp
+    src/preview/image_markup.h
     src/document/markdown_fences.cpp
     src/document/markdown_fences.h
     src/editor/markdown_editor.cpp
@@ -239,8 +241,11 @@ if(BUILD_TESTING)
     add_executable(mdgui_image_insert_tests tests/unit/image_insert_tests.cpp)
     target_link_libraries(mdgui_image_insert_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_image_insert_tests COMMAND mdgui_image_insert_tests)
+    add_test(NAME mdgui_image_insert_hidpi_tests COMMAND mdgui_image_insert_tests previewCopies)
     set_tests_properties(mdgui_image_insert_tests PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_image_insert_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     target_link_libraries(mdgui_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_tests PRIVATE
         MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")

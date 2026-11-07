@@ -62,6 +62,22 @@ QString imageReference(QTextDocument* document)
     return {};
 }
 
+QStringList imageDescriptions(QTextDocument* document)
+{
+    QStringList descriptions;
+    for (auto block = document->begin(); block.isValid(); block = block.next()) {
+        for (auto it = block.begin(); !it.atEnd(); ++it) {
+            const auto fragment = it.fragment();
+            const auto format = fragment.charFormat();
+            if (!format.isImageFormat()) { continue; }
+            for (int count = fragment.text().count(QChar::ObjectReplacementCharacter); count > 0; --count) {
+                descriptions.append(format.property(QTextFormat::ImageAltText).toString());
+            }
+        }
+    }
+    return descriptions;
+}
+
 QList<QImage> zipImages(const QString& path)
 {
     QList<QImage> images;
@@ -90,6 +106,8 @@ class ImageInsertTests : public QObject {
 private slots:
     void initTestCase();
     void copiedFileAndRelativePreview();
+    void previewCopies_data();
+    void previewCopies();
     void collisionsAndExistingAttachment();
     void standaloneClipboardImage();
     void failures();
@@ -128,9 +146,100 @@ void ImageInsertTests::copiedFileAndRelativePreview()
     preview.render(result.markdown, document);
     const QString url = imageReference(preview.document());
     QVERIFY(!url.isEmpty());
+    QCOMPARE(imageDescriptions(preview.document()).size(), 1);
     QCOMPARE(preview.document()->baseUrl().resolved(QUrl(url)).toLocalFile(), result.filePath);
     const auto loaded = preview.document()->resource(QTextDocument::ImageResource, QUrl(url)).value<QImage>();
     QCOMPARE(loaded, sample());
+}
+
+void ImageInsertTests::previewCopies_data()
+{
+    QTest::addColumn<QString>("source");
+    QTest::addColumn<QStringList>("descriptions");
+    QTest::newRow("reported-heading") << QStringLiteral("![\\#\\# 1\\. Введение](<image.png>)")
+        << QStringList{QStringLiteral("## 1. Введение")};
+    QTest::newRow("escaped-underscores") << QStringLiteral("![Снимок экрана\\_20261107\\_204358](<image.png>)")
+        << QStringList{QStringLiteral("Снимок экрана_20261107_204358")};
+    QTest::newRow("escaped-brackets") << QStringLiteral("![Фото \\[тест\\]](<image.png>)")
+        << QStringList{QStringLiteral("Фото [тест]")};
+    QTest::newRow("formatted") << QStringLiteral("![a **bold** b](image.png)")
+        << QStringList{QStringLiteral("a bold b")};
+    QTest::newRow("entities") << QStringLiteral("![a &amp; b](image.png)")
+        << QStringList{QStringLiteral("a & b")};
+    QTest::newRow("empty") << QStringLiteral("![](image.png)") << QStringList{QString()};
+    QTest::newRow("code-caption") << QStringLiteral("![a `]` b](image.png)")
+        << QStringList{QStringLiteral("a ] b")};
+    QTest::newRow("separate-equal-images") << QStringLiteral("![x](image.png)![x](image.png)")
+        << QStringList{QStringLiteral("x"), QStringLiteral("x")};
+    QTest::newRow("intentional-five") << QStringLiteral("![x](image.png)").repeated(5)
+        << QStringList{QStringLiteral("x"), QStringLiteral("x"), QStringLiteral("x"),
+                       QStringLiteral("x"), QStringLiteral("x")};
+    QTest::newRow("linked") << QStringLiteral("[![a \\_ b](image.png)](next.md)")
+        << QStringList{QStringLiteral("a _ b")};
+    QTest::newRow("reference") << QStringLiteral("![a \\_ b][id]\n\n[id]: image.png \"Title\"")
+        << QStringList{QStringLiteral("a _ b")};
+    QTest::newRow("collapsed-reference") << QStringLiteral("![a \\_ b][]\n\n[a \\_ b]: image.png")
+        << QStringList{QStringLiteral("a _ b")};
+    QTest::newRow("shortcut-reference") << QStringLiteral("![a \\_ b]\n\n[a \\_ b]: image.png")
+        << QStringList{QStringLiteral("a _ b")};
+    QTest::newRow("nested-caption") << QStringLiteral("![outer ![inner](image.png)](image.png)")
+        << QStringList{QStringLiteral("outer inner")};
+    QTest::newRow("inline-code") << QStringLiteral("`![a\\_b](image.png)`") << QStringList{};
+    QTest::newRow("fenced-code") << QStringLiteral("```md\n![a\\_b](image.png)\n```\n") << QStringList{};
+    QTest::newRow("indented-code") << QStringLiteral("    ![a\\_b](image.png)\n") << QStringList{};
+    QTest::newRow("escaped-image") << QStringLiteral("\\![a\\_b](image.png)") << QStringList{};
+    QTest::newRow("undefined-reference") << QStringLiteral("![a\\_b]") << QStringList{};
+    QTest::newRow("incomplete-image") << QStringLiteral("![a\\_b](unfinished") << QStringList{};
+    QTest::newRow("image-after-unclosed-label") << QStringLiteral("![unfinished\n\n![x](image.png)")
+        << QStringList{QStringLiteral("x")};
+    QTest::newRow("mixed-math") << QStringLiteral("![a \\_ b](image.png)\n\n$x_i$")
+        << QStringList{QStringLiteral("a _ b"), QStringLiteral("x_i")};
+    QTest::newRow("async-large") << (QStringLiteral("paragraph text\n\n").repeated(1200)
+        + QStringLiteral("![a \\_ b](image.png)")) << QStringList{QStringLiteral("a _ b")};
+    QTest::newRow("image-syntax-in-url") << QStringLiteral("![x](<folder/![unused].png>)")
+        << QStringList{QStringLiteral("x")};
+    QTest::newRow("multiline-caption") << QStringLiteral("![a\\_b\nc](image.png)")
+        << QStringList{QStringLiteral("a_b c")};
+    QTest::newRow("label-across-paragraphs") << QStringLiteral("![unfinished\n\ncaption](image.png)")
+        << QStringList{};
+}
+
+void ImageInsertTests::previewCopies()
+{
+    QFETCH(QString, source);
+    QFETCH(QStringList, descriptions);
+    QTemporaryDir directory;
+    QVERIFY(sample().save(directory.filePath("image.png")));
+    const QString document = directory.filePath("doc.md");
+    QVERIFY(write(document, source.toUtf8()));
+    MarkdownPreview preview;
+    preview.resize(600, 350);
+    preview.show();
+    const QString original = source;
+    for (int i = 0; i < 3; ++i) {
+        preview.render(source, document);
+        QTRY_VERIFY(!preview.isRendering());
+        QCOMPARE(imageDescriptions(preview.document()), descriptions);
+        QVERIFY(!preview.document()->toPlainText().contains("MDGUIIMAGE"));
+        for (const auto& description : imageDescriptions(preview.document())) {
+            QVERIFY(!description.contains("MDGUIIMAGE"));
+        }
+        QVERIFY(!imageReference(preview.document()).contains("MDGUIIMAGE"));
+    }
+    QCOMPARE(source, original);
+    QCOMPARE(read(document), source.toUtf8());
+    if (descriptions.isEmpty()) {
+        QTextDocument baseline;
+        auto features = QTextDocument::MarkdownFeatures(QTextDocument::MarkdownDialectGitHub);
+        features.setFlag(QTextDocument::MarkdownNoHTML);
+        baseline.setMarkdown(source, features);
+        QCOMPARE(preview.document()->toPlainText(), baseline.toPlainText());
+    }
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty() && QByteArray(QTest::currentDataTag()) == "reported-heading") {
+        QVERIFY(QDir().mkpath(output));
+        QVERIFY(preview.grab().save(output + "/single-image-preview.png"));
+    }
 }
 
 void ImageInsertTests::collisionsAndExistingAttachment()
@@ -237,6 +346,7 @@ void ImageInsertTests::windowInsertionAndUndo()
     QCOMPARE(window.session()->sourceText(), inserted);
     QVERIFY(QFileInfo::exists(directory.filePath("root/images/source.png")));
     QTRY_VERIFY(!imageReference(window.preview()->document()).isEmpty());
+    QCOMPARE(imageDescriptions(window.preview()->document()).size(), 1);
     const QString url = imageReference(window.preview()->document());
     QCOMPARE(window.preview()->document()->resource(QTextDocument::ImageResource, QUrl(url)).value<QImage>(), sample());
     QVERIFY(!window.insertImageFile(directory.filePath("missing.png"), &error));
