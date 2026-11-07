@@ -36,6 +36,8 @@ public:
     bool openWorkspace(const QString& path, QString* error = nullptr);
     bool closeDocument();
     bool closeWorkspace(QString* error = nullptr);
+    bool insertImageFile(const QString& path, QString* error = nullptr);
+    bool insertClipboardImage(QString* error = nullptr);
     WorkspaceController* workspace() const;
     ExportService* exportService() const;
     void persistSettings();
@@ -48,6 +50,12 @@ private:
     void createThemeMenu(QMenu* viewMenu);
     void createDocumentActions(QMenu* fileMenu);
     void createFormattingActions();
+    void createImageActions();
+    void updateImageActions();
+    bool canInsertImage(QString* error) const;
+    void insertImageMarkup(const QString& markdown);
+    void chooseImage();
+    void pasteImage();
     void rememberPath(const QString& path, bool directory);
     void rebuildRecentMenu(bool directory);
     void openRecent(const QString& path, bool directory);
@@ -99,6 +107,9 @@ private:
     QMenu* m_recentFilesMenu = nullptr;
     QMenu* m_recentDirectoriesMenu = nullptr;
     QMenu* m_formatMenu = nullptr;
+    QMenu* m_insertMenu = nullptr;
+    QAction* m_insertImageFileAction = nullptr;
+    QAction* m_insertClipboardImageAction = nullptr;
     QToolBar* m_formatToolBar = nullptr;
     DisplayMode m_mode = DisplayMode::Split;
     bool m_previewOnLeft = false;

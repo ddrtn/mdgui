@@ -10,6 +10,7 @@
 #include "interface_theme.h"
 
 #include "document/document_session.h"
+#include "document/document_images.h"
 #include "document/document_statistics.h"
 #include "editor/markdown_editor.h"
 #include "export/export_service.h"
@@ -21,6 +22,7 @@
 #include <QActionGroup>
 #include <QApplication>
 #include <QCloseEvent>
+#include <QClipboard>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDialog>
@@ -33,12 +35,14 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QInputDialog>
+#include <QImageReader>
 #include <QItemSelectionModel>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenuBar>
 #include <QMenu>
 #include <QMessageBox>
+#include <QMimeData>
 #include <QProgressDialog>
 #include <QPushButton>
 #include <QScrollBar>
@@ -425,6 +429,7 @@ void MainWindow::createActions()
     createThemeMenu(viewMenu);
     createDocumentActions(fileMenu);
     createFormattingActions();
+    createImageActions();
     auto* helpMenu = menuBar()->addMenu(tr("&Помощь"));
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
     auto* about = helpMenu->addAction(tr("О программе…"));
@@ -661,6 +666,124 @@ void MainWindow::createFormattingActions()
     add(Format::Rule, tr("Разделитель"), "rule");
 }
 
+void MainWindow::createImageActions()
+{
+    m_insertMenu = new QMenu(tr("&Вставка"), this);
+    m_insertMenu->setObjectName(QStringLiteral("insertMenu"));
+    menuBar()->insertMenu(m_formatMenu->menuAction(), m_insertMenu);
+    m_insertImageFileAction = m_insertMenu->addAction(tr("Изображение из файла…"));
+    m_insertImageFileAction->setObjectName(QStringLiteral("insertImageFileAction"));
+    m_insertImageFileAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+I")));
+    setActionIcon(m_insertImageFileAction, QStringLiteral("image"));
+    connect(m_insertImageFileAction, &QAction::triggered, this, &MainWindow::chooseImage);
+    m_insertClipboardImageAction = m_insertMenu->addAction(tr("Изображение из буфера обмена"));
+    m_insertClipboardImageAction->setObjectName(QStringLiteral("insertClipboardImageAction"));
+    m_insertClipboardImageAction->setShortcut(QKeySequence(QStringLiteral("Ctrl+Alt+V")));
+    setActionIcon(m_insertClipboardImageAction, QStringLiteral("image"));
+    connect(m_insertClipboardImageAction, &QAction::triggered, this, &MainWindow::pasteImage);
+    connect(QApplication::clipboard(), &QClipboard::dataChanged, this, &MainWindow::updateImageActions);
+    updateImageActions();
+}
+
+void MainWindow::updateImageActions()
+{
+    if (!m_insertMenu) { return; }
+    const bool editable = m_mode != DisplayMode::Preview && !m_editor->isReadOnly();
+    m_insertMenu->setEnabled(editable);
+    m_insertImageFileAction->setEnabled(editable);
+    const auto* mime = QApplication::clipboard()->mimeData();
+    const bool available = mime && (mime->hasImage()
+        || (mime->hasUrls() && mime->urls().size() == 1 && mime->urls().first().isLocalFile()));
+    m_insertClipboardImageAction->setEnabled(editable && available);
+}
+
+bool MainWindow::canInsertImage(QString* error) const
+{
+    if (error) { error->clear(); }
+    if (m_mode == DisplayMode::Preview || m_editor->isReadOnly()) {
+        if (error) { *error = tr("Переключитесь в режим редактора для вставки изображения."); }
+        return false;
+    }
+    if (m_session->filePath().isEmpty()) {
+        if (error) { *error = tr("Сначала сохраните Markdown-документ."); }
+        return false;
+    }
+    return true;
+}
+
+void MainWindow::insertImageMarkup(const QString& markdown)
+{
+    auto cursor = m_editor->textCursor();
+    cursor.beginEditBlock();
+    cursor.insertText(markdown);
+    cursor.endEditBlock();
+    m_editor->setTextCursor(cursor);
+    m_editor->setFocus();
+}
+
+bool MainWindow::insertImageFile(const QString& path, QString* error)
+{
+    if (!canInsertImage(error)) { return false; }
+    const auto result = DocumentImages::importFile(path, m_session->filePath(),
+        m_workspace->rootPath(), m_editor->textCursor().selectedText());
+    if (!result.error.isEmpty()) {
+        if (error) { *error = result.error; }
+        return false;
+    }
+    insertImageMarkup(result.markdown);
+    return true;
+}
+
+bool MainWindow::insertClipboardImage(QString* error)
+{
+    if (!canInsertImage(error)) { return false; }
+    const auto* mime = QApplication::clipboard()->mimeData();
+    if (mime && mime->hasImage()) {
+        const auto result = DocumentImages::importImage(QApplication::clipboard()->image(),
+            m_session->filePath(), m_workspace->rootPath(), m_editor->textCursor().selectedText());
+        if (!result.error.isEmpty()) {
+            if (error) { *error = result.error; }
+            return false;
+        }
+        insertImageMarkup(result.markdown);
+        return true;
+    }
+    if (mime && mime->hasUrls() && mime->urls().size() == 1 && mime->urls().first().isLocalFile()) {
+        return insertImageFile(mime->urls().first().toLocalFile(), error);
+    }
+    if (error) { *error = tr("В буфере обмена нет изображения."); }
+    return false;
+}
+
+void MainWindow::chooseImage()
+{
+    QStringList patterns;
+    for (const auto& format : QImageReader::supportedImageFormats()) {
+        patterns.append(QStringLiteral("*.%1").arg(QString::fromLatin1(format)));
+    }
+    const QString path = QFileDialog::getOpenFileName(this, tr("Вставить изображение"),
+        m_settings.value(QStringLiteral("images/lastDirectory"),
+            QFileInfo(m_session->filePath()).absolutePath()).toString(),
+        tr("Изображения (%1);;Все файлы (*)").arg(patterns.join(QLatin1Char(' '))));
+    if (path.isEmpty()) { return; }
+    if (m_session->filePath().isEmpty() && !saveDocument()) { return; }
+    QString error;
+    if (!insertImageFile(path, &error)) {
+        QMessageBox::warning(this, tr("Вставка изображения"), error);
+        return;
+    }
+    m_settings.setValue(QStringLiteral("images/lastDirectory"), QFileInfo(path).absolutePath());
+}
+
+void MainWindow::pasteImage()
+{
+    if (m_session->filePath().isEmpty() && !saveDocument()) { return; }
+    QString error;
+    if (!insertClipboardImage(&error)) {
+        QMessageBox::warning(this, tr("Вставка изображения"), error);
+    }
+}
+
 bool MainWindow::closeDocument()
 {
     if (!maybeSave()) {
@@ -717,6 +840,7 @@ void MainWindow::setDisplayMode(DisplayMode mode)
     m_swapPanelsAction->setEnabled(mode == DisplayMode::Split);
     m_formatToolBar->setVisible(mode != DisplayMode::Preview);
     m_formatMenu->setEnabled(mode != DisplayMode::Preview);
+    updateImageActions();
     for (auto* action : m_formatMenu->actions()) {
         action->setEnabled(mode != DisplayMode::Preview);
     }
@@ -964,7 +1088,9 @@ bool MainWindow::saveDocument(bool saveAs)
     QString path = m_session->filePath();
     if (saveAs || path.isEmpty()) {
         path = QFileDialog::getSaveFileName(this, tr("Сохранить Markdown"),
-                                           path.isEmpty() ? QStringLiteral("document.md") : path,
+                                           path.isEmpty() ? QDir(m_workspace->rootPath().isEmpty()
+                                               ? QDir::currentPath() : m_workspace->rootPath())
+                                               .filePath(QStringLiteral("document.md")) : path,
                                            tr("Markdown (*.md *.markdown);;Все файлы (*)"));
         if (path.isEmpty()) {
             return false;
