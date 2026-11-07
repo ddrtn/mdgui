@@ -103,16 +103,7 @@ private:
     return value;
   }
 
-  inline static float getFloatAndCheck(
-      const char* attr, const tinyxml2::XMLElement* e) {
-    // get value
-    float v   = 0;
-    int   err = e->QueryFloatAttribute(attr, &v);
-    // no attribute mapped by attr
-    if (err != tinyxml2::XML_SUCCESS)
-      throw ex_xml_parse(RESOURCE_NAME, e->Name(), attr, "has invalid real value");
-    return v;
-  }
+  static float getFloatAndCheck(const char* attr, const tinyxml2::XMLElement* e);
 
   inline static int getIntAndCheck(
       const char* attr, const tinyxml2::XMLElement* e) {
@@ -140,12 +131,7 @@ private:
       const char* attr, const tinyxml2::XMLElement* e, const float def) {
     // check exists
     if (!exists(attr, e)) return def;
-    // get value
-    float v   = 0;
-    int   err = e->QueryFloatAttribute(attr, &v);
-    if (err != tinyxml2::XML_SUCCESS)
-      throw ex_xml_parse(RESOURCE_NAME, e->Name(), attr, "has invalid real value");
-    return v;
+    return getFloatAndCheck(attr, e);
   }
 
   void init(const std::string& file) {

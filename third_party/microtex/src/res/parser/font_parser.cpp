@@ -2,6 +2,9 @@
 #include "res/parser/font_parser.h"
 
 #include <numeric>
+#include <cmath>
+#include <locale>
+#include <sstream>
 
 #define __id(x) FontInfo::__id(x)
 
@@ -33,6 +36,21 @@ const map<string, ChildParser> DefaultTeXFontParser::_charChildParsers = {
     {"NextLarger", DefaultTeXFontParser::parse_larger},
     {"Extension", DefaultTeXFontParser::parse_extension},
 };  // child parsers
+
+// MDGUI: XML uses decimal points regardless of the process LC_NUMERIC.
+// tinyxml2's sscanf-based float conversion truncates these metrics under ru_RU.
+float DefaultTeXFontParser::getFloatAndCheck(const char* attr, const XMLElement* e) {
+  const char* raw = e->Attribute(attr);
+  std::istringstream input(raw == nullptr ? "" : raw);
+  input.imbue(std::locale::classic());
+  float value = 0;
+  if (!(input >> value) || !std::isfinite(value))
+    throw ex_xml_parse(RESOURCE_NAME, e->Name(), attr, "has invalid real value");
+  input >> std::ws;
+  if (!input.eof())
+    throw ex_xml_parse(RESOURCE_NAME, e->Name(), attr, "has invalid real value");
+  return value;
+}
 
 /**************************************** child parsers *******************************************/
 

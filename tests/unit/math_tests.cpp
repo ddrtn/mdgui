@@ -33,6 +33,8 @@
 #include <QtMath>
 #include <zip.h>
 #include <future>
+#include <clocale>
+#include <locale>
 
 namespace {
 QByteArray read(const QString& path)
@@ -134,6 +136,7 @@ private slots:
     void subscriptSpacing();
     void textSubscriptWidth_data();
     void textSubscriptWidth();
+    void numericLocaleIndependence();
     void symbolStateIsolation();
     void previewSubscriptLegibility();
     void narrowPreviewKeepsFormula();
@@ -653,6 +656,9 @@ void MathTests::textSubscriptWidth_data()
 
 void MathTests::textSubscriptWidth()
 {
+    if (qEnvironmentVariableIsSet("MDGUI_EXPECT_COMMA_LOCALE")) {
+        QCOMPARE(QByteArray(std::localeconv()->decimal_point), QByteArray(","));
+    }
     QFETCH(QString, symbol);
     QFETCH(QString, label);
     for (qreal pixels : {12., 24.}) {
@@ -694,6 +700,48 @@ void MathTests::textSubscriptWidth()
                     .arg(QString::fromLatin1(QTest::currentDataTag())).arg(pixels).arg(ratio)));
             }
         }
+    }
+}
+
+void MathTests::numericLocaleIndependence()
+{
+    QString commaLocale;
+    for (const char* name : {"ru_RU.UTF-8", "ru_RU.utf8", "de_DE.UTF-8",
+                             "Russian_Russia.1251", "ru-RU"}) {
+        try {
+            const std::locale candidate(name);
+            if (std::use_facet<std::numpunct<char>>(candidate).decimal_point() == ',') {
+                commaLocale = QString::fromLatin1(name);
+                break;
+            }
+        } catch (const std::runtime_error&) {
+        }
+    }
+    if (commaLocale.isEmpty()) { QSKIP("No installed locale with a decimal comma"); }
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    // Fresh processes also exercise font loading before any metrics are cached.
+    for (const QString& locale : {QStringLiteral("C"), commaLocale}) {
+        QProcess process;
+        auto environment = QProcessEnvironment::systemEnvironment();
+        environment.insert("LC_ALL", locale);
+        environment.insert("QT_QPA_PLATFORM", "offscreen");
+        environment.insert("MDGUI_UI_ARTIFACT_DIR", directory.filePath(locale));
+        environment.remove("MDGUI_EXPECT_COMMA_LOCALE");
+        if (locale != "C") { environment.insert("MDGUI_EXPECT_COMMA_LOCALE", "1"); }
+        process.setProcessEnvironment(environment);
+        process.start(QCoreApplication::applicationFilePath(), {"textSubscriptWidth"});
+        QVERIFY(process.waitForFinished(30000));
+        QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+        QVERIFY2(process.exitCode() == 0, process.readAllStandardOutput().constData());
+    }
+    const auto names = QDir(directory.filePath("C")).entryList({"*.png"}, QDir::Files);
+    QCOMPARE(names.size(), 16);
+    for (const auto& name : names) {
+        const QImage baseline(directory.filePath("C/" + name));
+        const QImage localized(directory.filePath(commaLocale + "/" + name));
+        QVERIFY(!baseline.isNull());
+        QCOMPARE(localized, baseline);
     }
 }
 

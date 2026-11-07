@@ -27,6 +27,9 @@ Local integration patches:
   subscript, matching superscripts and paired scripts.
 - `atom/atom_char.cpp`: copy registered symbol prototypes for each use so group
   parsing and script limits cannot change the layout of subsequent formulas.
+- `res/parser/font_parser.{h,cpp}`: parse XML real numbers with the classic C++
+  locale and full-input validation instead of locale-sensitive tinyxml2/sscanf.
+  Decimal-comma locales must not truncate glyph advances and kerning to zero.
 
 MDGUI serializes all engine access and rejects document commands that redefine
 global state or load external resources. The source remains TeX math, not a
