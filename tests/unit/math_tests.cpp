@@ -132,6 +132,8 @@ private slots:
     void portableResources();
     void cancellationAndLimits();
     void subscriptSpacing();
+    void textSubscriptWidth_data();
+    void textSubscriptWidth();
     void symbolStateIsolation();
     void previewSubscriptLegibility();
     void narrowPreviewKeepsFormula();
@@ -635,6 +637,62 @@ void MathTests::subscriptSpacing()
             QVERIFY2(qAbs(lower.size.width() - both.size.width()) < 0.05,
                      qPrintable(base + ": " + QString::number(lower.size.width())
                                 + " / " + QString::number(both.size.width())));
+        }
+    }
+}
+
+void MathTests::textSubscriptWidth_data()
+{
+    QTest::addColumn<QString>("symbol");
+    QTest::addColumn<QString>("label");
+    QTest::newRow("pi-cyrillic") << QStringLiteral("\\pi") << QStringLiteral("КодОбучения");
+    QTest::newRow("sigma-cyrillic") << QStringLiteral("\\sigma") << QStringLiteral("Оценка");
+    QTest::newRow("pi-latin") << QStringLiteral("\\pi") << QStringLiteral("StudentCode");
+    QTest::newRow("sigma-latin") << QStringLiteral("\\sigma") << QStringLiteral("Result");
+}
+
+void MathTests::textSubscriptWidth()
+{
+    QFETCH(QString, symbol);
+    QFETCH(QString, label);
+    for (qreal pixels : {12., 24.}) {
+        for (qreal ratio : {1., 2.}) {
+            const QString source = symbol + "_{\\fgcolor{red}{\\text{" + label
+                + "}}}\\fgcolor{blue}{(R)}";
+            const auto result = MathRenderer::render(source, true, pixels, Qt::black, ratio);
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            const auto single = MathRenderer::render(symbol + "_{\\text{"
+                + label.left(1) + "}}(R)", true, pixels, Qt::black, ratio);
+            QVERIFY(single.error.isEmpty());
+            // A whole label must reserve more space than a single character.
+            QVERIFY2(result.size.width() > single.size.width() + pixels * 0.75,
+                     qPrintable(QStringLiteral("%1: label %2, one letter %3")
+                        .arg(label).arg(result.size.width()).arg(single.size.width())));
+            int labelRight = -1, followingLeft = result.image.width();
+            for (int y = 0; y < result.image.height(); ++y) {
+                for (int x = 0; x < result.image.width(); ++x) {
+                    const auto color = result.image.pixelColor(x, y);
+                    if (color.alpha() < 128) { continue; }
+                    if (color.red() > 2 * color.blue() && color.red() > 2 * color.green()) {
+                        labelRight = qMax(labelRight, x);
+                    }
+                    if (color.blue() > 2 * color.red() && color.blue() > 2 * color.green()) {
+                        followingLeft = qMin(followingLeft, x);
+                    }
+                }
+            }
+            QVERIFY(labelRight >= 0);
+            QVERIFY(followingLeft < result.image.width());
+            // Check actual ink, independently of the engine's reported box width.
+            QVERIFY2(labelRight < followingLeft,
+                     qPrintable(QStringLiteral("%1 at %2 px / DPR %3: index ends %4, next starts %5")
+                        .arg(label).arg(pixels).arg(ratio).arg(labelRight).arg(followingLeft)));
+            const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+            if (!output.isEmpty()) {
+                QVERIFY(QDir().mkpath(output));
+                QVERIFY(result.image.save(output + QStringLiteral("/index-width-%1-%2-%3.png")
+                    .arg(QString::fromLatin1(QTest::currentDataTag())).arg(pixels).arg(ratio)));
+            }
         }
     }
 }
