@@ -56,6 +56,8 @@ private slots:
     void existingOutput();
     void unwritableOutput();
     void previewArtifacts();
+    void mathDocuments_data();
+    void mathDocuments();
     void missingConverter_data();
     void missingConverter();
     void interruptedStage();
@@ -193,6 +195,61 @@ void CorpusCheckTests::previewArtifacts()
         QCOMPARE(image.size(), QSize(160, 60));
     }
     QCOMPARE(readBytes(source), sourceBytes);
+}
+
+void CorpusCheckTests::mathDocuments_data()
+{
+    QTest::addColumn<bool>("diagram");
+    QTest::addColumn<bool>("unsupported");
+    QTest::newRow("math-only") << false << false;
+    QTest::newRow("math-and-diagram") << true << false;
+    QTest::newRow("unsupported-math") << false << true;
+}
+
+void CorpusCheckTests::mathDocuments()
+{
+    QFETCH(bool, diagram);
+    QFETCH(bool, unsupported);
+    QTemporaryDir temporary;
+    const QString source = temporary.filePath("source.md");
+    const QString report = temporary.filePath("report.json");
+    QByteArray bytes = "# Document\n\n$$\nx^2\n$$\n";
+    if (diagram) { bytes += "\n```mermaid\ngraph LR\nA-->B\n```\n"; }
+    if (unsupported) { bytes += "\n$\\unsupported{x}$\n"; }
+    QVERIFY(writeBytes(source, bytes));
+    QProcess process;
+    process.setProcessEnvironment(environment(temporary.path()));
+    process.start(QString::fromUtf8(MDGUI_CORPUS_CHECK), {source, report});
+    QVERIFY(process.waitForFinished(15000));
+    QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+    QCOMPARE(process.exitCode(), 1); // Converters are intentionally absent from PATH.
+    const auto result = readReport(report);
+    QVERIFY(result.value("complete").toBool());
+    QCOMPARE(result.value("mathExpressions").toInt(), unsupported ? 2 : 1);
+    QCOMPARE(result.value("failures").toInt(), unsupported ? 8 : 5);
+    int formulas = 0, previews = 0, exports = 0;
+    for (const auto& value : result.value("checks").toArray()) {
+        const auto row = value.toObject();
+        if (row.contains("math")) {
+            ++formulas;
+            const bool valid = row.value("math").toInt() == 1;
+            QCOMPARE(row.value("success").toBool(), valid);
+            QVERIFY(row.value("line").toInt() > 0);
+            if (!valid) { QVERIFY(row.value("previewError").toString().contains("unsupported")); }
+        }
+        if (row.contains("fullPreviewDark")) {
+            ++previews;
+            QCOMPARE(row.value("mathImages").toInt(), 1);
+            QCOMPARE(row.value("mathExpected").toInt(), unsupported ? 2 : 1);
+            QCOMPARE(row.value("images").toInt(), diagram ? 2 : 1);
+            QCOMPARE(row.value("success").toBool(), !unsupported);
+        }
+        if (row.contains("export")) { ++exports; }
+    }
+    QCOMPARE(formulas, unsupported ? 2 : 1);
+    QCOMPARE(previews, 2);
+    QCOMPARE(exports, 5);
+    QCOMPARE(readBytes(source), bytes);
 }
 
 void CorpusCheckTests::missingConverter_data()

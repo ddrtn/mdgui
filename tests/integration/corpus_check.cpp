@@ -1,7 +1,10 @@
 #include "document/markdown_fences.h"
+#include "document/markdown_math.h"
 #include "export/export_service.h"
 #include "preview/preview_worker.h"
 #include "preview/mermaid_renderer.h"
+#include "preview/math_markup.h"
+#include "preview/math_renderer.h"
 
 #include <QApplication>
 #include <QDateTime>
@@ -60,6 +63,7 @@ int main(int argc, char* argv[])
     elapsed.start();
     int files = 0;
     int diagrams = 0;
+    int mathExpressions = 0;
     int failures = 0;
     const auto saveReport = [&](bool complete) {
         const QFileInfo destination(app.arguments().at(2));
@@ -69,6 +73,7 @@ int main(int argc, char* argv[])
             return false;
         }
         const QByteArray bytes = QJsonDocument(QJsonObject{{"files", files}, {"diagrams", diagrams},
+            {"mathExpressions", mathExpressions},
             {"failures", failures}, {"complete", complete}, {"checks", report},
             {"pid", QCoreApplication::applicationPid()}, {"startedAt", startedAt},
             {"updatedAt", QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)},
@@ -245,12 +250,41 @@ int main(int argc, char* argv[])
                 }
             }
         }
-        // Exercise the five selected documents using temporary snapshots only.
+        const auto math = MarkdownMath::parse(source);
+        const int mathCount = static_cast<int>(math.size());
+        mathExpressions += mathCount;
+        int formula = 0;
+        for (const auto& expression : math) {
+            ++formula;
+            if (!checkpoint({{"name", "math"}, {"file", path}, {"formula", formula}})) { return 2; }
+            QJsonObject row{{"file", path}, {"math", formula}, {"tex", expression.tex},
+                {"line", static_cast<int>(source.left(expression.start).count(QLatin1Char('\n'))) + 1},
+                {"display", expression.display}, {"closed", expression.closed}};
+            bool success = true;
+            for (bool exporting : {false, true}) {
+                auto rendered = MathRenderer::render(expression.tex, expression.display,
+                    exporting ? 16 : 18, Qt::black, exporting ? 300.0 / 96 : 1.5,
+                    exporting ? 160.0 / 25.4 * 96 : 752);
+                if (!expression.closed) { rendered.error = QStringLiteral("Формула: не закрыт блок $$."); }
+                if (formula > MarkdownMath::MaximumExpressions) {
+                    rendered.error = QStringLiteral("Формула: превышен лимит числа формул.");
+                }
+                const QString prefix = exporting ? QStringLiteral("export") : QStringLiteral("preview");
+                row.insert(prefix + "Success", rendered.error.isEmpty());
+                row.insert(prefix + "Error", rendered.error);
+                success = success && rendered.error.isEmpty();
+            }
+            row.insert("success", success);
+            report.append(row);
+            if (!success) { ++failures; }
+            if (!finishStage()) { return 2; }
+        }
+        // Exercise the selected document using temporary snapshots only.
         const bool selected = singleFile || path.endsWith("02-conceptual-er-modeling.md")
             || path.endsWith("12-acid-mvcc-isolation-locks-and-distributed-transactions.md")
             || path.endsWith("01-java-platform.md") || path.endsWith("05-io-ui.md")
             || path.endsWith("02-compose-ui-resources-and-adaptivity.md");
-        if ((!selected && index <= 16) || index == 0) {
+        if ((!selected && index <= 16) || (index == 0 && math.isEmpty())) {
             continue;
         }
         for (bool dark : {false, true}) {
@@ -265,16 +299,20 @@ int main(int argc, char* argv[])
             request.source = source;
             const auto document = preparePreview(request, [] { return false; }, &renderer);
             int images = 0;
+            int mathImages = 0;
             if (document) {
                 for (QTextBlock line = document->begin(); line.isValid(); line = line.next()) {
                     for (auto it = line.begin(); !it.atEnd(); ++it) {
-                        images += it.fragment().charFormat().isImageFormat() ? 1 : 0;
+                        const auto format = it.fragment().charFormat();
+                        images += format.isImageFormat() ? 1 : 0;
+                        mathImages += format.hasProperty(MathMarkup::SourceProperty) ? 1 : 0;
                     }
                 }
             }
-            const bool success = images == index;
+            const bool success = images == index + mathCount && mathImages == mathCount;
             report.append(QJsonObject{{"file", path}, {"fullPreviewDark", dark},
-                                      {"images", images}, {"expected", index}, {"success", success}});
+                {"images", images}, {"expected", index + mathCount},
+                {"mathImages", mathImages}, {"mathExpected", mathCount}, {"success", success}});
             if (!success) {
                 ++failures;
             }
@@ -347,6 +385,7 @@ int main(int argc, char* argv[])
             }
             report.append(QJsonObject{{"file", path}, {"export", ExportService::extension(format)},
                                       {"success", success}, {"message", message}, {"timedOut", timedOut},
+                                      {"outputExists", QFileInfo::exists(target)},
                                       {"warnings", QJsonArray::fromStringList(service.warnings())}});
             const QString artifacts = qEnvironmentVariable("MDGUI_CORPUS_ARTIFACTS");
             if (success && !artifacts.isEmpty()) {
