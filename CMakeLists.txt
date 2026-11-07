@@ -36,6 +36,11 @@ include(GNUInstallDirs)
 set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS
     OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 
+add_subdirectory(third_party)
+add_library(mdgui_math_engine STATIC src/preview/math_renderer.cpp)
+target_include_directories(mdgui_math_engine PRIVATE src)
+target_link_libraries(mdgui_math_engine PRIVATE mdgui_microtex)
+
 add_library(mdgui_core STATIC
     assets/actions.qrc
     assets/export_filters.qrc
@@ -65,7 +70,6 @@ add_library(mdgui_core STATIC
     src/document/document_statistics.h
     src/document/markdown_math.cpp
     src/document/markdown_math.h
-    src/preview/math_renderer.cpp
     src/preview/math_renderer.h
     src/preview/math_markup.cpp
     src/preview/math_markup.h
@@ -124,7 +128,7 @@ add_library(mdgui_core STATIC
 )
 target_include_directories(mdgui_core PUBLIC src)
 target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
-    ${mdgui_zip_target})
+    ${mdgui_zip_target} PRIVATE mdgui_math_engine)
 set(mdgui_mermaid_name mmdr)
 if(WIN32)
     set(mdgui_mermaid_name mmdr.exe)
@@ -135,6 +139,7 @@ set_source_files_properties(src/preview/mermaid_renderer.cpp PROPERTIES
     COMPILE_DEFINITIONS "MDGUI_MERMAID_RELATIVE_PATH=\"${mdgui_mermaid_relative}\"")
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     target_compile_options(mdgui_core PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
+    target_compile_options(mdgui_math_engine PRIVATE -Wall -Wextra -Wpedantic -Wconversion -Wshadow)
 endif()
 
 add_executable(mdgui src/app/main.cpp assets/application.qrc)
@@ -164,7 +169,7 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md VERSION CHANGELOG.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
-    docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md docs/RELEASING.md
+    docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md docs/MICROTEX.md docs/RELEASING.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")

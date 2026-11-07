@@ -56,7 +56,7 @@ void ExportPreparation::run()
         // Fixed screen typography; PNG density keeps its physical size in paged formats.
         constexpr qreal ratio = 300.0 / 96;
         auto rendered = MathRenderer::render(expression.tex, expression.display, 16,
-            Qt::black, ratio, m_options.maximumWidthMm / 25.4 * 96);
+            Qt::black, ratio, m_options.maximumWidthMm / 25.4 * 96, cancelled);
         if (!rendered.error.isEmpty()) { result.error = rendered.error; return; }
         const qint64 pixels = qint64(rendered.image.width()) * rendered.image.height();
         if (pixels > remainingPixels) {

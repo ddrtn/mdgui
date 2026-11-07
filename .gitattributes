@@ -1,0 +1,3 @@
+# Preserve the formatting of pinned third-party snapshots.
+third_party/microtex/** -whitespace
+third_party/tinyxml2/** -whitespace

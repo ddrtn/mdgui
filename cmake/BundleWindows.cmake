@@ -163,6 +163,22 @@ endif()
 if(DEFINED LICENSE_DIR AND IS_DIRECTORY "${LICENSE_DIR}")
     file(COPY "${LICENSE_DIR}/" DESTINATION "${OUTPUT_DIR}/licenses")
 endif()
+set(math_sources "${CMAKE_CURRENT_LIST_DIR}/../third_party")
+file(MAKE_DIRECTORY "${OUTPUT_DIR}/licenses/microtex" "${OUTPUT_DIR}/licenses/tinyxml2")
+configure_file("${math_sources}/microtex/LICENSE"
+    "${OUTPUT_DIR}/licenses/microtex/LICENSE" COPYONLY)
+configure_file("${math_sources}/microtex/UPSTREAM.md"
+    "${OUTPUT_DIR}/licenses/microtex/UPSTREAM.md" COPYONLY)
+file(COPY "${math_sources}/microtex/res/fonts/licences/"
+    DESTINATION "${OUTPUT_DIR}/licenses/microtex/fonts")
+file(COPY "${math_sources}/microtex/res/cyrillic/LICENSE"
+    DESTINATION "${OUTPUT_DIR}/licenses/microtex/cyrillic")
+file(COPY "${math_sources}/microtex/res/greek/LICENSE"
+    DESTINATION "${OUTPUT_DIR}/licenses/microtex/greek")
+configure_file("${math_sources}/tinyxml2/LICENSE.txt"
+    "${OUTPUT_DIR}/licenses/tinyxml2/LICENSE.txt" COPYONLY)
+configure_file("${math_sources}/tinyxml2/UPSTREAM.md"
+    "${OUTPUT_DIR}/licenses/tinyxml2/UPSTREAM.md" COPYONLY)
 list(REMOVE_DUPLICATES system_imports)
 list(SORT system_imports)
 string(JOIN "\n" system_report ${system_imports})

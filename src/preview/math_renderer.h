@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QSizeF>
 #include <QString>
+#include <functional>
 
 struct MathResult {
     QImage image;
@@ -13,7 +14,8 @@ struct MathResult {
 };
 
 namespace MathRenderer {
-// A bounded TeX-math subset, painted entirely by Qt. Never executes TeX commands.
+// Bounded MicroTeX rendering with embedded fonts; never runs a TeX executable.
 MathResult render(const QString& tex, bool display, qreal fontPixels, const QColor& color,
-                  qreal pixelRatio = 1, qreal maximumWidth = 800);
+                  qreal pixelRatio = 1, qreal maximumWidth = 800,
+                  const std::function<bool()>& cancelled = {});
 } // namespace MathRenderer

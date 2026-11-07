@@ -31,6 +31,7 @@
 #include <QXmlStreamReader>
 #include <QtMath>
 #include <zip.h>
+#include <future>
 
 namespace {
 QByteArray read(const QString& path)
@@ -124,6 +125,11 @@ private slots:
     void relationalDocument();
     void fixedDelimiters();
     void overline();
+    void microtexDocument();
+    void microtexPreparation();
+    void concurrentRendering();
+    void portableResources();
+    void cancellationAndLimits();
     void preview_data();
     void preview();
     void errors();
@@ -181,7 +187,7 @@ void MathTests::renderer_data()
     QTest::newRow("probability") << QString("P_{find}(t) = \\frac{1}{1 + \\alpha t}, \\quad \\alpha > 0") << true;
     QTest::newRow("limit") << QString("t \\to \\infty") << true;
     QTest::newRow("root") << QString("\\sqrt{x^2 + y^2}") << true;
-    QTest::newRow("root-index") << QString("\\sqrt[3]{x}") << false;
+    QTest::newRow("root-index") << QString("\\sqrt[3]{x}") << true;
     QTest::newRow("roman") << QString("\\mathrm{sock} + \\text{hello world} + \\sin(x)") << true;
     QTest::newRow("implication") << QString("\\forall x\\in r\\quad x[A]=y[A]\\Longrightarrow x[B]=y[B]") << true;
     QTest::newRow("sets") << QString("A\\cup B, A\\cap B, \\{x\\mid F\\models A\\to B\\}") << true;
@@ -216,6 +222,15 @@ void MathTests::renderer_data()
     QTest::newRow("overline-depth") << QString("\\overline{").repeated(30) + "x" + QString(30, '}') << false;
     QTest::newRow("nested") << QString("\\frac{1}{\\frac{a}{b}}") << true;
     QTest::newRow("unknown") << QString("\\unknown{x}") << false;
+    QTest::newRow("unknown-nested") << QString("\\frac{x}{\\unknown{y}}") << false;
+    QTest::newRow("matrix") << QString("\\begin{pmatrix}a&b\\\\c&d\\end{pmatrix}") << true;
+    QTest::newRow("matrix-unclosed") << QString("\\begin{bmatrix}a&b") << false;
+    QTest::newRow("matrix-wrong-end") << QString("\\begin{bmatrix}a&b\\end{matrix}") << false;
+    QTest::newRow("array-expansion") << QString("\\begin{array}{*{9999999}{c}}a\\end{array}") << false;
+    QTest::newRow("macro-definition") << QString("\\newcommand{\\x}{\\x}\\x") << false;
+    QTest::newRow("font-setting") << QString("\\externalFont{private.ttf}") << false;
+    QTest::newRow("global-size") << QString("\\DeclareMathSizes{10}{9}{8}{7}x") << false;
+    QTest::newRow("global-color") << QString("\\definecolor{custom}{rgb}{1,0,0}x") << false;
     QTest::newRow("input") << QString("\\input{/etc/passwd}") << false;
     QTest::newRow("write") << QString("\\immediate\\write18{touch marker}") << false;
     QTest::newRow("unclosed") << QString("\\frac{a}{b") << false;
@@ -344,7 +359,8 @@ void MathTests::scalableDelimiters()
     QVERIFY(enclosed.error.isEmpty());
     QVERIFY(enclosed.size.width() > body.size.width());
     const auto plain = MathRenderer::render("()", true, 24, Qt::black, 2);
-    QVERIFY(enclosed.size.width() - body.size.width() <= plain.size.width());
+    // TeX selects dedicated larger glyphs; their width may grow with their height.
+    QVERIFY(enclosed.size.width() - body.size.width() <= plain.size.width() * 2.5);
     // The delimiter at the left must span most of the fraction, not a normal text line.
     const int delimiterWidth = qFloor((enclosed.image.width() - body.image.width()) / 2.0);
     int top = enclosed.image.height(), bottom = -1;
@@ -424,7 +440,8 @@ void MathTests::fixedDelimiters()
     QVERIFY(plain.error.isEmpty());
     QVERIFY(fixed.error.isEmpty());
     QVERIFY(fixed.size.height() > plain.size.height() * 1.1);
-    QVERIFY(qAbs(fixed.size.width() - plain.size.width()) < 1);
+    QVERIFY(fixed.size.width() >= plain.size.width());
+    QVERIFY(fixed.size.width() < plain.size.width() * 2.5);
     const QString body = QStringLiteral("\\frac{a}{\\frac{b}{c}}");
     const auto sized = MathRenderer::render("\\bigl(" + body + "\\bigr)", true, 24, Qt::black, 2);
     const auto stretchy = MathRenderer::render("\\left(" + body + "\\right)", true, 24, Qt::black, 2);
@@ -462,6 +479,15 @@ void MathTests::overline()
         QCOMPARE(barred.descent, plain.descent);
         QVERIFY(barred.size.height() > plain.size.height());
         QVERIFY(nested.size.height() > barred.size.height());
+        int bodyLeft = plain.image.width(), bodyRight = -1;
+        for (int y = 0; y < plain.image.height(); ++y) {
+            for (int x = 0; x < plain.image.width(); ++x) {
+                if (plain.image.pixelColor(x, y).alpha() > 128) {
+                    bodyLeft = qMin(bodyLeft, x);
+                    bodyRight = qMax(bodyRight, x);
+                }
+            }
+        }
         int top = 0;
         while (top < barred.image.height()) {
             int ink = 0;
@@ -469,13 +495,125 @@ void MathTests::overline()
                 ink += barred.image.pixelColor(x, top).alpha() > 128;
             }
             if (ink) {
-                QVERIFY(ink > barred.image.width() * 0.65);
+                // Compare the bar with the expression's ink, excluding engine padding.
+                QVERIFY(ink > (bodyRight - bodyLeft + 1) * 0.75);
                 break;
             }
             ++top;
         }
         QVERIFY(top < barred.image.height());
     }
+}
+
+void MathTests::microtexDocument()
+{
+    const auto source = QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-microtex.md"));
+    const auto formulas = MarkdownMath::parse(source);
+    QCOMPARE(formulas.size(), 8);
+    for (const auto& formula : formulas) {
+        const auto result = MathRenderer::render(formula.tex, true, 18, Qt::black, 1.5);
+        QVERIFY2(result.error.isEmpty(), qPrintable(formula.tex + ": " + result.error));
+        QVERIFY(result.size.width() > 0 && result.size.height() > 0);
+        QVERIFY(result.descent >= 0 && result.descent < result.size.height());
+    }
+    for (bool dark : {false, true}) {
+        PreviewRequest request;
+        request.source = source;
+        request.width = 800;
+        request.font = QApplication::font();
+        request.dark = dark;
+        request.pixelRatio = 1.5;
+        auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(mathImages(document.get()), 8);
+        QVERIFY(!document->toPlainText().contains(QStringLiteral("Формула:")));
+        const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+        if (!output.isEmpty()) {
+            QVERIFY(QDir().mkpath(output));
+            QImage image(1200, 1600, QImage::Format_RGB32);
+            image.fill(dark ? QColor("#1f2937") : Qt::white);
+            QPainter painter(&image);
+            painter.scale(1.5, 1.5);
+            document->drawContents(&painter, QRectF(0, 0, 800, 1066));
+            painter.end();
+            QVERIFY(image.save(output + (dark ? "/microtex-dark.png" : "/microtex-light.png")));
+        }
+    }
+}
+
+void MathTests::microtexPreparation()
+{
+    QTemporaryDir directory;
+    const auto source = QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-microtex.md"));
+    ExportPreparation worker(source, directory.path(), false, {}, {});
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(finished.wait(15000));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QCOMPARE(worker.result.mathManifest.count('\n'), 8);
+    QCOMPARE(QDir(directory.path()).entryList({"math-*.png"}, QDir::Files).size(), 8);
+    QVERIFY(!worker.result.markdown.contains("$$"));
+}
+
+void MathTests::concurrentRendering()
+{
+    const QString source = QStringLiteral("\\frac{\\text{Цена}+x_i}{\\sqrt[3]{y}}=\\alpha");
+    const auto render = [source] {
+        QList<MathResult> results;
+        for (int i = 0; i < 12; ++i) {
+            results.append(MathRenderer::render(source, true, 18, Qt::black, 1.5));
+        }
+        return results;
+    };
+    auto preview = std::async(std::launch::async, render);
+    auto exporting = std::async(std::launch::async, render);
+    const auto first = preview.get();
+    const auto second = exporting.get();
+    QVERIFY(!first.isEmpty());
+    for (const auto& results : {first, second}) {
+        for (const auto& result : results) {
+            QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
+            QCOMPARE(result.image, first.first().image);
+        }
+    }
+}
+
+void MathTests::portableResources()
+{
+    QTemporaryDir directory;
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("CLM_DEVEL", directory.filePath("missing-fonts"));
+    environment.remove("MDGUI_UI_ARTIFACT_DIR");
+    process.setProcessEnvironment(environment);
+    process.setWorkingDirectory(directory.path());
+    // Exercise initialization from two workers in a fresh process with no disk resources.
+    process.start(QCoreApplication::applicationFilePath(), {"concurrentRendering", "microtexDocument"});
+    QVERIFY(process.waitForFinished(30000));
+    QCOMPARE(process.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(process.exitCode() == 0, process.readAllStandardOutput().constData());
+}
+
+void MathTests::cancellationAndLimits()
+{
+    auto result = MathRenderer::render("x", true, 18, Qt::black, 1, 800, [] { return true; });
+    QVERIFY(result.error.contains(QStringLiteral("отменено")));
+    int polls = 0;
+    result = MathRenderer::render(QStringLiteral("x+").repeated(1000), true, 18, Qt::black,
+                                  1, 800, [&polls] { return ++polls >= 3; });
+    QVERIFY2(result.error.contains(QStringLiteral("отменено")), qPrintable(result.error));
+    QVERIFY(result.image.isNull());
+    const auto reference = MathRenderer::render("x^2", true, 18, Qt::black);
+    result = MathRenderer::render(QStringLiteral("\\sqrt ").repeated(200) + "x", true, 18, Qt::black);
+    QVERIFY(!result.error.isEmpty());
+    QVERIFY(result.image.isNull());
+    result = MathRenderer::render(QStringLiteral("\\newcommand{\\leak}{x}\\leak"), true, 18, Qt::black);
+    QVERIFY(!result.error.isEmpty());
+    QVERIFY(!MathRenderer::render("\\leak", true, 18, Qt::black).error.isEmpty());
+    result = MathRenderer::render("x^2", true, 18, Qt::black);
+    QVERIFY(result.error.isEmpty());
+    QCOMPARE(result.image, reference.image);
 }
 
 void MathTests::preview_data()

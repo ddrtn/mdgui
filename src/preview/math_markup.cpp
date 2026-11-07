@@ -50,7 +50,7 @@ bool MathMarkup::decorate(QTextDocument& document, const PreviewRequest& request
         } else {
             rendered = MathRenderer::render(expression.tex, expression.display, qMax(qreal(5), fontPixels),
                 QColor(request.dark ? "#f1f5f9" : "#17202a"), qBound(qreal(1), request.pixelRatio, qreal(4)),
-                qMax(1, request.width - 48));
+                qMax(1, request.width - 48), cancelled);
         }
         const qint64 pixels = qint64(rendered.image.width()) * rendered.image.height();
         if (pixels > remainingPixels) { rendered.error = QStringLiteral("Формула: лимит памяти превью."); }
