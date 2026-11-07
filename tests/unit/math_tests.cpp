@@ -48,6 +48,12 @@ QString dependenciesSource()
     return QString::fromUtf8(read(sample.isEmpty()
         ? QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-dependencies.md" : sample));
 }
+QString relationalSource()
+{
+    const QString sample = qEnvironmentVariable("MDGUI_RELATIONAL_SAMPLE");
+    return QString::fromUtf8(read(sample.isEmpty()
+        ? QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-relational.md" : sample));
+}
 int mathImages(QTextDocument* document)
 {
     int count = 0;
@@ -115,6 +121,9 @@ private slots:
     void dependenciesDocument();
     void dependenciesPreparation();
     void scalableDelimiters();
+    void relationalDocument();
+    void fixedDelimiters();
+    void overline();
     void preview_data();
     void preview();
     void errors();
@@ -188,6 +197,23 @@ void MathTests::renderer_data()
     QTest::newRow("missing-delimiter") << QString("\\left(x\\right") << false;
     QTest::newRow("unknown-delimiter") << QString("\\left\\unknown x\\right)") << false;
     QTest::newRow("empty-delimiters") << QString("\\left(\\right)") << true;
+    QTest::newRow("fixed-delimiters") << QString("\\bigl(\\frac{x}{y}\\bigr)") << true;
+    QTest::newRow("fixed-angles-braces") << QString("\\bigl\\langle x\\bigr\\rangle + \\bigl\\{y\\bigr\\}") << true;
+    QTest::newRow("fixed-single") << QString("\\bigl|_0^1 + \\bigr]") << true;
+    QTest::newRow("fixed-invisible") << QString("\\bigl. x \\bigr|") << true;
+    QTest::newRow("fixed-missing") << QString("\\bigl") << false;
+    QTest::newRow("fixed-unknown") << QString("\\bigr\\unknown") << false;
+    QTest::newRow("fixed-invalid") << QString("\\bigl x") << false;
+    QTest::newRow("logic") << QString("p\\lor q\\land\\neg r\\Longleftrightarrow s") << true;
+    QTest::newRow("escaped-whitespace") << QString("p\\\n\\land\\\r\n q\\\t\\lor r") << true;
+    QTest::newRow("concatenation-empty") << QString("u\\oplus v\\notin\\varnothing") << true;
+    QTest::newRow("tuple") << QString("\\langle x,y\\rangle") << true;
+    QTest::newRow("overline-single") << QString("\\overline q") << true;
+    QTest::newRow("overline-group") << QString("\\overline{x_1+x_2}^2") << true;
+    QTest::newRow("overline-nested") << QString("\\overline{\\overline{\\frac{a}{b}}}") << true;
+    QTest::newRow("overline-missing") << QString("\\overline") << false;
+    QTest::newRow("overline-unclosed") << QString("\\overline{x") << false;
+    QTest::newRow("overline-depth") << QString("\\overline{").repeated(30) + "x" + QString(30, '}') << false;
     QTest::newRow("nested") << QString("\\frac{1}{\\frac{a}{b}}") << true;
     QTest::newRow("unknown") << QString("\\unknown{x}") << false;
     QTest::newRow("input") << QString("\\input{/etc/passwd}") << false;
@@ -342,6 +368,116 @@ void MathTests::scalableDelimiters()
     }
 }
 
+void MathTests::relationalDocument()
+{
+    const QString source = relationalSource();
+    QVERIFY(!source.isEmpty());
+    const int expected = qEnvironmentVariableIsEmpty("MDGUI_RELATIONAL_SAMPLE") ? 12 : 44;
+    const auto expressions = MarkdownMath::parse(source);
+    QCOMPARE(expressions.size(), expected);
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty()) { QVERIFY(QDir().mkpath(output)); }
+    int index = 0;
+    for (const auto& expression : expressions) {
+        ++index;
+        QVERIFY(expression.closed);
+        QVERIFY(expression.display);
+        for (bool exporting : {false, true}) {
+            const auto result = MathRenderer::render(expression.tex, true,
+                exporting ? 16 : 18, Qt::black, exporting ? 300.0 / 96 : 1.5,
+                exporting ? 160.0 / 25.4 * 96 : 752);
+            QVERIFY2(result.error.isEmpty(), qPrintable(QString::number(index) + ": " + result.error));
+            if (!output.isEmpty()) {
+                QVERIFY(result.image.save(output + QStringLiteral("/relational-%1-%2.png")
+                    .arg(index).arg(exporting ? "export" : "preview")));
+            }
+        }
+    }
+    for (bool dark : {false, true}) {
+        PreviewRequest request;
+        request.source = source;
+        request.width = 800;
+        request.font = QApplication::font();
+        request.dark = dark;
+        request.pixelRatio = 1.5;
+        auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(mathImages(document.get()), expected);
+        QVERIFY(!document->toPlainText().contains("MDGUIMATH"));
+        QVERIFY(!document->toPlainText().contains(QStringLiteral("Формула:")));
+        if (!output.isEmpty()) {
+            QImage image(1200, 1800, QImage::Format_RGB32);
+            image.fill(dark ? QColor("#1f2937") : Qt::white);
+            QPainter painter(&image);
+            painter.scale(1.5, 1.5);
+            document->drawContents(&painter, QRectF(0, 0, 800, 1200));
+            painter.end();
+            QVERIFY(image.save(output + (dark ? "/relational-dark.png" : "/relational-light.png")));
+        }
+    }
+}
+
+void MathTests::fixedDelimiters()
+{
+    const auto plain = MathRenderer::render("()", true, 24, Qt::black, 2);
+    const auto fixed = MathRenderer::render("\\bigl(\\bigr)", true, 24, Qt::black, 2);
+    QVERIFY(plain.error.isEmpty());
+    QVERIFY(fixed.error.isEmpty());
+    QVERIFY(fixed.size.height() > plain.size.height() * 1.1);
+    QVERIFY(qAbs(fixed.size.width() - plain.size.width()) < 1);
+    const QString body = QStringLiteral("\\frac{a}{\\frac{b}{c}}");
+    const auto sized = MathRenderer::render("\\bigl(" + body + "\\bigr)", true, 24, Qt::black, 2);
+    const auto stretchy = MathRenderer::render("\\left(" + body + "\\right)", true, 24, Qt::black, 2);
+    QVERIFY(sized.error.isEmpty());
+    QVERIFY(stretchy.error.isEmpty());
+    // A fixed delimiter remains smaller than a nested fraction's automatic delimiter.
+    const int width = qFloor((fixed.image.width() - 8) / 2.0);
+    const auto inkHeight = [width](const QImage& image) {
+        int top = image.height(), bottom = -1;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < width; ++x) {
+                if (image.pixelColor(x, y).alpha() > 128) {
+                    top = qMin(top, y);
+                    bottom = qMax(bottom, y);
+                }
+            }
+        }
+        return bottom - top;
+    };
+    QVERIFY(qAbs(inkHeight(sized.image) - inkHeight(fixed.image)) <= 2);
+    QVERIFY(inkHeight(stretchy.image) > inkHeight(sized.image) * 1.25);
+}
+
+void MathTests::overline()
+{
+    for (const QString& body : {QStringLiteral("q"), QStringLiteral("\\frac{a+b}{c}")}) {
+        const auto plain = MathRenderer::render(body, true, 24, Qt::black, 2);
+        const auto barred = MathRenderer::render("\\overline{" + body + "}", true, 24, Qt::black, 2);
+        const auto nested = MathRenderer::render("\\overline{\\overline{" + body + "}}",
+                                                 true, 24, Qt::black, 2);
+        QVERIFY(plain.error.isEmpty());
+        QVERIFY(barred.error.isEmpty());
+        QVERIFY(nested.error.isEmpty());
+        QCOMPARE(barred.size.width(), plain.size.width());
+        QCOMPARE(barred.descent, plain.descent);
+        QVERIFY(barred.size.height() > plain.size.height());
+        QVERIFY(nested.size.height() > barred.size.height());
+        int top = 0;
+        while (top < barred.image.height()) {
+            int ink = 0;
+            for (int x = 0; x < barred.image.width(); ++x) {
+                ink += barred.image.pixelColor(x, top).alpha() > 128;
+            }
+            if (ink) {
+                QVERIFY(ink > barred.image.width() * 0.65);
+                break;
+            }
+            ++top;
+        }
+        QVERIFY(top < barred.image.height());
+    }
+}
+
 void MathTests::preview_data()
 {
     QTest::addColumn<bool>("dark");
@@ -460,10 +596,14 @@ void MathTests::realExports_data()
 {
     QTest::addColumn<QString>("suffix");
     QTest::addColumn<bool>("dependencies");
-    for (bool dependencies : {false, true}) {
+    QTest::addColumn<bool>("relational");
+    for (int sample = 0; sample < 3; ++sample) {
+        const bool dependencies = sample == 1;
+        const bool relational = sample == 2;
         for (const char* suffix : {"html", "odt", "epub", "fb2", "pdf"}) {
-            const QByteArray name = (dependencies ? QByteArray("dependencies-") : QByteArray()) + suffix;
-            QTest::newRow(name.constData()) << QString::fromLatin1(suffix) << dependencies;
+            const QByteArray name = (dependencies ? QByteArray("dependencies-")
+                : relational ? QByteArray("relational-") : QByteArray()) + suffix;
+            QTest::newRow(name.constData()) << QString::fromLatin1(suffix) << dependencies << relational;
         }
     }
 }
@@ -472,6 +612,7 @@ void MathTests::realExports()
 {
     QFETCH(QString, suffix);
     QFETCH(bool, dependencies);
+    QFETCH(bool, relational);
     const QString pandoc = QStandardPaths::findExecutable("pandoc");
     const QString engine = QStandardPaths::findExecutable("xelatex");
     if (pandoc.isEmpty() || (suffix == "pdf" && (engine.isEmpty()
@@ -483,10 +624,11 @@ void MathTests::realExports()
     ExportService service(nullptr, pandoc, engine);
     QSignalSpy finished(&service, &ExportService::finished);
     const QString sample = qEnvironmentVariable("MDGUI_MATH_SAMPLE");
-    const QString source = dependencies ? dependenciesSource()
+    const QString source = relational ? relationalSource() : dependencies ? dependenciesSource()
         : sample.isEmpty() ? fixture() : QString::fromUtf8(read(sample));
     const auto expectedImages = MarkdownMath::parse(source).size();
-    QCOMPARE(expectedImages, 19);
+    QCOMPARE(expectedImages, relational
+        ? (qEnvironmentVariableIsEmpty("MDGUI_RELATIONAL_SAMPLE") ? 12 : 44) : 19);
     int diagrams = 0;
     for (const auto& block : MarkdownFences::parse(source)) {
         if (block.language.compare("mermaid", Qt::CaseInsensitive) == 0) { ++diagrams; }
@@ -496,14 +638,15 @@ void MathTests::realExports()
     const auto format = suffix == "html" ? Format::Html : suffix == "odt" ? Format::Odt
         : suffix == "epub" ? Format::Epub : suffix == "fb2" ? Format::Fb2 : Format::Pdf;
     QVERIFY2(service.start(source, {}, path, format, {}, &error), qPrintable(error));
-    QVERIFY(finished.wait(dependencies ? 120000 : 60000));
+    QVERIFY(finished.wait(dependencies || relational ? 120000 : 60000));
     QVERIFY2(finished.first().first().toBool(), qPrintable(finished.first().at(1).toString()));
     const auto bytes = read(path);
     QVERIFY(!bytes.isEmpty());
     const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
     if (!output.isEmpty()) {
         QVERIFY(QDir().mkpath(output));
-        const QString copy = output + (dependencies ? "/dependencies-export." : "/math-export.") + suffix;
+        const QString copy = output + (relational ? "/relational-export."
+            : dependencies ? "/dependencies-export." : "/math-export.") + suffix;
         if (!QFile::exists(copy)) { QVERIFY(QFile::copy(path, copy)); }
     }
     QList<QByteArray> images;

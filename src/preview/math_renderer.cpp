@@ -146,11 +146,11 @@ private:
     {
         while (m_position < m_source.size() && m_source.at(m_position).isSpace()) { ++m_position; }
     }
-    QString readDelimiter()
+    QString readDelimiter(const QString& command)
     {
         skipSpaces();
         if (m_position == m_source.size()) {
-            error = QStringLiteral("не хватает разделителя после \\left/\\right"); return {};
+            error = QStringLiteral("не хватает разделителя после \\%1").arg(command); return {};
         }
         const QChar character = m_source.at(m_position++);
         if (QStringLiteral("()[]|.").contains(character)) {
@@ -170,7 +170,7 @@ private:
                 if (delimiters.contains(name)) { return delimiters.value(name); }
             }
         }
-        error = QStringLiteral("неподдерживаемый разделитель после \\left/\\right");
+        error = QStringLiteral("неподдерживаемый разделитель после \\%1").arg(command);
         return {};
     }
     Box atom(qreal size, int style, int depth)
@@ -200,7 +200,7 @@ private:
         while (m_position < m_source.size() && m_source.at(m_position).isLetter()) { ++m_position; }
         if (begin == m_position) {
             const QChar symbol = m_source.at(m_position++);
-            if (QStringLiteral(",;:! ").contains(symbol)) {
+            if (symbol.isSpace() || QStringLiteral(",;:!").contains(symbol)) {
                 Box space; space.width = size * (symbol == QLatin1Char('!') ? 0 : 0.22); return space;
             }
             if (QStringLiteral("{}|_$%#").contains(symbol)) { return glyph(QString(symbol), size); }
@@ -236,6 +236,14 @@ private:
             result.marks.append({{}, {}, {}, QLineF(radical.width - 2, top, result.width, top)});
             return result;
         }
+        if (name == QStringLiteral("overline")) {
+            auto result = atom(size, style, depth + 1);
+            if (!error.isEmpty()) { return {}; }
+            const qreal top = -result.ascent - size * 0.1;
+            result.marks.append({{}, {}, {}, QLineF(0, top, result.width, top)});
+            result.ascent = -top + qMax(qreal(0.7), size / 20);
+            return result;
+        }
         if (name == QStringLiteral("mathrm") || name == QStringLiteral("text")
             || name == QStringLiteral("operatorname") || name == QStringLiteral("mathbf")
             || name == QStringLiteral("mathit")) {
@@ -243,12 +251,12 @@ private:
                 : name == QStringLiteral("mathit") ? 3 : 1, depth + 1);
         }
         if (name == QStringLiteral("left")) {
-            const auto leftText = readDelimiter();
+            const auto leftText = readDelimiter(name);
             if (!error.isEmpty()) { return {}; }
             const auto body = parse(size, style, depth + 1, false, true);
             if (!error.isEmpty()) { return {}; }
             m_position += 6; // The matching \\right is left for its enclosing \\left.
-            const auto rightText = readDelimiter();
+            const auto rightText = readDelimiter(QStringLiteral("right"));
             if (!error.isEmpty()) { return {}; }
             const auto left = delimiter(leftText, size, body);
             const auto right = delimiter(rightText, size, body);
@@ -258,6 +266,15 @@ private:
             append(result, right, left.width + body.width);
             result.width = left.width + body.width + right.width;
             return result;
+        }
+        if (name == QStringLiteral("bigl") || name == QStringLiteral("bigr")) {
+            const auto text = readDelimiter(name);
+            if (!error.isEmpty()) { return {}; }
+            // Fixed-size delimiters do not depend on the enclosed expression.
+            auto extent = glyph(QStringLiteral("("), size);
+            extent.ascent *= 1.2;
+            extent.descent *= 1.2;
+            return delimiter(text, size, extent);
         }
         if (name == QStringLiteral("quad") || name == QStringLiteral("qquad")) {
             Box space; space.width = size * (name == QStringLiteral("quad") ? 1 : 2); return space;
@@ -276,7 +293,9 @@ private:
             {"neq", "≠"}, {"ne", "≠"}, {"equiv", "≡"}, {"to", "→"}, {"rightarrow", "→"},
             {"leftarrow", "←"}, {"Rightarrow", "⇒"}, {"in", "∈"}, {"notin", "∉"},
             {"Longrightarrow", "⟹"}, {"cup", "∪"}, {"cap", "∩"}, {"mid", "∣"},
-            {"models", "⊨"}, {"bowtie", "⋈"},
+            {"models", "⊨"}, {"bowtie", "⋈"}, {"lor", "∨"}, {"land", "∧"}, {"neg", "¬"},
+            {"Longleftrightarrow", "⟺"}, {"oplus", "⊕"}, {"varnothing", "∅"},
+            {"langle", "⟨"}, {"rangle", "⟩"},
             {"partial", "∂"}, {"nabla", "∇"}, {"forall", "∀"}, {"exists", "∃"}, {"ell", "ℓ"},
             {"ldots", "…"}, {"dots", "…"}, {"cdots", "⋯"}, {"vert", "|"}, {"Vert", "‖"}};
         if (symbols.contains(name)) {
@@ -285,7 +304,8 @@ private:
             auto result = glyph(symbols.value(name), size * (large ? (m_display ? 1.6 : 1.2) : 1));
             result.limits = large && name != QStringLiteral("int");
             static const QStringList spaced = {"Longrightarrow", "Rightarrow", "to", "rightarrow",
-                "leftarrow", "in", "notin", "mid", "models", "bowtie", "cup", "cap"};
+                "leftarrow", "in", "notin", "mid", "models", "bowtie", "cup", "cap",
+                "lor", "land", "Longleftrightarrow", "oplus"};
             if (spaced.contains(name)) {
                 Box separated;
                 append(separated, result, size * 0.17);
