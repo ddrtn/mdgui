@@ -16,6 +16,7 @@ struct Mark {
     QFont font;
     QPointF position;
     QLineF line;
+    qreal verticalScale = 1;
 };
 struct Box {
     qreal width = 0;
@@ -50,17 +51,40 @@ Box glyph(const QString& text, qreal pixels, bool italic = false, bool bold = fa
     return result;
 }
 
+Box delimiter(const QString& text, qreal size, const Box& body)
+{
+    if (text.isEmpty()) { return {}; }
+    auto result = glyph(text, size);
+    const qreal height = body.ascent + body.descent;
+    if (height <= result.ascent + result.descent + 1) { return result; }
+    const auto ink = QFontMetricsF(result.marks.first().font).tightBoundingRect(text);
+    const qreal scale = height / qMax(qreal(1), ink.height());
+    result.marks.first().verticalScale = scale;
+    result.ascent = qMax(qreal(0), -ink.top() * scale);
+    result.descent = qMax(qreal(0), ink.bottom() * scale);
+    Box centered;
+    centered.width = result.width;
+    append(centered, result, 0, (body.descent - body.ascent) / 2 - ink.center().y() * scale);
+    return centered;
+}
+
 class Parser {
 public:
     Parser(const QString& source, bool display) : m_source(source), m_display(display) {}
     QString error;
-    Box parse(qreal size, int style = 0, int depth = 0, bool group = false)
+    Box parse(qreal size, int style = 0, int depth = 0, bool group = false, bool delimited = false)
     {
         Box result;
         if (depth > 24) { error = QStringLiteral("слишком глубокая вложенность (24)"); return result; }
         while (m_position < m_source.size() && error.isEmpty()) {
+            if (m_source.mid(m_position, 6) == QStringLiteral("\\right")
+                && (m_position + 6 == m_source.size() || !m_source.at(m_position + 6).isLetter())) {
+                if (!delimited) { error = QStringLiteral("команда \\right без \\left"); }
+                return result;
+            }
             if (m_source.at(m_position) == QLatin1Char('}')) {
-                if (!group) { error = QStringLiteral("лишняя закрывающая скобка }"); }
+                if (delimited) { error = QStringLiteral("не закрыта команда \\left"); }
+                else if (!group) { error = QStringLiteral("лишняя закрывающая скобка }"); }
                 else { ++m_position; }
                 return result;
             }
@@ -113,6 +137,7 @@ public:
             }
         }
         if (group && error.isEmpty()) { error = QStringLiteral("не закрыта скобка {"); }
+        if (delimited && error.isEmpty()) { error = QStringLiteral("не закрыта команда \\left"); }
         return result;
     }
 
@@ -120,6 +145,33 @@ private:
     void skipSpaces()
     {
         while (m_position < m_source.size() && m_source.at(m_position).isSpace()) { ++m_position; }
+    }
+    QString readDelimiter()
+    {
+        skipSpaces();
+        if (m_position == m_source.size()) {
+            error = QStringLiteral("не хватает разделителя после \\left/\\right"); return {};
+        }
+        const QChar character = m_source.at(m_position++);
+        if (QStringLiteral("()[]|.").contains(character)) {
+            return character == QLatin1Char('.') ? QString() : QString(character);
+        }
+        if (character == QLatin1Char('\\') && m_position < m_source.size()) {
+            const qsizetype begin = m_position;
+            while (m_position < m_source.size() && m_source.at(m_position).isLetter()) { ++m_position; }
+            if (begin == m_position) {
+                const QChar symbol = m_source.at(m_position++);
+                if (QStringLiteral("{}|").contains(symbol)) { return QString(symbol); }
+            } else {
+                static const QHash<QString, QString> delimiters = {
+                    {"langle", "⟨"}, {"rangle", "⟩"}, {"lbrace", "{"}, {"rbrace", "}"},
+                    {"vert", "|"}, {"Vert", "‖"}};
+                const QString name = m_source.mid(begin, m_position - begin);
+                if (delimiters.contains(name)) { return delimiters.value(name); }
+            }
+        }
+        error = QStringLiteral("неподдерживаемый разделитель после \\left/\\right");
+        return {};
     }
     Box atom(qreal size, int style, int depth)
     {
@@ -190,8 +242,22 @@ private:
             return atom(size, name == QStringLiteral("mathbf") ? 2
                 : name == QStringLiteral("mathit") ? 3 : 1, depth + 1);
         }
-        if (name == QStringLiteral("left") || name == QStringLiteral("right")) {
-            return atom(size, style, depth + 1);
+        if (name == QStringLiteral("left")) {
+            const auto leftText = readDelimiter();
+            if (!error.isEmpty()) { return {}; }
+            const auto body = parse(size, style, depth + 1, false, true);
+            if (!error.isEmpty()) { return {}; }
+            m_position += 6; // The matching \\right is left for its enclosing \\left.
+            const auto rightText = readDelimiter();
+            if (!error.isEmpty()) { return {}; }
+            const auto left = delimiter(leftText, size, body);
+            const auto right = delimiter(rightText, size, body);
+            Box result;
+            append(result, left, 0);
+            append(result, body, left.width);
+            append(result, right, left.width + body.width);
+            result.width = left.width + body.width + right.width;
+            return result;
         }
         if (name == QStringLiteral("quad") || name == QStringLiteral("qquad")) {
             Box space; space.width = size * (name == QStringLiteral("quad") ? 1 : 2); return space;
@@ -204,18 +270,28 @@ private:
             {"phi", "ϕ"}, {"varphi", "φ"}, {"chi", "χ"}, {"psi", "ψ"}, {"omega", "ω"},
             {"Gamma", "Γ"}, {"Delta", "Δ"}, {"Theta", "Θ"}, {"Lambda", "Λ"}, {"Xi", "Ξ"},
             {"Pi", "Π"}, {"Sigma", "Σ"}, {"Phi", "Φ"}, {"Psi", "Ψ"}, {"Omega", "Ω"},
-            {"sum", "∑"}, {"prod", "∏"}, {"int", "∫"}, {"infty", "∞"}, {"hbar", "ℏ"},
+            {"sum", "∑"}, {"prod", "∏"}, {"int", "∫"}, {"bigcup", "⋃"}, {"infty", "∞"}, {"hbar", "ℏ"},
             {"cdot", "·"}, {"times", "×"}, {"div", "÷"}, {"pm", "±"}, {"mp", "∓"},
             {"approx", "≈"}, {"geq", "≥"}, {"ge", "≥"}, {"leq", "≤"}, {"le", "≤"},
             {"neq", "≠"}, {"ne", "≠"}, {"equiv", "≡"}, {"to", "→"}, {"rightarrow", "→"},
             {"leftarrow", "←"}, {"Rightarrow", "⇒"}, {"in", "∈"}, {"notin", "∉"},
+            {"Longrightarrow", "⟹"}, {"cup", "∪"}, {"cap", "∩"}, {"mid", "∣"},
+            {"models", "⊨"}, {"bowtie", "⋈"},
             {"partial", "∂"}, {"nabla", "∇"}, {"forall", "∀"}, {"exists", "∃"}, {"ell", "ℓ"},
             {"ldots", "…"}, {"dots", "…"}, {"cdots", "⋯"}, {"vert", "|"}, {"Vert", "‖"}};
         if (symbols.contains(name)) {
             const bool large = name == QStringLiteral("sum") || name == QStringLiteral("prod")
-                || name == QStringLiteral("int");
+                || name == QStringLiteral("int") || name == QStringLiteral("bigcup");
             auto result = glyph(symbols.value(name), size * (large ? (m_display ? 1.6 : 1.2) : 1));
             result.limits = large && name != QStringLiteral("int");
+            static const QStringList spaced = {"Longrightarrow", "Rightarrow", "to", "rightarrow",
+                "leftarrow", "in", "notin", "mid", "models", "bowtie", "cup", "cap"};
+            if (spaced.contains(name)) {
+                Box separated;
+                append(separated, result, size * 0.17);
+                separated.width = result.width + size * 0.34;
+                return separated;
+            }
             return result;
         }
         static const QStringList functions = {"sin", "cos", "tan", "log", "ln", "exp", "min", "max", "lim", "det"};
@@ -260,7 +336,18 @@ MathResult MathRenderer::render(const QString& tex, bool display, qreal fontPixe
     painter.setPen(QPen(color, qMax(qreal(0.7), fontPixels / 20)));
     for (const auto& mark : box.marks) {
         if (mark.text.isEmpty()) { painter.drawLine(mark.line); }
-        else { painter.setFont(mark.font); painter.drawText(mark.position, mark.text); }
+        else {
+            painter.setFont(mark.font);
+            if (mark.verticalScale == 1) {
+                painter.drawText(mark.position, mark.text);
+            } else {
+                painter.save();
+                painter.translate(mark.position);
+                painter.scale(1, mark.verticalScale);
+                painter.drawText(QPointF(), mark.text);
+                painter.restore();
+            }
+        }
     }
     painter.end();
     return {image, size, {}, (box.descent + 2) * scale};

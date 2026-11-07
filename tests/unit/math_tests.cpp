@@ -1,6 +1,7 @@
 #include "app/main_window.h"
 #include "document/document_session.h"
 #include "document/markdown_math.h"
+#include "document/markdown_fences.h"
 #include "editor/markdown_editor.h"
 #include "editor/markdown_highlighter.h"
 #include "export/export_preparation.h"
@@ -11,12 +12,14 @@
 #include "preview/preview_worker.h"
 
 #include <QApplication>
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QPainter>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSettings>
+#include <QSet>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -26,6 +29,7 @@
 #include <QTextFragment>
 #include <QTextLayout>
 #include <QXmlStreamReader>
+#include <QtMath>
 #include <zip.h>
 
 namespace {
@@ -37,6 +41,12 @@ QByteArray read(const QString& path)
 QString fixture()
 {
     return QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-socks.md"));
+}
+QString dependenciesSource()
+{
+    const QString sample = qEnvironmentVariable("MDGUI_NORMALIZATION_SAMPLE");
+    return QString::fromUtf8(read(sample.isEmpty()
+        ? QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-dependencies.md" : sample));
 }
 int mathImages(QTextDocument* document)
 {
@@ -67,6 +77,31 @@ QByteArray entry(const QString& path, const char* name)
     zip_close(archive);
     return result;
 }
+QList<QByteArray> zipPngs(const QString& path)
+{
+    int error = 0;
+    zip_t* archive = zip_open(QFile::encodeName(path).constData(), ZIP_RDONLY, &error);
+    if (!archive) { return {}; }
+    QList<QByteArray> names;
+    const auto count = zip_get_num_entries(archive, 0);
+    for (zip_int64_t i = 0; i < count; ++i) {
+        const QByteArray name(zip_get_name(archive, static_cast<zip_uint64_t>(i), 0));
+        if (name.endsWith(".png")) { names.append(name); }
+    }
+    zip_close(archive);
+    QList<QByteArray> images;
+    for (const auto& name : names) { images.append(entry(path, name.constData())); }
+    return images;
+}
+QByteArray imageKey(const QImage& image)
+{
+    if (image.isNull()) { return {}; }
+    const auto rgb = image.convertToFormat(QImage::Format_RGB32);
+    const auto pixels = QByteArray::fromRawData(reinterpret_cast<const char*>(rgb.constBits()),
+                                               rgb.sizeInBytes());
+    return QByteArray::number(rgb.width()) + 'x' + QByteArray::number(rgb.height()) + ':'
+        + QCryptographicHash::hash(pixels, QCryptographicHash::Sha256);
+}
 } // namespace
 
 class MathTests : public QObject {
@@ -77,6 +112,9 @@ private slots:
     void renderer_data();
     void renderer();
     void sampleDocument();
+    void dependenciesDocument();
+    void dependenciesPreparation();
+    void scalableDelimiters();
     void preview_data();
     void preview();
     void errors();
@@ -136,6 +174,20 @@ void MathTests::renderer_data()
     QTest::newRow("root") << QString("\\sqrt{x^2 + y^2}") << true;
     QTest::newRow("root-index") << QString("\\sqrt[3]{x}") << false;
     QTest::newRow("roman") << QString("\\mathrm{sock} + \\text{hello world} + \\sin(x)") << true;
+    QTest::newRow("implication") << QString("\\forall x\\in r\\quad x[A]=y[A]\\Longrightarrow x[B]=y[B]") << true;
+    QTest::newRow("sets") << QString("A\\cup B, A\\cap B, \\{x\\mid F\\models A\\to B\\}") << true;
+    QTest::newRow("join") << QString("\\pi_{V_1}(r)\\bowtie\\pi_{V_2}(r)") << true;
+    QTest::newRow("big-union") << QString("\\left(\\bigcup_i F_i\\right)^+=F^+") << true;
+    QTest::newRow("nested-delimiters") << QString("\\left[\\frac{a}{\\left(b+c\\right)}\\right]") << true;
+    QTest::newRow("brace-delimiters") << QString("\\left\\{\\frac{a}{b}\\right\\}") << true;
+    QTest::newRow("invisible-delimiter") << QString("\\left.\\frac{a}{b}\\right|_0^1") << true;
+    QTest::newRow("angle-delimiters") << QString("\\left\\langle\\bigcup_i A_i\\right\\rangle") << true;
+    QTest::newRow("unclosed-left") << QString("\\left(x") << false;
+    QTest::newRow("unclosed-left-group") << QString("{\\left(x}") << false;
+    QTest::newRow("unmatched-right") << QString("x\\right)") << false;
+    QTest::newRow("missing-delimiter") << QString("\\left(x\\right") << false;
+    QTest::newRow("unknown-delimiter") << QString("\\left\\unknown x\\right)") << false;
+    QTest::newRow("empty-delimiters") << QString("\\left(\\right)") << true;
     QTest::newRow("nested") << QString("\\frac{1}{\\frac{a}{b}}") << true;
     QTest::newRow("unknown") << QString("\\unknown{x}") << false;
     QTest::newRow("input") << QString("\\input{/etc/passwd}") << false;
@@ -192,6 +244,102 @@ void MathTests::sampleDocument()
     QVERIFY(document);
     QCOMPARE(mathImages(document.get()), 19);
     QVERIFY(!document->toPlainText().contains("MDGUIMATH"));
+}
+
+void MathTests::dependenciesDocument()
+{
+    const QString source = dependenciesSource();
+    QVERIFY(!source.isEmpty());
+    const auto expressions = MarkdownMath::parse(source);
+    QCOMPARE(expressions.size(), 19);
+    QStringList failures;
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty()) { QVERIFY(QDir().mkpath(output)); }
+    int index = 0;
+    for (const auto& expression : expressions) {
+        ++index;
+        QVERIFY(expression.closed);
+        QVERIFY(expression.display);
+        for (bool exporting : {false, true}) {
+            const auto result = MathRenderer::render(expression.tex, true,
+                exporting ? 16 : 18, Qt::black, exporting ? 300.0 / 96 : 1.5,
+                exporting ? 642 : 752);
+            if (!result.error.isEmpty()) {
+                failures.append(QStringLiteral("%1 (%2): %3")
+                    .arg(index).arg(exporting ? "export" : "preview", result.error));
+            } else if (!output.isEmpty()) {
+                QVERIFY(result.image.save(output + QStringLiteral("/dependency-%1-%2.png")
+                    .arg(index).arg(exporting ? "export" : "preview")));
+            }
+        }
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(failures.join(QLatin1Char('\n'))));
+    for (bool dark : {false, true}) {
+        PreviewRequest request;
+        request.source = source;
+        request.width = 800;
+        request.font = QApplication::font();
+        request.dark = dark;
+        request.pixelRatio = 1.5;
+        auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(mathImages(document.get()), 19);
+        QVERIFY(!document->toPlainText().contains("MDGUIMATH"));
+        QVERIFY(!document->toPlainText().contains(QStringLiteral("Формула:")));
+    }
+}
+
+void MathTests::dependenciesPreparation()
+{
+    QTemporaryDir directory;
+    ExportPreparation worker(dependenciesSource(), directory.path(), false,
+                             QStringLiteral(MDGUI_FAKE_MERMAID), {});
+    QSignalSpy finished(&worker, &QThread::finished);
+    worker.start();
+    QVERIFY(finished.wait(15000));
+    worker.wait();
+    QVERIFY2(worker.result.error.isEmpty(), qPrintable(worker.result.error));
+    QCOMPARE(worker.result.mathManifest.count('\n'), 19);
+    QCOMPARE(QDir(directory.path()).entryList({"math-*.png"}, QDir::Files).size(), 19);
+    QVERIFY(!worker.result.markdown.contains("$$"));
+    for (const auto& file : QDir(directory.path()).entryList({"math-*.png"}, QDir::Files)) {
+        const QImage image(directory.filePath(file));
+        QVERIFY(!image.isNull());
+        QVERIFY(qAbs(image.dotsPerMeterX() * 0.0254 - 300) < 1);
+    }
+}
+
+void MathTests::scalableDelimiters()
+{
+    const auto body = MathRenderer::render("\\frac{a}{\\frac{b}{c}}", true, 24, Qt::black, 2);
+    const auto enclosed = MathRenderer::render("\\left(\\frac{a}{\\frac{b}{c}}\\right)",
+                                              true, 24, Qt::black, 2);
+    QVERIFY(body.error.isEmpty());
+    QVERIFY(enclosed.error.isEmpty());
+    QVERIFY(enclosed.size.width() > body.size.width());
+    const auto plain = MathRenderer::render("()", true, 24, Qt::black, 2);
+    QVERIFY(enclosed.size.width() - body.size.width() <= plain.size.width());
+    // The delimiter at the left must span most of the fraction, not a normal text line.
+    const int delimiterWidth = qFloor((enclosed.image.width() - body.image.width()) / 2.0);
+    int top = enclosed.image.height(), bottom = -1;
+    for (int y = 0; y < enclosed.image.height(); ++y) {
+        for (int x = 0; x < delimiterWidth; ++x) {
+            if (enclosed.image.pixelColor(x, y).alpha() > 128) {
+                top = qMin(top, y);
+                bottom = qMax(bottom, y);
+            }
+        }
+    }
+    QVERIFY(bottom - top > body.image.height() * 0.75);
+    // A superscript attaches to the entire delimited group.
+    const auto powered = MathRenderer::render("\\left(\\bigcup_i F_i\\right)^+", true, 24, Qt::black, 2);
+    QVERIFY(powered.error.isEmpty());
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty()) {
+        QVERIFY(QDir().mkpath(output));
+        QVERIFY(enclosed.image.save(output + "/delimiters.png"));
+        QVERIFY(powered.image.save(output + "/union-closure.png"));
+    }
 }
 
 void MathTests::preview_data()
@@ -311,14 +459,19 @@ void MathTests::preparation()
 void MathTests::realExports_data()
 {
     QTest::addColumn<QString>("suffix");
-    for (const char* suffix : {"html", "odt", "epub", "fb2", "pdf"}) {
-        QTest::newRow(suffix) << QString::fromLatin1(suffix);
+    QTest::addColumn<bool>("dependencies");
+    for (bool dependencies : {false, true}) {
+        for (const char* suffix : {"html", "odt", "epub", "fb2", "pdf"}) {
+            const QByteArray name = (dependencies ? QByteArray("dependencies-") : QByteArray()) + suffix;
+            QTest::newRow(name.constData()) << QString::fromLatin1(suffix) << dependencies;
+        }
     }
 }
 
 void MathTests::realExports()
 {
     QFETCH(QString, suffix);
+    QFETCH(bool, dependencies);
     const QString pandoc = QStandardPaths::findExecutable("pandoc");
     const QString engine = QStandardPaths::findExecutable("xelatex");
     if (pandoc.isEmpty() || (suffix == "pdf" && (engine.isEmpty()
@@ -330,18 +483,30 @@ void MathTests::realExports()
     ExportService service(nullptr, pandoc, engine);
     QSignalSpy finished(&service, &ExportService::finished);
     const QString sample = qEnvironmentVariable("MDGUI_MATH_SAMPLE");
-    const QString source = sample.isEmpty() ? fixture() : QString::fromUtf8(read(sample));
+    const QString source = dependencies ? dependenciesSource()
+        : sample.isEmpty() ? fixture() : QString::fromUtf8(read(sample));
     const auto expectedImages = MarkdownMath::parse(source).size();
     QCOMPARE(expectedImages, 19);
+    int diagrams = 0;
+    for (const auto& block : MarkdownFences::parse(source)) {
+        if (block.language.compare("mermaid", Qt::CaseInsensitive) == 0) { ++diagrams; }
+    }
     QString error;
     using Format = ExportService::Format;
     const auto format = suffix == "html" ? Format::Html : suffix == "odt" ? Format::Odt
         : suffix == "epub" ? Format::Epub : suffix == "fb2" ? Format::Fb2 : Format::Pdf;
     QVERIFY2(service.start(source, {}, path, format, {}, &error), qPrintable(error));
-    QVERIFY(finished.wait(60000));
+    QVERIFY(finished.wait(dependencies ? 120000 : 60000));
     QVERIFY2(finished.first().first().toBool(), qPrintable(finished.first().at(1).toString()));
     const auto bytes = read(path);
     QVERIFY(!bytes.isEmpty());
+    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
+    if (!output.isEmpty()) {
+        QVERIFY(QDir().mkpath(output));
+        const QString copy = output + (dependencies ? "/dependencies-export." : "/math-export.") + suffix;
+        if (!QFile::exists(copy)) { QVERIFY(QFile::copy(path, copy)); }
+    }
+    QList<QByteArray> images;
     if (suffix == "html") {
         QCOMPARE(bytes.count("data:image/png;base64,"), expectedImages);
         QCOMPARE(bytes.count("vertical-align:middle"), expectedImages);
@@ -349,21 +514,29 @@ void MathTests::realExports()
         int count = 0;
         while (widths.hasNext()) { widths.next(); ++count; }
         QCOMPARE(count, expectedImages);
+        auto pngs = QRegularExpression("data:image/png;base64,([A-Za-z0-9+/=]+)")
+            .globalMatch(QString::fromUtf8(bytes));
+        while (pngs.hasNext()) { images.append(QByteArray::fromBase64(pngs.next().captured(1).toLatin1())); }
     } else if (suffix == "fb2") {
         QXmlStreamReader xml(bytes);
-        int images = 0, binaries = 0;
+        int references = 0, binaries = 0;
         while (!xml.atEnd()) {
             xml.readNext();
-            if (xml.isStartElement() && xml.name() == QStringLiteral("image")) { ++images; }
-            if (xml.isStartElement() && xml.name() == QStringLiteral("binary")) { ++binaries; }
+            if (xml.isStartElement() && xml.name() == QStringLiteral("image")) { ++references; }
+            if (xml.isStartElement() && xml.name() == QStringLiteral("binary")) {
+                ++binaries;
+                images.append(QByteArray::fromBase64(xml.readElementText().toLatin1()));
+            }
         }
         QVERIFY(!xml.hasError());
-        QCOMPARE(images, expectedImages);
-        QCOMPARE(binaries, expectedImages);
+        QVERIFY(references >= expectedImages + diagrams);
+        QCOMPARE(references, binaries);
     } else if (suffix == "odt") {
-        QCOMPARE(entry(path, "content.xml").count("draw:image"), expectedImages);
+        QVERIFY(entry(path, "content.xml").count("draw:image") >= expectedImages + diagrams);
+        images = zipPngs(path);
     } else if (suffix == "epub") {
-        QCOMPARE(entry(path, "EPUB/content.opf").count("image/png"), expectedImages);
+        QVERIFY(entry(path, "EPUB/content.opf").count("image/png") >= expectedImages + diagrams);
+        images = zipPngs(path);
     } else {
         QProcess process;
         process.start("pdfimages", {"-list", path});
@@ -371,13 +544,33 @@ void MathTests::realExports()
         QCOMPARE(process.exitCode(), 0);
         const auto listing = process.readAllStandardOutput();
         QVERIFY(listing.contains("image"));
-        QVERIFY(listing.count('\n') >= expectedImages + 2);
+        QVERIFY(listing.count('\n') >= expectedImages + diagrams + 2);
+        process.start("pdfimages", {"-png", path, directory.filePath("pdf-image")});
+        QVERIFY(process.waitForFinished(10000));
+        QCOMPARE(process.exitCode(), 0);
+        for (const auto& name : QDir(directory.path()).entryList({"pdf-image-*.png"}, QDir::Files)) {
+            images.append(read(directory.filePath(name)));
+        }
     }
-    const QString output = qEnvironmentVariable("MDGUI_UI_ARTIFACT_DIR");
-    if (!output.isEmpty()) {
-        QVERIFY(QDir().mkpath(output));
-        const QString copy = output + "/math-export." + suffix;
-        if (!QFile::exists(copy)) { QVERIFY(QFile::copy(path, copy)); }
+    QSet<QByteArray> actualImages;
+    for (const auto& png : images) {
+        const QImage image = QImage::fromData(png);
+        QVERIFY(!image.isNull());
+        actualImages.insert(imageKey(image));
+    }
+    // Count formula rasters independently of Mermaid pagination or SVG embedding.
+    const bool reflowable = suffix == "epub" || suffix == "fb2";
+    const qreal maximumWidthMm = reflowable ? 640.0 / 96 * 25.4 : 160;
+    for (const auto& expression : MarkdownMath::parse(source)) {
+        const auto rendered = MathRenderer::render(expression.tex, expression.display, 16,
+            Qt::black, 300.0 / 96, maximumWidthMm / 25.4 * 96);
+        QVERIFY2(rendered.error.isEmpty(), qPrintable(rendered.error));
+        QImage expected(rendered.image.size(), QImage::Format_RGB32);
+        expected.fill(Qt::white);
+        QPainter painter(&expected);
+        painter.drawImage(0, 0, rendered.image);
+        painter.end();
+        QVERIFY2(actualImages.contains(imageKey(expected)), qPrintable(expression.tex));
     }
 }
 
