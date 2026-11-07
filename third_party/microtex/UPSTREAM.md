@@ -23,6 +23,10 @@ Local integration patches:
   strict parsing in nested formulas too, so errors cannot populate partial caches.
 - `render.h`: expose floating-point extents for validation before conversion to
   integers. `render.cpp`: release the layout environment if layout throws.
+- `atom/atom_basic.cpp`: reserve the normal trailing script space for a lone
+  subscript, matching superscripts and paired scripts.
+- `atom/atom_char.cpp`: copy registered symbol prototypes for each use so group
+  parsing and script limits cannot change the layout of subsequent formulas.
 
 MDGUI serializes all engine access and rejects document commands that redefine
 global state or load external resources. The source remains TeX math, not a

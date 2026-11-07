@@ -67,7 +67,9 @@ void SymbolAtom::addSymbolAtom(const sptr<SymbolAtom>& sym) {
 sptr<SymbolAtom> SymbolAtom::get(const string& name) {
   auto it = _symbols.find(name);
   if (it == _symbols.end()) throw ex_symbol_not_found(name);
-  return it->second;
+  // MDGUI: parsing groups/scripts may change a symbol's type or limits.
+  // Keep the registered prototype immutable across formulas and threads.
+  return sptrOf<SymbolAtom>(*it->second);
 }
 
 Char CharAtom::getChar(TeXFont& tf, TexStyle style, bool smallCap) {

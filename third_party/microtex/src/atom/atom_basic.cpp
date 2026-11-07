@@ -524,6 +524,8 @@ sptr<Box> ScriptsAtom::createBox(Environment& env) {
       x->_height - 0.8f * abs(tf->getXHeight(style, lastFontId))
     );
     hor->add(x);
+    // MDGUI: reserve scriptspace for a lone subscript as for the other script forms.
+    hor->add(SCRIPT_SPACE.createBox(env));
     hor->add(deltaSymbol);
 
     return hor;

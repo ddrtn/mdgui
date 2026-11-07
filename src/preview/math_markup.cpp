@@ -3,6 +3,7 @@
 #include "preview_worker.h"
 
 #include <QCryptographicHash>
+#include <QFontMetricsF>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -33,6 +34,13 @@ bool MathMarkup::decorate(QTextDocument& document, const PreviewRequest& request
     qint64 remainingPixels = 16 * 1024 * 1024;
     const qreal fontPixels = request.font.pixelSize() > 0 ? request.font.pixelSize()
         : request.font.pointSizeF() * request.dpiY / 72;
+    QImage metricsDevice(1, 1, QImage::Format_ARGB32);
+    metricsDevice.setDotsPerMeterY(qRound(request.dpiY / 0.0254));
+    // Computer Modern's x-height is 0.430555 em. Match the visible text size;
+    // nominally equal em sizes make Cyrillic subscripts almost unreadable at 96 DPI.
+    const qreal textXHeight = QFontMetricsF(request.font, &metricsDevice).xHeight();
+    const qreal matchingPixels = qCeil(qBound(fontPixels, textXHeight / 0.430555, fontPixels * 1.5));
+    const qreal mathPixels = qMax(fontPixels, qMin(qreal(96), matchingPixels));
     auto tokens = source.expressions.keys();
     std::sort(tokens.begin(), tokens.end(), [&source](const auto& left, const auto& right) {
         return source.expressions.value(left).start < source.expressions.value(right).start;
@@ -48,9 +56,17 @@ bool MathMarkup::decorate(QTextDocument& document, const PreviewRequest& request
         } else if (++index > MarkdownMath::MaximumExpressions) {
             rendered.error = QStringLiteral("Формула: лимит 128 формул на документ.");
         } else {
-            rendered = MathRenderer::render(expression.tex, expression.display, qMax(qreal(5), fontPixels),
+            rendered = MathRenderer::render(expression.tex, expression.display, qMax(qreal(5), mathPixels),
                 QColor(request.dark ? "#f1f5f9" : "#17202a"), qBound(qreal(1), request.pixelRatio, qreal(4)),
                 qMax(1, request.width - 48), cancelled);
+            // Keep previously fitting formulas available in very narrow split views.
+            if (mathPixels > fontPixels && rendered.error.contains(QStringLiteral("лимит размеров"))
+                && !cancelled()) {
+                rendered = MathRenderer::render(expression.tex, expression.display,
+                    qMax(qreal(5), fontPixels), QColor(request.dark ? "#f1f5f9" : "#17202a"),
+                    qBound(qreal(1), request.pixelRatio, qreal(4)),
+                    qMax(1, request.width - 48), cancelled);
+            }
         }
         const qint64 pixels = qint64(rendered.image.width()) * rendered.image.height();
         if (pixels > remainingPixels) { rendered.error = QStringLiteral("Формула: лимит памяти превью."); }

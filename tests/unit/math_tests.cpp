@@ -15,6 +15,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QFontMetricsF>
 #include <QPainter>
 #include <QProcess>
 #include <QRegularExpression>
@@ -130,6 +131,10 @@ private slots:
     void concurrentRendering();
     void portableResources();
     void cancellationAndLimits();
+    void subscriptSpacing();
+    void symbolStateIsolation();
+    void previewSubscriptLegibility();
+    void narrowPreviewKeepsFormula();
     void preview_data();
     void preview();
     void errors();
@@ -614,6 +619,98 @@ void MathTests::cancellationAndLimits()
     result = MathRenderer::render("x^2", true, 18, Qt::black);
     QVERIFY(result.error.isEmpty());
     QCOMPARE(result.image, reference.image);
+}
+
+void MathTests::subscriptSpacing()
+{
+    for (const QString& base : {QStringLiteral("\\pi"), QStringLiteral("\\sigma"), QStringLiteral("x")}) {
+        for (qreal pixels : {12., 18.}) {
+            const QString index = QStringLiteral("_{\\text{ОписаниеПозиции}}");
+            const auto lower = MathRenderer::render(base + index + "(R)", true, pixels, Qt::black);
+            // An invisible, zero-width superscript must not add missing horizontal space.
+            const auto both = MathRenderer::render(base + index + "^{\\vphantom{x}}(R)",
+                                                   true, pixels, Qt::black);
+            QVERIFY2(lower.error.isEmpty(), qPrintable(lower.error));
+            QVERIFY2(both.error.isEmpty(), qPrintable(both.error));
+            QVERIFY2(qAbs(lower.size.width() - both.size.width()) < 0.05,
+                     qPrintable(base + ": " + QString::number(lower.size.width())
+                                + " / " + QString::number(both.size.width())));
+        }
+    }
+}
+
+void MathTests::symbolStateIsolation()
+{
+    for (const QString& symbol : {QStringLiteral("\\oplus"), QStringLiteral("\\exists"),
+                                  QStringLiteral("\\pi"), QStringLiteral("\\sigma")}) {
+        const QString source = "a " + symbol + " b";
+        const auto reference = MathRenderer::render(source, true, 16, Qt::black);
+        QVERIFY(reference.error.isEmpty());
+        const auto grouped = MathRenderer::render("{" + symbol + "}", true, 16, Qt::black);
+        QVERIFY(grouped.error.isEmpty());
+        const auto repeated = MathRenderer::render(source, true, 16, Qt::black);
+        QVERIFY(repeated.error.isEmpty());
+        QCOMPARE(repeated.image, reference.image);
+    }
+}
+
+void MathTests::previewSubscriptLegibility()
+{
+    for (qreal ratio : {1., 1.5, 2.}) {
+        PreviewRequest request;
+        request.width = 800;
+        request.pixelRatio = ratio;
+        request.font = QFont(QStringLiteral("DejaVu Sans"));
+        request.font.setPixelSize(12); // Reproduce a normal 9-point UI font at 96 DPI.
+        request.source = QStringLiteral("$$\n\\pi_{\\fgcolor{red}{\\text{яяяя}}}(R)\n$$");
+        auto document = preparePreview(request, [] { return false; });
+        QVERIFY(document);
+        QCOMPARE(mathImages(document.get()), 1);
+        QImage image;
+        for (auto block = document->begin(); block.isValid(); block = block.next()) {
+            for (auto it = block.begin(); !it.atEnd(); ++it) {
+                const auto format = it.fragment().charFormat();
+                if (format.isImageFormat()) {
+                    image = document->resource(QTextDocument::ImageResource,
+                        QUrl(format.toImageFormat().name())).value<QImage>();
+                }
+            }
+        }
+        QVERIFY(!image.isNull());
+        int top = image.height(), bottom = -1;
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto color = image.pixelColor(x, y);
+                if (color.alpha() > 128 && color.red() > color.green() * 2
+                    && color.red() > color.blue() * 2) {
+                    top = qMin(top, y);
+                    bottom = qMax(bottom, y);
+                }
+            }
+        }
+        // Script lowercase letters should retain roughly 70% of the prose x-height.
+        const qreal expected = QFontMetricsF(request.font).xHeight() * 0.7 * ratio;
+        QVERIFY2(bottom - top + 1 >= qRound(expected),
+                 qPrintable(QStringLiteral("DPR %1: %2 pixels, expected %3")
+                    .arg(ratio).arg(bottom - top + 1).arg(expected)));
+    }
+}
+
+void MathTests::narrowPreviewKeepsFormula()
+{
+    const QString tex = QStringLiteral("\\pi_{\\text{%1}}(R)")
+        .arg(QStringLiteral("параметр").repeated(6));
+    const auto original = MathRenderer::render(tex, true, 12, Qt::black, 1, 1000);
+    QVERIFY(original.error.isEmpty());
+    PreviewRequest request;
+    request.font = QFont(QStringLiteral("DejaVu Sans"));
+    request.font.setPixelSize(12);
+    request.width = qRound(original.size.width() * 0.6) + 48;
+    request.source = "$$\n" + tex + "\n$$";
+    auto document = preparePreview(request, [] { return false; });
+    QVERIFY(document);
+    QCOMPARE(mathImages(document.get()), 1);
+    QVERIFY(!document->toPlainText().contains(QStringLiteral("Формула:")));
 }
 
 void MathTests::preview_data()
