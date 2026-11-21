@@ -8,8 +8,10 @@
 #include "export_epub_text_widget.h"
 #include "font_family_picker.h"
 #include "interface_theme.h"
+#include "recovery_dialog.h"
 
 #include "document/document_session.h"
+#include "document/document_recovery.h"
 #include "document/document_images.h"
 #include "document/document_statistics.h"
 #include "editor/markdown_editor.h"
@@ -51,6 +53,7 @@
 #include <QSplitter>
 #include <QStackedWidget>
 #include <QStatusBar>
+#include <QStandardPaths>
 #include <QStyle>
 #include <QTabWidget>
 #include <QTextBlock>
@@ -62,6 +65,10 @@
 
 MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     : QMainWindow(parent), m_settings(settings), m_session(new DocumentSession(this)),
+      m_recovery(new DocumentRecovery(m_session, settings.format() == QSettings::IniFormat
+          ? QFileInfo(settings.fileName()).absolutePath() + QStringLiteral("/recovery")
+          : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+                + QStringLiteral("/recovery"), this)),
       m_editor(new MarkdownEditor(this)), m_preview(new MarkdownPreview(this)),
       m_documentSplitter(new QSplitter(Qt::Horizontal, this)), m_tree(new QTreeView(this)),
       m_workspace(new WorkspaceController(this, settings.format() == QSettings::IniFormat
@@ -179,6 +186,11 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     connect(m_statisticsTimer, &QTimer::timeout, this, &MainWindow::updateDocumentStatistics);
     connect(m_editor, &QPlainTextEdit::textChanged, this, &MainWindow::documentChanged);
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::updateStatus);
+    connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, [this] {
+        m_recovery->setCursorPosition(m_editor->textCursor().position());
+    });
+    connect(m_recovery, &DocumentRecovery::warning, this,
+            [this](const QString& message) { statusBar()->showMessage(message, 15000); });
     connect(m_session->document(), &QTextDocument::modificationChanged, this,
             &MainWindow::updateStatus);
     connect(m_session, &DocumentSession::filePathChanged, this, [this] {
@@ -304,6 +316,27 @@ MarkdownPreview* MainWindow::preview() const { return m_preview; }
 MainWindow::DisplayMode MainWindow::displayMode() const { return m_mode; }
 WorkspaceController* MainWindow::workspace() const { return m_workspace; }
 ExportService* MainWindow::exportService() const { return m_export; }
+DocumentRecovery* MainWindow::recovery() const { return m_recovery; }
+
+void MainWindow::showRecoveryDialog(bool startup)
+{
+    const QString id = chooseRecoveryEntry(*m_recovery, this, startup);
+    if (id.isEmpty() || !maybeSave()) {
+        return;
+    }
+    QString error;
+    int position = 0;
+    if (!m_recovery->restore(id, &position, &error)) {
+        QMessageBox::warning(this, tr("Восстановление документа"), error);
+        return;
+    }
+    auto cursor = m_editor->textCursor();
+    cursor.setPosition(qBound(0, position, m_session->document()->characterCount() - 1));
+    m_editor->setTextCursor(cursor);
+    m_editor->ensureCursorVisible();
+    m_editor->setFocus();
+    statusBar()->showMessage(tr("Черновик восстановлен. Сохраните документ для записи в файл."), 15000);
+}
 
 void MainWindow::createActions()
 {
@@ -512,6 +545,11 @@ void MainWindow::createDocumentActions(QMenu* fileMenu)
             QMessageBox::warning(this, tr("Закрытие каталога"), error);
         }
     });
+    auto* recover = new QAction(tr("Восстановить черновик…"), this);
+    recover->setObjectName(QStringLiteral("recoverDocumentAction"));
+    setActionIcon(recover, QStringLiteral("recent"));
+    fileMenu->insertAction(quit, recover);
+    connect(recover, &QAction::triggered, this, [this] { showRecoveryDialog(); });
     m_recentFilesMenu = new QMenu(tr("Последние файлы"), fileMenu);
     m_recentFilesMenu->setObjectName(QStringLiteral("recentFilesMenu"));
     m_recentDirectoriesMenu = new QMenu(tr("Последние каталоги"), fileMenu);
@@ -1472,6 +1510,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
             event->ignore();
             return;
         }
+    }
+    QString recoveryError;
+    if (!m_recovery->discard(&recoveryError)) {
+        QMessageBox::warning(this, tr("Черновик не удалён"), recoveryError);
     }
     persistSettings();
     event->accept();

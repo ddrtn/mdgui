@@ -4,6 +4,7 @@
 
 class QAction;
 class DocumentSession;
+class DocumentRecovery;
 class ExportService;
 class MarkdownEditor;
 class MarkdownPreview;
@@ -40,6 +41,8 @@ public:
     bool insertClipboardImage(QString* error = nullptr);
     WorkspaceController* workspace() const;
     ExportService* exportService() const;
+    DocumentRecovery* recovery() const;
+    void showRecoveryDialog(bool startup = false);
     void persistSettings();
 
 protected:
@@ -81,6 +84,7 @@ private:
 
     QSettings& m_settings;
     DocumentSession* m_session;
+    DocumentRecovery* m_recovery;
     MarkdownEditor* m_editor;
     MarkdownPreview* m_preview;
     QSplitter* m_documentSplitter;

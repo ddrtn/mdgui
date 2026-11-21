@@ -10,6 +10,7 @@
 #include <QLocale>
 #include <QSettings>
 #include <QTranslator>
+#include <QTimer>
 
 int main(int argc, char* argv[])
 {
@@ -52,5 +53,6 @@ int main(int argc, char* argv[])
         }
     }
     window.show();
+    QTimer::singleShot(0, &window, [&window] { window.showRecoveryDialog(true); });
     return app.exec();
 }

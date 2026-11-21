@@ -59,6 +59,7 @@ QString DocumentSession::encodingDescription() const
 
 void DocumentSession::newDocument()
 {
+    emit aboutToReplace();
     m_filePath.clear();
     m_diskHash.clear();
     m_originalBytes.clear();
@@ -101,6 +102,7 @@ bool DocumentSession::openFile(const QString& path, QString* error)
     text.replace(QLatin1Char('\r'), QLatin1Char('\n'));
 
     // Only replace the active session after every validation has succeeded.
+    emit aboutToReplace();
     m_filePath = resolvedPath(path);
     m_lineEnding = lineEnding;
     m_hasBom = hasBom;
@@ -109,6 +111,57 @@ bool DocumentSession::openFile(const QString& path, QString* error)
     m_document->setPlainText(text);
     m_originalText = sourceText();
     m_document->setModified(false);
+    emit filePathChanged(m_filePath);
+    return true;
+}
+
+DocumentSession::Snapshot DocumentSession::snapshot() const
+{
+    return {m_filePath, sourceText(), m_originalBytes, m_lineEnding, m_hasBom};
+}
+
+bool DocumentSession::validateSnapshot(const Snapshot& snapshot, QString* error)
+{
+    const bool hasBom = snapshot.originalBytes.startsWith(QByteArray::fromHex("efbbbf"));
+    const QByteArray payload = hasBom ? snapshot.originalBytes.mid(3) : snapshot.originalBytes;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    const QString original = decoder.decode(payload);
+    if (decoder.hasError() || original.contains(QChar::Null) || snapshot.text.contains(QChar::Null)
+        || hasBom != snapshot.hasBom
+        || (snapshot.lineEnding != QStringLiteral("\n")
+            && snapshot.lineEnding != QStringLiteral("\r\n")
+            && snapshot.lineEnding != QStringLiteral("\r"))
+        || (!snapshot.filePath.isEmpty() && !QDir::isAbsolutePath(snapshot.filePath))
+        || (snapshot.filePath.isEmpty() && !snapshot.originalBytes.isEmpty())) {
+        setError(error, tr("Черновик содержит недопустимые данные документа."));
+        return false;
+    }
+    return true;
+}
+
+bool DocumentSession::restoreSnapshot(const Snapshot& snapshot, QString* error)
+{
+    if (!validateSnapshot(snapshot, error)) {
+        return false;
+    }
+    emit aboutToReplace();
+    m_filePath = snapshot.filePath;
+    m_originalBytes = snapshot.originalBytes;
+    m_diskHash = hash(m_originalBytes);
+    m_lineEnding = snapshot.lineEnding;
+    m_hasBom = snapshot.hasBom;
+    // Restore the original baseline, not the current disk contents: external edits
+    // after the crash must still produce a conflict on saving the recovered text.
+    const QByteArray payload = m_hasBom ? m_originalBytes.mid(3) : m_originalBytes;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    QString original = decoder.decode(payload);
+    original.replace(QStringLiteral("\r\n"), QStringLiteral("\n"));
+    original.replace(QLatin1Char('\r'), QLatin1Char('\n'));
+    QTextDocument baseline;
+    baseline.setPlainText(original);
+    m_originalText = baseline.toRawText().replace(QChar::ParagraphSeparator, QLatin1Char('\n'));
+    m_document->setPlainText(snapshot.text);
+    m_document->setModified(true);
     emit filePathChanged(m_filePath);
     return true;
 }
