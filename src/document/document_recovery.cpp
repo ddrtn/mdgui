@@ -176,6 +176,16 @@ bool DocumentRecovery::discard(QString* error)
     return true;
 }
 
+bool DocumentRecovery::retainCheckpoint(QString* error)
+{
+    if (!m_session->isModified()) { return true; }
+    if (!checkpoint(error)) { return false; }
+    m_lock.reset();
+    m_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    schedule();
+    return true;
+}
+
 bool DocumentRecovery::readEntry(const QString& id, Entry* entry,
                                  DocumentSession::Snapshot* restoredSnapshot, QString* error) const
 {

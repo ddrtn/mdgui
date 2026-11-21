@@ -9,6 +9,8 @@
 #include "font_family_picker.h"
 #include "interface_theme.h"
 #include "recovery_dialog.h"
+#include "save_as_dialog.h"
+#include "document_changes_bar.h"
 
 #include "document/document_session.h"
 #include "document/document_recovery.h"
@@ -32,6 +34,8 @@
 #include <QDesktopServices>
 #include <QDir>
 #include <QDockWidget>
+#include <QElapsedTimer>
+#include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
@@ -62,6 +66,7 @@
 #include <QToolBar>
 #include <QTreeView>
 #include <QVBoxLayout>
+#include <memory>
 
 MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     : QMainWindow(parent), m_settings(settings), m_session(new DocumentSession(this)),
@@ -94,6 +99,10 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     auto* centralLayout = new QVBoxLayout(central);
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
+    auto* changes = new DocumentChangesBar(m_session, m_recovery, m_editor, central);
+    centralLayout->addWidget(changes);
+    connect(changes, &DocumentChangesBar::notification, this,
+            [this](const QString& text) { statusBar()->showMessage(text, 15000); });
     centralLayout->addWidget(m_documentSplitter, 1);
     auto* searchLayout = new QHBoxLayout(m_searchBar);
     searchLayout->addWidget(new QLabel(tr("Найти:"), m_searchBar));
@@ -363,8 +372,9 @@ void MainWindow::createActions()
     toolBar->addAction(openDirectory);
     toolBar->addAction(addAction(fileMenu, tr("&Сохранить"), QKeySequence::Save,
                                 [this] { saveDocument(); }));
-    addAction(fileMenu, tr("Сохранить &как…"), QKeySequence::SaveAs,
-              [this] { saveDocument(true); });
+    auto* saveAs = addAction(fileMenu, tr("Сохранить &как…"), QKeySequence::SaveAs,
+                             [this] { saveDocument(true); });
+    saveAs->setObjectName(QStringLiteral("saveAsAction"));
     m_exportAction = addAction(fileMenu, tr("Экспорт…"), QKeySequence(QStringLiteral("Ctrl+E")),
                                [this] { chooseExport(); });
     m_exportAction->setObjectName(QStringLiteral("exportAction"));
@@ -1129,13 +1139,53 @@ bool MainWindow::saveDocument(bool saveAs)
                                            path.isEmpty() ? QDir(m_workspace->rootPath().isEmpty()
                                                ? QDir::currentPath() : m_workspace->rootPath())
                                                .filePath(QStringLiteral("document.md")) : path,
-                                           tr("Markdown (*.md *.markdown);;Все файлы (*)"));
+                                           tr("Markdown (*.md *.markdown);;Все файлы (*)"), nullptr,
+                                           QFileDialog::DontConfirmOverwrite);
         if (path.isEmpty()) {
             return false;
         }
     }
+    std::optional<DocumentSaveAs::Mode> mode = DocumentSaveAs::Mode::Rebase;
+    const QString originalDirectory = m_session->filePath().isEmpty() ? QDir::currentPath()
+        : QFileInfo(m_session->filePath()).absolutePath();
+    if (QFileInfo(DocumentSession::normalizedPath(path)).absolutePath() != originalDirectory) {
+        const auto links = DocumentLinks::relativeLinks(m_session->sourceText());
+        if (!links.isEmpty()) {
+            mode = chooseSaveAsMode(links, this);
+            if (!mode) { return false; }
+        }
+    }
     QString error;
-    auto result = m_session->saveFile(path, false, &error);
+    bool cancelled = false;
+    const auto save = [&](bool overwrite) {
+        std::unique_ptr<QProgressDialog> progress;
+        QElapsedTimer pump;
+        const auto report = [&](int done, int total) {
+            if (total == 0) { return true; }
+            if (!progress) {
+                progress = std::make_unique<QProgressDialog>(tr("Копирование вложений…"), tr("Отмена"),
+                                                            0, total, this);
+                progress->setObjectName(QStringLiteral("saveAsProgress"));
+                progress->setWindowModality(Qt::WindowModal);
+                progress->setMinimumDuration(0);
+                progress->setAutoClose(false);
+                progress->setAutoReset(false);
+                progress->show();
+                pump.start();
+            }
+            progress->setValue(done);
+            if (pump.elapsed() >= 25) {
+                QCoreApplication::processEvents(QEventLoop::AllEvents, 5);
+                pump.restart();
+            }
+            cancelled = progress->wasCanceled();
+            return !cancelled;
+        };
+        return DocumentSaveAs::save(*m_session, path, *mode, overwrite, &error,
+            *mode == DocumentSaveAs::Mode::CopyAttachments ? DocumentSaveAs::Progress(report)
+                                                          : DocumentSaveAs::Progress());
+    };
+    auto result = save(false);
     if (result == DocumentSession::SaveResult::Conflict) {
         const auto answer = QMessageBox::warning(
             this, tr("Конфликт сохранения"),
@@ -1144,13 +1194,16 @@ bool MainWindow::saveDocument(bool saveAs)
         if (answer != QMessageBox::Yes) {
             return false;
         }
-        result = m_session->saveFile(path, true, &error);
+        result = save(true);
     }
     if (result != DocumentSession::SaveResult::Saved) {
+        if (cancelled) { return false; }
         QMessageBox::warning(this, tr("Сохранение документа"), error);
         return false;
     }
     statusBar()->showMessage(tr("Документ сохранён"), 3000);
+    rememberPath(m_session->filePath(), false);
+    m_settings.setValue(QStringLiteral("files/lastDirectory"), QFileInfo(m_session->filePath()).absolutePath());
     return true;
 }
 

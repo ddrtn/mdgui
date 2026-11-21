@@ -8,6 +8,8 @@
 #include <QSaveFile>
 #include <QStringDecoder>
 #include <QTextDocument>
+#include <QTextCursor>
+#include <algorithm>
 
 namespace {
 void setError(QString* error, const QString& message)
@@ -22,13 +24,17 @@ QByteArray hash(const QByteArray& bytes)
     return QCryptographicHash::hash(bytes, QCryptographicHash::Sha256);
 }
 
-QString resolvedPath(const QString& path)
+} // namespace
+
+QString DocumentSession::normalizedPath(const QString& path)
 {
+    if (path.isEmpty()) { return {}; }
     const QFileInfo info(path);
     const QString canonical = info.canonicalFilePath();
-    return canonical.isEmpty() ? info.absoluteFilePath() : canonical;
+    if (!canonical.isEmpty()) { return canonical; }
+    const QString parent = info.dir().canonicalPath();
+    return parent.isEmpty() ? info.absoluteFilePath() : QDir(parent).filePath(info.fileName());
 }
-} // namespace
 
 DocumentSession::DocumentSession(QObject* parent)
     : QObject(parent), m_document(new QTextDocument(this))
@@ -103,7 +109,7 @@ bool DocumentSession::openFile(const QString& path, QString* error)
 
     // Only replace the active session after every validation has succeeded.
     emit aboutToReplace();
-    m_filePath = resolvedPath(path);
+    m_filePath = normalizedPath(path);
     m_lineEnding = lineEnding;
     m_hasBom = hasBom;
     m_diskHash = hash(bytes);
@@ -179,15 +185,16 @@ bool DocumentSession::relocateFile(const QString& path)
     if (file.error() != QFileDevice::NoError || hash(bytes) != m_diskHash) {
         return false;
     }
-    m_filePath = resolvedPath(path);
+    m_filePath = normalizedPath(path);
     emit filePathChanged(m_filePath);
     return true;
 }
 
 DocumentSession::SaveResult DocumentSession::saveFile(const QString& path,
-                                                     bool overwriteExternal, QString* error)
+                                                     bool overwriteExternal, QString* error,
+                                                     const QList<SourceEdit>& edits)
 {
-    const QString target = path.isEmpty() ? m_filePath : resolvedPath(path);
+    const QString target = path.isEmpty() ? m_filePath : normalizedPath(path);
     if (target.isEmpty()) {
         setError(error, tr("Выберите путь для сохранения документа."));
         return SaveResult::Error;
@@ -210,7 +217,21 @@ DocumentSession::SaveResult DocumentSession::saveFile(const QString& path,
         }
     }
 
-    const QString source = sourceText();
+    QString source = sourceText();
+    auto ordered = edits;
+    std::sort(ordered.begin(), ordered.end(), [](const SourceEdit& a, const SourceEdit& b) {
+        return a.start > b.start;
+    });
+    qsizetype limit = source.size();
+    for (const auto& edit : ordered) {
+        if (edit.start < 0 || edit.length < 0 || edit.start > limit
+            || edit.length > limit - edit.start) {
+            setError(error, tr("Не удалось применить изменения ссылок: неверные диапазоны."));
+            return SaveResult::Error;
+        }
+        source.replace(edit.start, edit.length, edit.replacement);
+        limit = edit.start;
+    }
     QByteArray bytes;
     if (source == m_originalText) {
         bytes = m_originalBytes;
@@ -233,7 +254,39 @@ DocumentSession::SaveResult DocumentSession::saveFile(const QString& path,
     m_diskHash = hash(bytes);
     m_originalBytes = bytes;
     m_originalText = source;
+    if (!ordered.isEmpty()) {
+        // Only edit the live document after the atomic write succeeded. Keep
+        // existing undo history and make all rewritten URLs one undo operation.
+        QTextCursor cursor(m_document);
+        cursor.beginEditBlock();
+        for (const auto& edit : ordered) {
+            cursor.setPosition(edit.start);
+            cursor.setPosition(edit.start + edit.length, QTextCursor::KeepAnchor);
+            cursor.insertText(edit.replacement);
+        }
+        cursor.endEditBlock();
+    }
     m_document->setModified(false);
     emit filePathChanged(m_filePath);
     return SaveResult::Saved;
+}
+
+DocumentSession::ExternalStatus DocumentSession::externalStatus() const
+{
+    if (m_filePath.isEmpty()) { return {}; }
+    if (!QFileInfo(m_filePath).isFile()) {
+        return {ExternalState::Missing, {}, tr("Файл отсутствует или больше не является обычным файлом.")};
+    }
+    QFile file(m_filePath);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return {QFileInfo::exists(m_filePath) ? ExternalState::Unreadable : ExternalState::Missing,
+                {}, file.errorString()};
+    }
+    QCryptographicHash checksum(QCryptographicHash::Sha256);
+    if (!checksum.addData(&file) || file.error() != QFileDevice::NoError) {
+        return {ExternalState::Unreadable, {}, file.errorString()};
+    }
+    const auto fingerprint = checksum.result();
+    return {fingerprint == m_diskHash ? ExternalState::Unchanged : ExternalState::Modified,
+            fingerprint, {}};
 }

@@ -14,7 +14,9 @@ bool escaped(const QString& source, qsizetype position)
 }
 } // namespace
 
-QList<MarkdownMath::Expression> MarkdownMath::parse(const QString& source)
+namespace MarkdownMath {
+namespace {
+QList<Expression> parseExpressions(const QString& source, bool excludeLinkTargets, bool applyLimits)
 {
     if (!source.contains(QLatin1Char('$'))) { return {}; }
     QVector<bool> code(source.size(), false);
@@ -54,9 +56,9 @@ QList<MarkdownMath::Expression> MarkdownMath::parse(const QString& source)
                 close = after;
             }
             i = end - 1;
-        } else if ((source.at(i) == QLatin1Char('(') && i > 0
+        } else if (excludeLinkTargets && ((source.at(i) == QLatin1Char('(') && i > 0
                     && source.at(i - 1) == QLatin1Char(']'))
-                   || (source.at(i) == QLatin1Char('<') && source.mid(i, 5) == QStringLiteral("<http"))) {
+                   || (source.at(i) == QLatin1Char('<') && source.mid(i, 5) == QStringLiteral("<http")))) {
             const QChar closing = source.at(i) == QLatin1Char('(') ? QLatin1Char(')') : QLatin1Char('>');
             qsizetype end = i + 1;
             while (end < source.size() && source.at(end) != QLatin1Char('\n')) {
@@ -78,7 +80,7 @@ QList<MarkdownMath::Expression> MarkdownMath::parse(const QString& source)
         bool found = false;
         for (; close < source.size(); ++close) {
             if (code[close] || (!display && source.at(close) == QLatin1Char('\n'))) { break; }
-            if (close - begin > MaximumLength) { break; }
+            if (applyLimits && close - begin > MaximumLength) { break; }
             if (source.at(close) != QLatin1Char('$') || escaped(source, close)) { continue; }
             if (display) {
                 found = close + 1 < source.size() && source.at(close + 1) == QLatin1Char('$');
@@ -103,7 +105,15 @@ QList<MarkdownMath::Expression> MarkdownMath::parse(const QString& source)
         }
         // One overflow item is enough for a diagnostic; do not annotate an
         // unbounded number of replacements in a deliberately dense document.
-        if (result.size() > MaximumExpressions) { return result; }
+        if (applyLimits && result.size() > MaximumExpressions) { return result; }
     }
     return result;
 }
+} // namespace
+
+QList<Expression> parse(const QString& source) { return parseExpressions(source, true, true); }
+QList<Expression> sourceExpressions(const QString& source)
+{
+    return parseExpressions(source, false, false);
+}
+} // namespace MarkdownMath

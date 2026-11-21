@@ -16,4 +16,7 @@ struct Expression {
 
 // Source offsets are shared by preview and export; code and link targets are excluded.
 QList<Expression> parse(const QString& source);
+// Syntax-only protection for source edits: no render limits, and link-like
+// notation inside math is retained. Ignore spans starting in URL destinations.
+QList<Expression> sourceExpressions(const QString& source);
 } // namespace MarkdownMath

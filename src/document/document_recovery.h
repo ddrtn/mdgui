@@ -31,6 +31,8 @@ public:
     bool removePending(const QString& id, QString* error = nullptr);
     bool checkpoint(QString* error = nullptr);
     bool discard(QString* error = nullptr);
+    // Keep an immutable, unlocked checkpoint before explicitly reloading from disk.
+    bool retainCheckpoint(QString* error = nullptr);
     void setCursorPosition(int position);
 
 signals:

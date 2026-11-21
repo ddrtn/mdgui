@@ -66,10 +66,21 @@ add_library(mdgui_core STATIC
     src/app/main_window.h
     src/app/recovery_dialog.cpp
     src/app/recovery_dialog.h
+    src/app/save_as_dialog.cpp
+    src/app/save_as_dialog.h
+    src/app/document_changes_bar.cpp
+    src/app/document_changes_bar.h
     src/document/document_session.cpp
     src/document/document_session.h
     src/document/document_recovery.cpp
     src/document/document_recovery.h
+    src/document/source_edit.h
+    src/document/document_links.cpp
+    src/document/document_links.h
+    src/document/document_save_as.cpp
+    src/document/document_save_as.h
+    src/document/document_file_monitor.cpp
+    src/document/document_file_monitor.h
     src/document/document_images.cpp
     src/document/document_images.h
     src/document/document_statistics.cpp
@@ -179,6 +190,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
     docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md docs/MICROTEX.md docs/RELEASING.md
     docs/DOCUMENT_RECOVERY.md
+    docs/DOCUMENT_SAVING.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -221,6 +233,18 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_save_as_tests tests/unit/save_as_tests.cpp)
+    target_link_libraries(mdgui_save_as_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_save_as_tests COMMAND mdgui_save_as_tests)
+    add_test(NAME mdgui_save_as_hidpi_tests COMMAND mdgui_save_as_tests dialog)
+    add_executable(mdgui_external_changes_tests tests/unit/external_changes_tests.cpp)
+    target_link_libraries(mdgui_external_changes_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_external_changes_tests COMMAND mdgui_external_changes_tests)
+    add_test(NAME mdgui_external_changes_hidpi_tests COMMAND mdgui_external_changes_tests comparison)
+    set_tests_properties(mdgui_save_as_tests mdgui_external_changes_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_save_as_hidpi_tests mdgui_external_changes_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_recovery_tests tests/unit/recovery_tests.cpp)
     target_link_libraries(mdgui_recovery_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_recovery_tests COMMAND mdgui_recovery_tests)

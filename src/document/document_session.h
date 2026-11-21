@@ -1,6 +1,8 @@
 #pragma once
 
+#include "source_edit.h"
 #include <QByteArray>
+#include <QList>
 #include <QObject>
 #include <QString>
 
@@ -11,6 +13,12 @@ class DocumentSession : public QObject {
 
 public:
     enum class SaveResult { Saved, Conflict, Error };
+    enum class ExternalState { Unchanged, Modified, Missing, Unreadable };
+    struct ExternalStatus {
+        ExternalState state = ExternalState::Unchanged;
+        QByteArray fingerprint;
+        QString error;
+    };
 
     struct Snapshot {
         QString filePath;
@@ -26,6 +34,8 @@ public:
     QString sourceText() const;
     QString encodingDescription() const;
     bool isModified() const;
+    static QString normalizedPath(const QString& path);
+    ExternalStatus externalStatus() const;
     Snapshot snapshot() const;
     static bool validateSnapshot(const Snapshot& snapshot, QString* error = nullptr);
     bool restoreSnapshot(const Snapshot& snapshot, QString* error = nullptr);
@@ -34,7 +44,7 @@ public:
     bool openFile(const QString& path, QString* error = nullptr);
     bool relocateFile(const QString& path);
     SaveResult saveFile(const QString& path = {}, bool overwriteExternal = false,
-                        QString* error = nullptr);
+                        QString* error = nullptr, const QList<SourceEdit>& edits = {});
 
 signals:
     void aboutToReplace();
