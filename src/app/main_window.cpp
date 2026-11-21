@@ -11,6 +11,7 @@
 #include "recovery_dialog.h"
 #include "save_as_dialog.h"
 #include "document_changes_bar.h"
+#include "document_navigation.h"
 
 #include "document/document_session.h"
 #include "document/document_recovery.h"
@@ -314,6 +315,14 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addSeparator();
     menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addAction(dock->toggleViewAction());
     setActionIcon(dock->toggleViewAction(), QStringLiteral("sidebar"));
+    auto* navigation = new DocumentNavigation(this, m_editor, m_preview, m_settings);
+    tabifyDockWidget(dock, navigation->dock());
+    dock->raise();
+    auto* viewMenu = menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"));
+    viewMenu->addAction(navigation->dock()->toggleViewAction());
+    setActionIcon(navigation->dock()->toggleViewAction(), QStringLiteral("sidebar"));
+    viewMenu->addAction(navigation->syncAction());
+    setActionIcon(navigation->syncAction(), QStringLiteral("split"));
     restoreSettings();
     updateStatus();
     updateDocumentStatistics();

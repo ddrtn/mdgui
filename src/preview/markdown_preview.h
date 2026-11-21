@@ -17,6 +17,7 @@ public:
     void invalidate();
     bool isRendering() const;
     void navigateToAnchor(const QString& anchor);
+    const QString& displayedSource() const;
 
 signals:
     void markdownLinkRequested(const QString& path, const QString& fragment);
@@ -38,6 +39,7 @@ private:
     std::unique_ptr<PreviewWorker> m_worker;
     QTimer m_resizeTimer;
     QString m_source;
+    QString m_displayedSource;
     QString m_documentPath;
     QString m_pendingAnchor;
     quint64 m_generation = 0;

@@ -5,7 +5,9 @@
 #include <QFontDatabase>
 #include <QFontMetricsF>
 #include <QRegularExpression>
+#include <QScrollBar>
 #include <QTextBlock>
+#include <QTextLayout>
 
 MarkdownEditor::MarkdownEditor(QWidget* parent) : QPlainTextEdit(parent)
 {
@@ -28,6 +30,21 @@ void MarkdownEditor::attachDocument(QTextDocument* document)
 }
 
 MarkdownHighlighter* MarkdownEditor::highlighter() const { return m_highlighter; }
+
+int MarkdownEditor::topSourcePosition() const
+{
+    return cursorForPosition(QPoint(0, 1)).position();
+}
+
+void MarkdownEditor::scrollToSourcePosition(int position)
+{
+    const auto block = document()->findBlock(qBound(0, position, document()->characterCount() - 1));
+    if (!block.isValid()) { return; }
+    // Request the block layout without moving the editing cursor or selection.
+    blockBoundingRect(block);
+    const auto line = block.layout()->lineForTextPosition(position - block.position());
+    verticalScrollBar()->setValue(block.firstLineNumber() + (line.isValid() ? line.lineNumber() : 0));
+}
 
 void MarkdownEditor::applyFormat(Format format)
 {

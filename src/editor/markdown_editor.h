@@ -16,6 +16,8 @@ public:
         Quote, BulletList, OrderedList, TaskList, Link, Image, Table, Rule
     };
     void applyFormat(Format format);
+    int topSourcePosition() const;
+    void scrollToSourcePosition(int position);
 
 protected:
     void changeEvent(QEvent* event) override;

@@ -109,7 +109,8 @@ void MarkdownPreview::setRendering(bool rendering)
     }
 }
 
-bool MarkdownPreview::isRendering() const { return m_rendering; }
+bool MarkdownPreview::isRendering() const { return m_rendering || m_installing; }
+const QString& MarkdownPreview::displayedSource() const { return m_displayedSource; }
 
 void MarkdownPreview::invalidate()
 {
@@ -181,17 +182,19 @@ void MarkdownPreview::installDocument(std::unique_ptr<QTextDocument> renderedDoc
     m_largeDocument = asynchronous(m_source);
     m_installing = true;
     setDocument(renderedDocumentPointer);
-    m_installing = false;
     if (previous && previous->parent() == this) {
         delete previous.data();
     }
     verticalScrollBar()->setValue(previousScroll);
-    if (!m_pendingAnchor.isEmpty()) {
-        scrollToAnchor(m_pendingAnchor);
-        m_pendingAnchor.clear();
-    }
+    m_displayedSource = m_source;
+    const QString pendingAnchor = m_pendingAnchor;
+    m_pendingAnchor.clear();
+    m_installing = false;
     setRendering(false);
     emit rendered();
+    // Apply explicit navigation after consumers have bound the new document;
+    // scroll synchronization must follow the requested anchor, not undo it.
+    if (!pendingAnchor.isEmpty()) { navigateToAnchor(pendingAnchor); }
 }
 
 void MarkdownPreview::navigateToAnchor(const QString& anchor)
