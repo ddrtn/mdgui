@@ -9,7 +9,8 @@
 #include <QObject>
 
 WorkspaceLinks::Report WorkspaceLinks::inspectMove(const WorkspaceController& workspace,
-    const QString& source, const QString& target, const DocumentSession* active)
+    const QString& source, const QString& target, const DocumentSession* active,
+    const QMap<QString, QString>& openSources)
 {
     Report report;
     const QDir root(workspace.rootPath());
@@ -37,7 +38,8 @@ WorkspaceLinks::Report WorkspaceLinks::inspectMove(const WorkspaceController& wo
                 return;
             }
             QString text;
-            if (active && active->filePath() == path) { text = active->sourceText(); }
+            if (openSources.contains(path)) { text = openSources.value(path); }
+            else if (active && active->filePath() == path) { text = active->sourceText(); }
             else {
                 DocumentSession document;
                 if (!document.openFile(path, &report.error)) { return; }

@@ -288,19 +288,23 @@ void WorkflowTests::recentFiles()
     const QString older = paths.at(1);
     auto* menu = window.findChild<QMenu*>("recentFilesMenu");
     window.editor()->insertPlainText("changed");
-    answer(&window, QMessageBox::Cancel);
-    menu->actions().at(1)->trigger();
-    QTest::qWait(40);
-    QCOMPARE(window.session()->filePath(), last);
-    QCOMPARE(settings.value("files/recentFiles").toStringList(), paths);
-    answer(&window, QMessageBox::Discard);
+    auto* dirty = window.session();
     menu->actions().at(1)->trigger();
     QTRY_COMPARE(window.session()->filePath(), older);
+    QVERIFY(dirty->isModified()); QVERIFY(dirty->document()->isUndoAvailable());
+    QCOMPARE(dirty->sourceText(), QString("changed11"));
     QVERIFY(QFile::remove(last));
-    answer(&window, QMessageBox::Ok);
-    menu->actions().at(1)->trigger();
     QTest::qWait(40);
+    menu->actions().at(1)->trigger();
+    QTRY_COMPARE(window.session(), dirty); // An open missing file retains its buffer.
+    QCOMPARE(dirty->sourceText(), QString("changed11"));
+    answer(&window, QMessageBox::Discard);
+    QVERIFY(window.closeDocument());
+    QTest::qWait(40);
+    answer(&window, QMessageBox::Ok);
+    menu->actions().first()->trigger(); // A closed missing file still reports an error.
     QCOMPARE(window.session()->filePath(), older);
+    QVERIFY(window.openDocument(older));
     MainWindow restored(settings);
     QCOMPARE(restored.findChild<QMenu*>("recentFilesMenu")->actions().first()->data().toString(),
              older);

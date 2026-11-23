@@ -17,7 +17,8 @@ Plan prepare(const QString& root, const QString& oldPath, const QString& newPath
              const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {});
 bool touches(const Plan& plan, const QString& path, const QString& source);
 Result apply(const Plan& plan, const QString& journalDirectory, const QString& activePath = {},
-             const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {});
+             const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {},
+             const QStringList& protectedPaths = {});
 QList<Pending> pending(const QString& directory);
 Result recover(const QString& directory, const QString& id);
 } // namespace LinkRewrite

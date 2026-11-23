@@ -1,5 +1,6 @@
 #include "link_rewrite_dialog.h"
 #include "document/document_session.h"
+#include "document/document_manager.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/project_job.h"
 
@@ -19,8 +20,8 @@
 #include <memory>
 
 LinkRewriteDialog::LinkRewriteDialog(WorkspaceController* workspace, DocumentSession* document,
-    const QString& journals, bool recovery, QWidget* parent)
-    : QDialog(parent), m_workspace(workspace), m_document(document), m_journals(journals),
+    const QString& journals, bool recovery, QWidget* parent, DocumentManager* documents)
+    : QDialog(parent), m_workspace(workspace), m_document(document), m_documents(documents), m_journals(journals),
       m_recovery(recovery), m_old(new QLineEdit(this)), m_new(new QLineEdit(this)),
       m_status(new QLabel(this)), m_table(new QTreeWidget(this))
 {
@@ -67,6 +68,10 @@ LinkRewriteDialog::LinkRewriteDialog(WorkspaceController* workspace, DocumentSes
     connect(m_old, &QLineEdit::textChanged, this, &LinkRewriteDialog::invalidate);
     connect(m_new, &QLineEdit::textChanged, this, &LinkRewriteDialog::invalidate);
     connect(document, &DocumentSession::filePathChanged, this, &LinkRewriteDialog::invalidate);
+    if (documents) {
+        connect(documents, &DocumentManager::documentsChanged, this, &LinkRewriteDialog::invalidate);
+        connect(documents, &DocumentManager::sourceChanged, this, &LinkRewriteDialog::invalidate);
+    }
     connect(document->document(), &QTextDocument::contentsChanged, this, &LinkRewriteDialog::invalidate);
     connect(workspace, &WorkspaceController::treeChanged, this, [this] {
         if (!m_plan.root.isEmpty() && m_plan.root != m_workspace->rootPath()) { invalidate(); }
@@ -112,11 +117,15 @@ void LinkRewriteDialog::prepare()
     m_cancelRequested = false;
     const QString root = m_workspace->rootPath(), old = m_old->text(), next = m_new->text();
     const QString active = m_document->filePath(), text = m_document->sourceText();
+    const auto sources = m_documents ? m_documents->sources() : QMap<QString, QString>{{active, text}};
     auto result = std::make_shared<LinkRewrite::Plan>();
     auto blocked = std::make_shared<bool>(true);
     m_job = new ProjectJob([=](const auto& cancel, const auto& update) {
         *result = LinkRewrite::prepare(root, old, next, cancel, update);
-        *blocked = !result->error.isEmpty() || LinkRewrite::touches(*result, active, text);
+        *blocked = !result->error.isEmpty();
+        for (auto it = sources.cbegin(); it != sources.cend() && !*blocked; ++it) {
+            *blocked = LinkRewrite::touches(*result, it.key(), it.value());
+        }
     }, parentWidget());
     m_prepare->setEnabled(false); m_old->setEnabled(false); m_new->setEnabled(false);
     m_cancel->setEnabled(true); m_progress->show();
@@ -129,11 +138,12 @@ void LinkRewriteDialog::prepare()
                                           change.before, change.after});
         }
         m_prepared = root == m_workspace->rootPath() && active == m_document->filePath()
-            && text == m_document->sourceText() && m_plan.error.isEmpty();
+            && text == m_document->sourceText() && m_plan.error.isEmpty()
+            && (!m_documents || sources == m_documents->sources());
         m_blocked = *blocked;
         m_status->setText(!m_plan.error.isEmpty() ? m_plan.error
             : !m_prepared ? tr("Условия изменились во время подготовки. Повторите просмотр.")
-            : m_blocked ? tr("Правка затрагивает открытый документ. Сохраните его изменения/черновик, закройте файл и повторите просмотр.")
+            : m_blocked ? tr("Правка затрагивает открытую вкладку. Сохраните его изменения/черновик, закройте файл и повторите просмотр.")
             : tr("Файлов: %1. Ссылок: %2. Перед записью будут проверены версии и сохранены копии восстановления.")
                 .arg(m_plan.files.size()).arg(m_plan.changes.size()));
         m_apply->setEnabled(m_prepared && !m_blocked && !m_plan.files.isEmpty());
@@ -150,9 +160,10 @@ void LinkRewriteDialog::apply()
     if (!m_prepared) { return; }
     const auto plan = m_plan;
     const QString directory = m_journals, active = m_document->filePath();
+    const QStringList protectedPaths = m_documents ? m_documents->sources().keys() : QStringList{active};
     auto result = std::make_shared<LinkRewrite::Result>();
     m_job = new ProjectJob([=](const auto& cancel, const auto& update) {
-        *result = LinkRewrite::apply(plan, directory, active, cancel, update);
+        *result = LinkRewrite::apply(plan, directory, active, cancel, update, protectedPaths);
     }, parentWidget());
     m_writing = true; m_prepared = false; m_apply->setEnabled(false); m_prepare->setEnabled(false);
     m_cancel->setEnabled(true); m_progress->show(); hide(); setWindowModality(Qt::WindowModal); show();
@@ -180,7 +191,10 @@ void LinkRewriteDialog::restore()
     if (isBusy() || !m_table->currentItem()) { return; }
     const auto entry = m_pending.value(m_table->currentItem()->data(0, Qt::UserRole).toInt());
     if (!entry.error.isEmpty()) { m_status->setText(entry.error); return; }
-    if (m_document->filePath().startsWith(entry.root + '/')) {
+    const auto paths = m_documents ? m_documents->sources().keys() : QStringList{m_document->filePath()};
+    bool open = false;
+    for (const auto& path : paths) { if (path.startsWith(entry.root + '/')) { open = true; } }
+    if (open) {
         m_status->setText(tr("Закройте документ этого проекта перед восстановлением.")); return;
     }
     if (QMessageBox::question(this, tr("Восстановить исходные версии"),

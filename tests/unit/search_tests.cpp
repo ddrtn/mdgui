@@ -220,29 +220,19 @@ void SearchTests::projectDialog()
     auto* action = window.findChild<QAction*>("projectSearchAction"); QVERIFY(action && !action->isEnabled());
     QVERIFY(window.openWorkspace(root.path())); QVERIFY(action->isEnabled());
     QVERIFY(window.openDocument(root.filePath("A.md"))); window.editor()->insertPlainText("unsaved ");
-    for (bool cancel : {true, false}) {
-        action->trigger(); auto* dialog = window.findChild<ProjectSearchDialog*>(); QVERIFY(dialog);
-        dialog->findChild<QLineEdit*>("projectSearchInput")->setText("needle");
-        dialog->findChild<QPushButton*>("startProjectSearch")->click();
-        QTRY_VERIFY_WITH_TIMEOUT(!dialog->isSearching(), 15000);
-        auto* results = dialog->findChild<QTreeWidget*>("projectSearchResults");
-        QCOMPARE(results->topLevelItemCount(), 1); QCOMPARE(results->topLevelItem(0)->text(1), QString("2"));
-        results->setCurrentItem(results->topLevelItem(0));
-        if (cancel) {
-            QTimer::singleShot(0, &window, [] {
-                auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-                QVERIFY(box); box->button(QMessageBox::Cancel)->click();
-            });
-        }
-        const auto screenshot = qEnvironmentVariable("MDGUI_PROJECT_SEARCH_SCREENSHOT");
-        if (!screenshot.isEmpty()) { QVERIFY(dialog->grab().save(screenshot)); }
-        dialog->findChild<QPushButton*>("locateProjectMatch")->click();
-        if (cancel) {
-            QCOMPARE(window.session()->filePath(), root.filePath("A.md"));
-            QVERIFY(window.session()->isModified()); window.editor()->undo();
-        }
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    }
+    auto* first = window.session();
+    action->trigger(); auto* dialog = window.findChild<ProjectSearchDialog*>(); QVERIFY(dialog);
+    dialog->findChild<QLineEdit*>("projectSearchInput")->setText("needle");
+    dialog->findChild<QPushButton*>("startProjectSearch")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!dialog->isSearching(), 15000);
+    auto* results = dialog->findChild<QTreeWidget*>("projectSearchResults");
+    QCOMPARE(results->topLevelItemCount(), 1); QCOMPARE(results->topLevelItem(0)->text(1), QString("2"));
+    results->setCurrentItem(results->topLevelItem(0));
+    const auto screenshot = qEnvironmentVariable("MDGUI_PROJECT_SEARCH_SCREENSHOT");
+    if (!screenshot.isEmpty()) { QVERIFY(dialog->grab().save(screenshot)); }
+    dialog->findChild<QPushButton*>("locateProjectMatch")->click();
+    QCOMPARE(first->sourceText(), QString("unsaved # A\n"));
+    QVERIFY(first->isModified()); QVERIFY(first->document()->isUndoAvailable());
     QCOMPARE(window.session()->filePath(), root.filePath("B.md"));
     QCOMPARE(window.editor()->textCursor().selectedText(), QString("needle"));
     QCOMPARE(window.editor()->textCursor().selectionStart(), 10);

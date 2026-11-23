@@ -17,6 +17,8 @@
 #include "document/text_search.h"
 
 #include "document/document_session.h"
+#include "document/document_manager.h"
+#include "document/document_file_monitor.h"
 #include "document/document_recovery.h"
 #include "document/document_images.h"
 #include "document/document_statistics.h"
@@ -67,6 +69,7 @@
 #include <QStandardPaths>
 #include <QStyle>
 #include <QTabWidget>
+#include <QTabBar>
 #include <QTextBlock>
 #include <QTextDocument>
 #include <QTimer>
@@ -76,11 +79,12 @@
 #include <memory>
 
 MainWindow::MainWindow(QSettings& settings, QWidget* parent)
-    : QMainWindow(parent), m_settings(settings), m_session(new DocumentSession(this)),
-      m_recovery(new DocumentRecovery(m_session, settings.format() == QSettings::IniFormat
+    : QMainWindow(parent), m_settings(settings),
+      m_documents(new DocumentManager(settings.format() == QSettings::IniFormat
           ? QFileInfo(settings.fileName()).absolutePath() + QStringLiteral("/recovery")
           : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
                 + QStringLiteral("/recovery"), this)),
+      m_session(m_documents->active()->session), m_recovery(m_documents->active()->recovery),
       m_editor(new MarkdownEditor(this)), m_preview(new MarkdownPreview(this)),
       m_documentSplitter(new QSplitter(Qt::Horizontal, this)), m_tree(new QTreeView(this)),
       m_workspace(new WorkspaceController(this, settings.format() == QSettings::IniFormat
@@ -89,7 +93,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
       m_previewTimer(new QTimer(this)), m_statisticsTimer(new QTimer(this)),
       m_statisticsLabel(new QLabel(this)), m_positionLabel(new QLabel(this)),
       m_encodingLabel(new QLabel(this)), m_searchBar(new QWidget(this)),
-      m_searchInput(new QLineEdit(this))
+      m_searchInput(new QLineEdit(this)), m_tabs(new QTabBar(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
     InterfaceTheme::instance()->setTheme(InterfaceTheme::fromId(
@@ -106,9 +110,14 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     auto* centralLayout = new QVBoxLayout(central);
     centralLayout->setContentsMargins(0, 0, 0, 0);
     centralLayout->setSpacing(0);
-    auto* changes = new DocumentChangesBar(m_session, m_recovery, m_editor, central);
-    centralLayout->addWidget(changes);
-    connect(changes, &DocumentChangesBar::notification, this,
+    m_tabs->setObjectName(QStringLiteral("documentTabs"));
+    m_tabs->setDocumentMode(true); m_tabs->setTabsClosable(true);
+    m_tabs->setExpanding(false); m_tabs->setUsesScrollButtons(true);
+    m_tabs->setElideMode(Qt::ElideMiddle);
+    centralLayout->addWidget(m_tabs);
+    m_changes = new DocumentChangesBar(m_session, m_recovery, m_editor, central, m_documents->active()->monitor);
+    centralLayout->addWidget(m_changes);
+    connect(m_changes, &DocumentChangesBar::notification, this,
             [this](const QString& text) { statusBar()->showMessage(text, 15000); });
     centralLayout->addWidget(m_documentSplitter, 1);
     m_searchBar->setObjectName(QStringLiteral("searchBar"));
@@ -232,12 +241,19 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, &MainWindow::updateStatus);
     connect(m_editor, &QPlainTextEdit::cursorPositionChanged, this, [this] {
         m_recovery->setCursorPosition(m_editor->textCursor().position());
+        if (m_restorePreviewView && !m_switchingDocument) { rememberView(m_documents->active()); }
     });
-    connect(m_recovery, &DocumentRecovery::warning, this,
+    for (auto* bar : {m_editor->verticalScrollBar(), m_editor->horizontalScrollBar()}) {
+        connect(bar, &QScrollBar::valueChanged, this, [this] {
+            if (m_restorePreviewView && !m_switchingDocument && m_preview->isRendering()) {
+                rememberView(m_documents->active());
+            }
+        });
+    }
+    connect(m_documents, &DocumentManager::warning, this,
             [this](const QString& message) { statusBar()->showMessage(message, 15000); });
-    connect(m_session->document(), &QTextDocument::modificationChanged, this,
-            &MainWindow::updateStatus);
-    connect(m_session, &DocumentSession::filePathChanged, this, [this] {
+    connect(m_documents, &DocumentManager::documentsChanged, this, [this] { updateTabs(); updateStatus(); });
+    connect(m_documents, &DocumentManager::activePathChanged, this, [this] {
         m_previewDirty = true;
         m_preview->invalidate();
         m_preview->verticalScrollBar()->setValue(0);
@@ -249,9 +265,6 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     });
     connect(m_preview, &MarkdownPreview::markdownLinkRequested, this,
             [this](const QString& path, const QString& fragment) {
-                if (!maybeSave()) {
-                    return;
-                }
                 QString error;
                 if (!openDocument(path, &error)) {
                     QMessageBox::warning(this, tr("Открытие документа"), error);
@@ -353,7 +366,8 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addSeparator();
     menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"))->addAction(dock->toggleViewAction());
     setActionIcon(dock->toggleViewAction(), QStringLiteral("sidebar"));
-    auto* navigation = new DocumentNavigation(this, m_editor, m_preview, m_settings);
+    m_navigation = new DocumentNavigation(this, m_editor, m_preview, m_settings);
+    auto* navigation = m_navigation;
     tabifyDockWidget(dock, navigation->dock());
     dock->raise();
     auto* viewMenu = menuBar()->findChild<QMenu*>(QStringLiteral("viewMenu"));
@@ -363,8 +377,42 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     setActionIcon(navigation->syncAction(), QStringLiteral("split"));
     auto* projectActions = new WorkspaceActions(this, m_tree, m_workspace, m_session,
         (settings.format() == QSettings::IniFormat ? QFileInfo(settings.fileName()).absolutePath()
-            : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) + "/link-transactions");
+            : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) + "/link-transactions", m_documents);
     connect(projectActions, &WorkspaceActions::sourceRequested, this, &MainWindow::locateSource);
+    connect(m_documents, &DocumentManager::aboutToActivate, this,
+        [this](OpenDocument* outgoing, OpenDocument*) { rememberView(outgoing); });
+    connect(m_documents, &DocumentManager::activeChanged, this, &MainWindow::activateDocument);
+    connect(m_tabs, &QTabBar::currentChanged, this, [this](int index) {
+        if (index >= 0 && index < m_documents->documents().size()) { m_documents->activate(m_documents->documents()[index]); }
+    });
+    connect(m_tabs, &QTabBar::tabCloseRequested, this, &MainWindow::closeTab);
+    connect(m_preview, &MarkdownPreview::rendered, this, [this] {
+        if (!m_restorePreviewView || m_preview->displayedSource() != m_session->sourceText()) { return; }
+        const auto view = m_documents->active()->view;
+        const QSignalBlocker editorVertical(m_editor->verticalScrollBar());
+        const QSignalBlocker editorHorizontal(m_editor->horizontalScrollBar());
+        const QSignalBlocker previewVertical(m_preview->verticalScrollBar());
+        const QSignalBlocker previewHorizontal(m_preview->horizontalScrollBar());
+        auto cursor = m_preview->textCursor();
+        const int last = m_preview->document()->characterCount() - 1;
+        cursor.setPosition(qBound(0, view.previewAnchor, last));
+        cursor.setPosition(qBound(0, view.previewPosition, last), QTextCursor::KeepAnchor);
+        m_preview->setTextCursor(cursor);
+        m_preview->verticalScrollBar()->setValue(view.previewVertical);
+        m_preview->horizontalScrollBar()->setValue(view.previewHorizontal);
+        m_editor->verticalScrollBar()->setValue(view.editorVertical);
+        m_editor->horizontalScrollBar()->setValue(view.editorHorizontal);
+        m_restorePreviewView = false;
+    });
+    auto* nextTab = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Tab")), this);
+    connect(nextTab, &QShortcut::activated, this, [this] {
+        m_tabs->setCurrentIndex((m_tabs->currentIndex() + 1) % m_tabs->count());
+    });
+    auto* previousTab = new QShortcut(QKeySequence(QStringLiteral("Ctrl+Shift+Tab")), this);
+    connect(previousTab, &QShortcut::activated, this, [this] {
+        m_tabs->setCurrentIndex((m_tabs->currentIndex() + m_tabs->count() - 1) % m_tabs->count());
+    });
+    updateTabs();
     restoreSettings();
     updateStatus();
     updateDocumentStatistics();
@@ -377,16 +425,116 @@ MainWindow::DisplayMode MainWindow::displayMode() const { return m_mode; }
 WorkspaceController* MainWindow::workspace() const { return m_workspace; }
 ExportService* MainWindow::exportService() const { return m_export; }
 DocumentRecovery* MainWindow::recovery() const { return m_recovery; }
+DocumentManager* MainWindow::documents() const { return m_documents; }
+
+void MainWindow::updateTabs()
+{
+    const QSignalBlocker guard(m_tabs);
+    while (m_tabs->count() > m_documents->documents().size()) { m_tabs->removeTab(m_tabs->count() - 1); }
+    for (int i = 0; i < m_documents->documents().size(); ++i) {
+        auto* entry = m_documents->documents()[i];
+        const QString path = entry->session->filePath();
+        const QString label = (path.isEmpty() ? tr("Без имени %1").arg(entry->number) : QFileInfo(path).fileName())
+            + (entry->session->isModified() ? QStringLiteral(" *") : QString());
+        if (i == m_tabs->count()) { m_tabs->addTab(label); }
+        else { m_tabs->setTabText(i, label); }
+        m_tabs->setTabToolTip(i, path.isEmpty() ? label : path);
+    }
+    m_tabs->setCurrentIndex(static_cast<int>(m_documents->documents().indexOf(m_documents->active())));
+}
+
+void MainWindow::rememberView(OpenDocument* entry)
+{
+    if (!entry || m_switchingDocument) { return; }
+    auto& view = entry->view;
+    view.position = m_editor->textCursor().position(); view.anchor = m_editor->textCursor().anchor();
+    view.editorVertical = m_editor->verticalScrollBar()->value();
+    view.editorHorizontal = m_editor->horizontalScrollBar()->value();
+    entry->recovery->setCursorPosition(view.position);
+    if (!m_restorePreviewView && !m_preview->isRendering() && m_preview->displayedSource() == entry->session->sourceText()) {
+        view.previewVertical = m_preview->verticalScrollBar()->value();
+        view.previewHorizontal = m_preview->horizontalScrollBar()->value();
+        view.previewPosition = m_preview->textCursor().position(); view.previewAnchor = m_preview->textCursor().anchor();
+    }
+}
+
+void MainWindow::activateDocument()
+{
+    // These modeless windows are bound to one session. Close before detaching it;
+    // background jobs own immutable snapshots and only request cancellation.
+    for (const auto& name : {"attachmentCheckDialog", "projectSearchDialog", "linkRewriteDialog",
+                            "linkRecoveryDialog", "projectReplaceDialog"}) {
+        if (auto* dialog = findChild<QDialog*>(name)) { dialog->setObjectName({}); dialog->close(); }
+    }
+    m_switchingDocument = true; m_previewTimer->stop(); m_statisticsTimer->stop();
+    auto* entry = m_documents->active();
+    m_session = entry->session; m_recovery = entry->recovery;
+    m_lastEditorSource = m_session->sourceText();
+    m_restorePreviewView = false; m_preview->reset();
+    {
+        const QSignalBlocker guard(m_editor);
+        m_editor->attachDocument(m_session->document());
+        const int last = m_session->document()->characterCount() - 1;
+        auto cursor = m_editor->textCursor();
+        cursor.setPosition(qBound(0, entry->view.anchor, last));
+        cursor.setPosition(qBound(0, entry->view.position, last), QTextCursor::KeepAnchor);
+        m_editor->setTextCursor(cursor);
+        m_editor->verticalScrollBar()->setValue(entry->view.editorVertical);
+        m_editor->horizontalScrollBar()->setValue(entry->view.editorHorizontal);
+    }
+    m_changes->bind(m_session, m_recovery, entry->monitor);
+    m_navigation->reset();
+    m_restorePreviewView = true; m_previewDirty = true; m_switchingDocument = false;
+    m_undoAction->setEnabled(m_session->document()->isUndoAvailable());
+    m_redoAction->setEnabled(m_session->document()->isRedoAvailable());
+    m_workspace->setActiveDocument(m_session->filePath()); selectActiveDocument();
+    updateTabs(); updateStatus(); updateDocumentStatistics(); updatePreview();
+    (m_mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview) : static_cast<QWidget*>(m_editor))->setFocus();
+}
+
+bool MainWindow::closeTab(int index)
+{
+    if (index < 0 || index >= m_documents->documents().size()) { return false; }
+    m_documents->activate(m_documents->documents()[index]);
+    if (!maybeSave()) { return false; }
+    QString error;
+    if (!m_documents->remove(m_documents->active(), &error)) {
+        QMessageBox::warning(this, tr("Закрытие документа"), error); return false;
+    }
+    return true;
+}
+
+bool MainWindow::confirmDocuments(const QList<OpenDocument*>& entries)
+{
+    auto* original = m_documents->active();
+    for (auto* entry : entries) {
+        entry->monitor->checkNow();
+        if (!entry->session->isModified()) { continue; }
+        m_documents->activate(entry);
+        if (!maybeSave()) { return false; }
+    }
+    m_documents->activate(original);
+    return true;
+}
 
 void MainWindow::showRecoveryDialog(bool startup)
 {
     const QString id = chooseRecoveryEntry(*m_recovery, this, startup);
-    if (id.isEmpty() || !maybeSave()) {
+    if (id.isEmpty()) {
         return;
     }
+    for (const auto& draft : m_recovery->pendingEntries()) {
+        if (draft.id == id && m_documents->find(draft.filePath)) {
+            QMessageBox::information(this, tr("Восстановление документа"),
+                tr("Этот файл уже открыт. Закройте его вкладку перед восстановлением черновика.")); return;
+        }
+    }
+    auto* previous = m_documents->active();
+    auto* restored = m_documents->create();
     QString error;
     int position = 0;
     if (!m_recovery->restore(id, &position, &error)) {
+        if (restored != previous) { m_documents->remove(restored); m_documents->activate(previous); }
         QMessageBox::warning(this, tr("Восстановление документа"), error);
         return;
     }
@@ -413,7 +561,8 @@ void MainWindow::createActions()
         connect(action, &QAction::triggered, this, callback);
         return action;
     };
-    toolBar->addAction(addAction(fileMenu, tr("&Новый"), QKeySequence::New, [this] { newDocument(); }));
+    auto* create = addAction(fileMenu, tr("&Новый"), QKeySequence::New, [this] { newDocument(); });
+    create->setObjectName(QStringLiteral("newDocumentAction")); toolBar->addAction(create);
     toolBar->addAction(addAction(fileMenu, tr("&Открыть…"), QKeySequence::Open,
                                 [this] { chooseDocument(); }));
     auto* openDirectory = addAction(fileMenu, tr("Открыть каталог…"),
@@ -718,9 +867,6 @@ void MainWindow::openRecent(const QString& path, bool directory)
             return;
         }
     } else {
-        if (!maybeSave()) {
-            return;
-        }
         if (openDocument(path, &error)) {
             return;
         }
@@ -896,12 +1042,7 @@ void MainWindow::pasteImage()
 
 bool MainWindow::closeDocument()
 {
-    if (!maybeSave()) {
-        return false;
-    }
-    m_session->newDocument();
-    m_tree->clearSelection();
-    m_tree->setCurrentIndex({});
+    if (!closeTab(m_tabs->currentIndex())) { return false; }
     m_searchBar->hide();
     m_editor->setFocus();
     return true;
@@ -912,19 +1053,16 @@ bool MainWindow::closeWorkspace(QString* error)
     if (m_workspace->rootPath().isEmpty()) {
         return true;
     }
-    const QString relative = QDir(m_workspace->rootPath()).relativeFilePath(m_session->filePath());
-    const bool inside = !m_session->filePath().isEmpty() && !QDir::isAbsolutePath(relative)
-        && relative != ".." && !relative.startsWith("../");
-    if (inside && !maybeSave()) {
-        return false;
+    QList<OpenDocument*> inside;
+    for (auto* entry : m_documents->documents()) {
+        if (!m_workspace->relativePathForFile(entry->session->filePath()).isEmpty()) { inside.append(entry); }
     }
+    if (!confirmDocuments(inside)) { return false; }
     if (!m_workspace->closeDirectory(error)) {
         return false;
     }
-    if (inside) {
-        m_session->newDocument();
-        m_searchBar->hide();
-    }
+    for (auto* entry : inside) { if (!m_documents->remove(entry, error)) { return false; } }
+    m_searchBar->hide();
     auto* dock = findChild<QDockWidget*>(QStringLiteral("workspaceDock"));
     dock->setWindowTitle(tr("Документы"));
     dock->setToolTip({});
@@ -998,7 +1136,14 @@ void MainWindow::setPreviewOnLeft(bool previewOnLeft)
 
 void MainWindow::documentChanged()
 {
+    if (m_switchingDocument) { return; }
+    const auto source = m_session->sourceText();
+    // Reattaching the highlighter also emits textChanged for format updates.
+    // Only source changes invalidate rendering or pending viewport restoration.
+    if (source == m_lastEditorSource) { return; }
+    m_lastEditorSource = source;
     m_statisticsTimer->start();
+    m_restorePreviewView = false;
     m_previewDirty = true;
     m_preview->invalidate();
     if (m_mode != DisplayMode::Editor) {
@@ -1037,7 +1182,7 @@ void MainWindow::updateStatus()
                                 .arg(cursor.blockNumber() + 1).arg(cursor.positionInBlock() + 1));
     m_encodingLabel->setText(m_session->encodingDescription());
     if (m_closeDocumentAction) {
-        m_closeDocumentAction->setEnabled(!m_session->filePath().isEmpty()
+        m_closeDocumentAction->setEnabled(m_documents->documents().size() > 1 || !m_session->filePath().isEmpty()
             || !m_session->document()->isEmpty() || m_session->isModified());
         m_closeWorkspaceAction->setEnabled(!m_workspace->rootPath().isEmpty());
     }
@@ -1045,12 +1190,11 @@ void MainWindow::updateStatus()
 
 bool MainWindow::openDocument(const QString& path, QString* error)
 {
-    // Callers in the interactive UI must run maybeSave() first.
-    if (!m_session->openFile(path, error)) {
+    const bool alreadyOpen = m_documents->find(path);
+    if (!m_documents->open(path, error)) {
         return false;
     }
-    m_editor->moveCursor(QTextCursor::Start);
-    m_preview->verticalScrollBar()->setValue(0);
+    if (!alreadyOpen) { m_editor->moveCursor(QTextCursor::Start); m_preview->verticalScrollBar()->setValue(0); }
     m_settings.setValue(QStringLiteral("files/lastDirectory"), QFileInfo(path).absolutePath());
     rememberPath(m_session->filePath(), false);
     return true;
@@ -1074,17 +1218,12 @@ bool MainWindow::maybeSave()
 
 void MainWindow::newDocument()
 {
-    if (maybeSave()) {
-        m_session->newDocument();
-        m_editor->setFocus();
-    }
+    m_documents->create();
+    m_editor->setFocus();
 }
 
 void MainWindow::chooseDocument()
 {
-    if (!maybeSave()) {
-        return;
-    }
     const QString path = QFileDialog::getOpenFileName(
         this, tr("Открыть Markdown"), m_settings.value(QStringLiteral("files/lastDirectory")).toString(),
         tr("Markdown (*.md *.markdown *.MD *.MARKDOWN);;Все файлы (*)"));
@@ -1099,9 +1238,6 @@ void MainWindow::chooseDocument()
 
 bool MainWindow::openWorkspace(const QString& path, QString* error)
 {
-    if (!maybeSave()) {
-        return false;
-    }
     if (!m_workspace->openDirectory(path, error)) {
         return false;
     }
@@ -1113,7 +1249,6 @@ bool MainWindow::openWorkspace(const QString& path, QString* error)
     dock->show();
     const QString restoredDocument = m_workspace->layout().activeDocument;
     m_restoringTree = true;
-    m_session->newDocument();
     if (!restoredDocument.isEmpty()) {
         QString documentError;
         if (!openDocument(QDir(m_workspace->rootPath()).filePath(restoredDocument), &documentError)) {
@@ -1145,10 +1280,6 @@ void MainWindow::activateTreeDocument(const QModelIndex& index)
     }
     const QString path = model->absolutePath(index);
     if (path == m_session->filePath()) {
-        return;
-    }
-    if (!maybeSave()) {
-        selectActiveDocument();
         return;
     }
     QString error;
@@ -1207,6 +1338,10 @@ bool MainWindow::saveDocument(bool saveAs)
         if (path.isEmpty()) {
             return false;
         }
+    }
+    if (auto* existing = m_documents->find(path); existing && existing->session != m_session) {
+        QMessageBox::warning(this, tr("Сохранение документа"),
+            tr("Этот путь открыт в другой вкладке. Закройте её или выберите другое имя.")); return false;
     }
     std::optional<DocumentSaveAs::Mode> mode = DocumentSaveAs::Mode::Rebase;
     const QString originalDirectory = m_session->filePath().isEmpty() ? QDir::currentPath()
@@ -1588,7 +1723,7 @@ void MainWindow::showProjectSearch()
     auto query = searchQuery();
     QString selected = m_editor->textCursor().selectedText();
     if (!selected.isEmpty() && !selected.contains(QChar::ParagraphSeparator)) { query.text = selected; }
-    auto* dialog = new ProjectSearchDialog(m_workspace, m_session, query, this);
+    auto* dialog = new ProjectSearchDialog(m_workspace, m_session, query, this, m_documents);
     connect(dialog, &ProjectSearchDialog::sourceRequested, this, &MainWindow::locateSource);
     dialog->show();
 }
@@ -1601,9 +1736,10 @@ void MainWindow::locateSource(const QString& path, int position, int length, con
     if (path != m_session->filePath()) {
         DocumentSession candidate;
         QString error;
-        if (!candidate.openFile(path, &error)) { statusBar()->showMessage(error, 15000); return; }
-        if (AttachmentCheck::sourceHash(candidate.sourceText()) != expectedHash) { stale(); return; }
-        if (!maybeSave()) { return; }
+        auto* existing = m_documents->find(path);
+        if (!existing && !candidate.openFile(path, &error)) { statusBar()->showMessage(error, 15000); return; }
+        const auto text = existing ? existing->session->sourceText() : candidate.sourceText();
+        if (AttachmentCheck::sourceHash(text) != expectedHash) { stale(); return; }
         if (!openDocument(path, &error)) { statusBar()->showMessage(error, 15000); return; }
     }
     if (AttachmentCheck::sourceHash(m_session->sourceText()) != expectedHash) { stale(); return; }
@@ -1681,7 +1817,7 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
         return;
     }
-    if (!maybeSave()) {
+    if (!confirmDocuments(m_documents->documents())) {
         event->ignore();
         return;
     }
@@ -1696,8 +1832,10 @@ void MainWindow::closeEvent(QCloseEvent* event)
         }
     }
     QString recoveryError;
-    if (!m_recovery->discard(&recoveryError)) {
-        QMessageBox::warning(this, tr("Черновик не удалён"), recoveryError);
+    for (auto* entry : m_documents->documents()) {
+        if (!entry->recovery->discard(&recoveryError)) {
+            QMessageBox::warning(this, tr("Черновик не удалён"), recoveryError);
+        }
     }
     persistSettings();
     event->accept();

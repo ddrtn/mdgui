@@ -3,6 +3,7 @@
 #include "document/text_search.h"
 #include "project_files.h"
 #include <QByteArray>
+#include <QMap>
 
 namespace ProjectSearch {
 struct Limits {
@@ -15,6 +16,7 @@ struct Request {
     QString root, activePath, activeText;
     TextSearch::Query query;
     Limits limits;
+    QMap<QString, QString> openSources = {};
 };
 struct Match {
     QString path;

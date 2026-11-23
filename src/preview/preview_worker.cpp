@@ -5,6 +5,8 @@
 #include "image_markup.h"
 
 #include <QAbstractTextDocumentLayout>
+#include <QCoreApplication>
+#include <QEventLoop>
 #include <QDir>
 #include <QFileInfo>
 #include <QHash>
@@ -185,6 +187,9 @@ void PreviewWorker::run()
         if (!document) {
             continue;
         }
+        // Complete zero-delay layout notifications on the creating thread.
+        // Moving a live layout timer can otherwise leave a stale QBasicTimer ID.
+        QCoreApplication::processEvents(QEventLoop::ExcludeUserInputEvents | QEventLoop::ExcludeSocketNotifiers);
         {
             QMutexLocker lock(&m_mutex);
             if (m_stopping || m_generation.load() != request.generation) {

@@ -102,7 +102,8 @@ ProjectTransaction::Result rollback(const QString& path, const QJsonObject& jour
 } // namespace
 
 ProjectTransaction::Result ProjectTransaction::apply(const Plan& plan, const QString& directory, const QString& activePath,
-    const ProjectFiles::Cancel& cancelled, const Progress& progress, const std::function<QString()>& validate)
+    const ProjectFiles::Cancel& cancelled, const Progress& progress, const std::function<QString()>& validate,
+    const QStringList& protectedPaths)
 {
     Result result;
     const auto fail = [&](const QString& error) { result.error = error; return result; };
@@ -131,6 +132,7 @@ ProjectTransaction::Result ProjectTransaction::apply(const Plan& plan, const QSt
     qint64 size = 0;
     for (const auto& file : plan.files) {
         if (changed.contains(file.relative) || !ProjectFiles::safePath(plan.root, file.relative) || QDir(plan.root).filePath(file.relative) == activePath
+            || protectedPaths.contains(QDir(plan.root).filePath(file.relative))
             || hash(file.original) != current.value(file.relative) || file.original == file.replacement
             || file.replacement.size() > 4 * 1024 * 1024 || (size += file.original.size()) > maximumBackupBytes) {
             return fail(QObject::tr("Закройте изменяемый документ; проверьте пути и ограничения правки."));

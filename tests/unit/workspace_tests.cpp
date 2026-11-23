@@ -71,7 +71,7 @@ private slots:
     void renamedDocumentKeepsUnsavedText();
     void failedWorkspaceSwitchKeepsCurrentState();
     void windowOpensTreeFilesAndRestoresState();
-    void cancellingFileAndDirectorySwitchKeepsEdits();
+    void openingFileAndDirectoryKeepsEdits();
 };
 
 void WorkspaceTests::filtersAndProtectsSymlinkCycles()
@@ -407,7 +407,7 @@ void WorkspaceTests::windowOpensTreeFilesAndRestoresState()
     QVERIFY(restored.workspace()->flush());
 }
 
-void WorkspaceTests::cancellingFileAndDirectorySwitchKeepsEdits()
+void WorkspaceTests::openingFileAndDirectoryKeepsEdits()
 {
     QTemporaryDir directory;
     QSettings settings(directory.filePath("settings.ini"), QSettings::IniFormat);
@@ -420,21 +420,23 @@ void WorkspaceTests::cancellingFileAndDirectorySwitchKeepsEdits()
     QVERIFY(window.openWorkspace(root));
     QVERIFY(window.openDocument(root + "/A.md"));
     window.editor()->insertPlainText("changed ");
-    const auto cancel = [] {
-        auto* dialog = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-        QVERIFY(dialog);
-        dialog->button(QMessageBox::Cancel)->click();
-    };
-    QTimer::singleShot(0, &window, cancel);
-    QVERIFY(!window.openWorkspace(directory.filePath("other")));
-    QCOMPARE(window.workspace()->rootPath(), root);
+    auto* first = window.session();
+    QVERIFY(window.openWorkspace(directory.filePath("other")));
+    QCOMPARE(window.session(), first);
+    QCOMPARE(first->sourceText(), QString("changed original"));
+    QVERIFY(first->isModified());
+    QVERIFY(window.openWorkspace(root));
     auto* tree = window.findChild<QTreeView*>("workspaceTree");
     const auto otherFile = window.workspace()->model()->indexForPath("B.md");
     tree->setCurrentIndex(otherFile);
-    QTimer::singleShot(0, &window, cancel);
     QVERIFY(QMetaObject::invokeMethod(tree, "clicked", Qt::DirectConnection, Q_ARG(QModelIndex, otherFile)));
-    QCOMPARE(window.session()->sourceText(), QString("changed original"));
-    QCOMPARE(window.workspace()->model()->relativePath(tree->currentIndex()), QString("A.md"));
+    QCOMPARE(window.session()->filePath(), root + "/B.md");
+    QCOMPARE(first->sourceText(), QString("changed original"));
+    QVERIFY(first->document()->isUndoAvailable());
+    QCOMPARE(window.workspace()->model()->relativePath(tree->currentIndex()), QString("B.md"));
+    QVERIFY(window.openDocument(root + "/A.md"));
+    QCOMPARE(window.session(), first);
+
 }
 
 QTEST_MAIN(WorkspaceTests)

@@ -1,5 +1,6 @@
 #include "project_replace_dialog.h"
 #include "document/document_session.h"
+#include "document/document_manager.h"
 #include "workspace/project_job.h"
 #include "workspace/workspace_controller.h"
 
@@ -20,8 +21,8 @@
 #include <memory>
 
 ProjectReplaceDialog::ProjectReplaceDialog(WorkspaceController* workspace, DocumentSession* document,
-    const QString& journals, QWidget* parent)
-    : QDialog(parent), m_workspace(workspace), m_document(document), m_journals(journals),
+    const QString& journals, QWidget* parent, DocumentManager* documents)
+    : QDialog(parent), m_workspace(workspace), m_document(document), m_documents(documents), m_journals(journals),
       m_query(new QLineEdit(this)), m_replacement(new QLineEdit(this)),
       m_case(new QCheckBox(tr("Учитывать регистр"), this)),
       m_words(new QCheckBox(tr("Только целые слова"), this)),
@@ -70,6 +71,10 @@ ProjectReplaceDialog::ProjectReplaceDialog(WorkspaceController* workspace, Docum
     connect(m_case, &QCheckBox::toggled, this, &ProjectReplaceDialog::invalidate);
     connect(m_words, &QCheckBox::toggled, this, &ProjectReplaceDialog::invalidate);
     connect(document, &DocumentSession::filePathChanged, this, &ProjectReplaceDialog::invalidate);
+    if (documents) {
+        connect(documents, &DocumentManager::documentsChanged, this, &ProjectReplaceDialog::invalidate);
+        connect(documents, &DocumentManager::sourceChanged, this, &ProjectReplaceDialog::invalidate);
+    }
     connect(document->document(), &QTextDocument::contentsChanged, this, &ProjectReplaceDialog::invalidate);
     connect(workspace, &WorkspaceController::treeChanged, this, [this] {
         if (!m_plan.root.isEmpty() && m_plan.root != m_workspace->rootPath()) { invalidate(); }
@@ -114,11 +119,15 @@ void ProjectReplaceDialog::prepare()
     const ProjectReplace::Request request{m_workspace->rootPath(),
         {m_query->text(), m_case->isChecked(), m_words->isChecked()}, m_replacement->text(), {}};
     const QString active = m_document->filePath(), text = m_document->sourceText();
+    const auto sources = m_documents ? m_documents->sources() : QMap<QString, QString>{{active, text}};
     auto result = std::make_shared<ProjectReplace::Plan>();
     auto blocked = std::make_shared<bool>(true);
     m_job = new ProjectJob([=](const auto& cancel, const auto& update) {
         *result = ProjectReplace::prepare(request, cancel, update);
-        *blocked = !result->error.isEmpty() || ProjectReplace::touches(*result, active, text);
+        *blocked = !result->error.isEmpty();
+        for (auto it = sources.cbegin(); it != sources.cend() && !*blocked; ++it) {
+            *blocked = ProjectReplace::touches(*result, it.key(), it.value());
+        }
     }, parentWidget());
     m_prepare->setEnabled(false); m_query->setEnabled(false); m_replacement->setEnabled(false);
     m_case->setEnabled(false); m_words->setEnabled(false);
@@ -134,11 +143,12 @@ void ProjectReplaceDialog::prepare()
             item->setToolTip(0, change.path); item->setToolTip(1, change.before); item->setToolTip(2, change.after);
         }
         m_prepared = request.root == m_workspace->rootPath() && active == m_document->filePath()
-            && text == m_document->sourceText() && m_plan.error.isEmpty();
+            && text == m_document->sourceText() && m_plan.error.isEmpty()
+            && (!m_documents || sources == m_documents->sources());
         m_blocked = *blocked;
         m_status->setText(!m_plan.error.isEmpty() ? m_plan.error
             : !m_prepared ? tr("Условия изменились во время подготовки. Повторите просмотр.")
-            : m_blocked ? tr("Замена затрагивает открытый документ. Сохраните его изменения/черновик, закройте файл и повторите просмотр.")
+            : m_blocked ? tr("Замена затрагивает открытую вкладку. Сохраните его изменения/черновик, закройте файл и повторите просмотр.")
             : tr("Проверено файлов: %1. Изменяемых: %2. Замен: %3. Перед записью будут проверены версии и сохранены копии восстановления.")
                 .arg(m_plan.checked.size()).arg(m_plan.files.size()).arg(m_plan.changes.size()));
         m_apply->setEnabled(m_prepared && !m_blocked && !m_plan.files.isEmpty());
@@ -155,9 +165,10 @@ void ProjectReplaceDialog::apply()
     if (!m_prepared) { return; }
     const auto plan = m_plan;
     const QString directory = m_journals, active = m_document->filePath();
+    const QStringList protectedPaths = m_documents ? m_documents->sources().keys() : QStringList{active};
     auto result = std::make_shared<ProjectTransaction::Result>();
     m_job = new ProjectJob([=](const auto& cancel, const auto& update) {
-        *result = ProjectTransaction::apply(plan, directory, active, cancel, update);
+        *result = ProjectTransaction::apply(plan, directory, active, cancel, update, {}, protectedPaths);
     }, parentWidget());
     m_writing = true; m_prepared = false; m_apply->setEnabled(false); m_prepare->setEnabled(false);
     m_query->setEnabled(false); m_replacement->setEnabled(false); m_case->setEnabled(false); m_words->setEnabled(false);

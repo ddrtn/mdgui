@@ -259,22 +259,10 @@ void AttachmentTests::otherDocumentNavigation()
     auto* results = dialog->findChild<QTreeWidget*>("attachmentResults");
     QCOMPARE(results->topLevelItemCount(), 1);
     results->setCurrentItem(results->topLevelItem(0));
-    QTimer::singleShot(0, &window, [] {
-        auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget());
-        QVERIFY(box); box->button(QMessageBox::Cancel)->click();
-    });
+    auto* first = window.session();
     dialog->findChild<QPushButton*>("locateAttachment")->click();
-    QCOMPARE(window.session()->filePath(), d.filePath("A.md"));
-    QVERIFY(window.session()->isModified());
-    QCOMPARE(window.session()->sourceText(), QString("unsaved # A\n"));
-    window.editor()->undo();
-    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
-    window.findChild<QAction*>("checkProjectAttachments")->trigger();
-    dialog = window.findChild<AttachmentDialog*>();
-    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
-    results = dialog->findChild<QTreeWidget*>("attachmentResults");
-    results->setCurrentItem(results->topLevelItem(0));
-    dialog->findChild<QPushButton*>("locateAttachment")->click();
+    QVERIFY(first->isModified()); QCOMPARE(first->sourceText(), QString("unsaved # A\n"));
+    QVERIFY(first->document()->isUndoAvailable());
     QCOMPARE(window.session()->filePath(), d.filePath("B.md"));
     QCOMPARE(window.editor()->textCursor().selectedText(), QString("missing.pdf"));
     QVERIFY(!window.session()->isModified());

@@ -17,9 +17,9 @@
 #include <QVBoxLayout>
 
 DocumentChangesBar::DocumentChangesBar(DocumentSession* session, DocumentRecovery* recovery,
-                                       MarkdownEditor* editor, QWidget* parent)
+                                       MarkdownEditor* editor, QWidget* parent, DocumentFileMonitor* monitor)
     : QWidget(parent), m_session(session), m_recovery(recovery), m_editor(editor),
-      m_monitor(new DocumentFileMonitor(session, this)), m_label(new QLabel(this)),
+      m_monitor(monitor ? monitor : new DocumentFileMonitor(session, this)), m_label(new QLabel(this)),
       m_compare(new QPushButton(tr("Сравнить…"), this)),
       m_reload(new QPushButton(tr("Загрузить с диска"), this))
 {
@@ -44,6 +44,17 @@ DocumentChangesBar::DocumentChangesBar(DocumentSession* session, DocumentRecover
         hide(); // Keep the old baseline: saving still requires conflict confirmation.
     });
     updateState();
+}
+
+void DocumentChangesBar::bind(DocumentSession* session, DocumentRecovery* recovery, DocumentFileMonitor* monitor)
+{
+    disconnect(m_monitor, nullptr, this, nullptr);
+    m_monitor->setObjectName({});
+    if (m_monitor->parent() == this) { m_monitor->deleteLater(); }
+    m_session = session; m_recovery = recovery; m_monitor = monitor;
+    m_monitor->setObjectName(QStringLiteral("documentFileMonitor"));
+    connect(m_monitor, &DocumentFileMonitor::changed, this, &DocumentChangesBar::updateState);
+    m_monitor->checkNow(); updateState();
 }
 
 void DocumentChangesBar::updateState()

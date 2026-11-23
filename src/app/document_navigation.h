@@ -25,6 +25,7 @@ public:
     QAction* syncAction() const;
     const DocumentIndex& index() const;
     void refresh();
+    void reset();
 
 signals:
     void indexChanged();

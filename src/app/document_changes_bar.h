@@ -13,7 +13,9 @@ class DocumentChangesBar : public QWidget {
     Q_OBJECT
 public:
     DocumentChangesBar(DocumentSession* session, DocumentRecovery* recovery,
-                        MarkdownEditor* editor, QWidget* parent = nullptr);
+                        MarkdownEditor* editor, QWidget* parent = nullptr,
+                        DocumentFileMonitor* monitor = nullptr);
+    void bind(DocumentSession* session, DocumentRecovery* recovery, DocumentFileMonitor* monitor);
 
 signals:
     void notification(const QString& text);

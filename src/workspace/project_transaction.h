@@ -4,6 +4,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QMap>
+#include <QStringList>
 
 // Reviewed byte replacements. No Markdown/link interpretation belongs in this layer.
 // Version 1 journals remain compatible with existing link-transactions storage.
@@ -24,7 +25,7 @@ QByteArray hash(const QByteArray& bytes);
 bool read(const QString& path, QByteArray* bytes);
 Result apply(const Plan& plan, const QString& journalDirectory, const QString& activePath = {},
              const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {},
-             const std::function<QString()>& validate = {});
+             const std::function<QString()>& validate = {}, const QStringList& protectedPaths = {});
 QList<Pending> pending(const QString& directory);
 Result recover(const QString& directory, const QString& id);
 } // namespace ProjectTransaction

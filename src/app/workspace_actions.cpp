@@ -8,6 +8,7 @@
 #include "workspace/workspace_model.h"
 #include "workspace/workspace_links.h"
 #include "document/document_session.h"
+#include "document/document_manager.h"
 
 #include <QAction>
 #include <QDir>
@@ -26,11 +27,15 @@
 #include <functional>
 
 WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
-    WorkspaceController* workspace, DocumentSession* document, const QString& journals)
-    : QObject(window), m_window(window), m_tree(tree), m_workspace(workspace), m_document(document),
+    WorkspaceController* workspace, DocumentSession* document, const QString& journals, DocumentManager* documents)
+    : QObject(window), m_window(window), m_tree(tree), m_workspace(workspace), m_document(document), m_documents(documents),
       m_journals(journals.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
           + "/link-transactions" : journals)
 {
+    if (documents) {
+        connect(documents, &DocumentManager::activeChanged, this,
+            [this] { m_document = m_documents->active()->session; });
+    }
     auto* menu = new QMenu(tr("Проект"), window);
     if (auto* help = window->findChild<QMenu*>("helpMenu")) {
         window->menuBar()->insertMenu(help->menuAction(), menu);
@@ -69,7 +74,7 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     const auto update = [=, this] {
         const bool open = !workspace->rootPath().isEmpty();
         file->setEnabled(open); folder->setEnabled(open);
-        checkDocument->setEnabled(!document->filePath().isEmpty());
+        checkDocument->setEnabled(!m_document->filePath().isEmpty());
         checkProject->setEnabled(open);
         rewrite->setEnabled(open);
         replace->setEnabled(open);
@@ -78,6 +83,10 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     };
     connect(workspace, &WorkspaceController::treeChanged, this, update);
     connect(document, &DocumentSession::filePathChanged, this, update);
+    if (documents) {
+        connect(documents, &DocumentManager::activeChanged, this, update);
+        connect(documents, &DocumentManager::documentsChanged, this, update);
+    }
     connect(tree->selectionModel(), &QItemSelectionModel::currentChanged, this, update);
     update();
 }
@@ -88,7 +97,7 @@ void WorkspaceActions::replaceText()
         if (existing->isVisible()) { existing->raise(); existing->activateWindow(); return; }
         existing->setObjectName({}); existing->close();
     }
-    auto* dialog = new ProjectReplaceDialog(m_workspace, m_document, m_journals, m_window);
+    auto* dialog = new ProjectReplaceDialog(m_workspace, m_document, m_journals, m_window, m_documents);
     dialog->show();
 }
 
@@ -96,7 +105,7 @@ void WorkspaceActions::rewriteLinks(bool recovery)
 {
     const QString name = recovery ? "linkRecoveryDialog" : "linkRewriteDialog";
     if (auto* existing = m_window->findChild<LinkRewriteDialog*>(name)) { existing->raise(); existing->activateWindow(); return; }
-    auto* dialog = new LinkRewriteDialog(m_workspace, m_document, m_journals, recovery, m_window);
+    auto* dialog = new LinkRewriteDialog(m_workspace, m_document, m_journals, recovery, m_window, m_documents);
     if (!recovery && !m_lastSource.isEmpty() && m_lastRoot == m_workspace->rootPath()) {
         dialog->findChild<QLineEdit*>("oldLinkPath")->setText(m_lastSource);
         dialog->findChild<QLineEdit*>("newLinkPath")->setText(m_lastTarget);
@@ -107,7 +116,7 @@ void WorkspaceActions::rewriteLinks(bool recovery)
 void WorkspaceActions::checkAttachments(bool project)
 {
     if (auto* existing = m_window->findChild<AttachmentDialog*>("attachmentCheckDialog")) { existing->close(); }
-    auto* dialog = new AttachmentDialog(m_document, m_workspace, project, m_window);
+    auto* dialog = new AttachmentDialog(m_document, m_workspace, project, m_window, m_documents);
     connect(dialog, &AttachmentDialog::sourceRequested, this, &WorkspaceActions::sourceRequested);
     dialog->show();
 }
@@ -156,13 +165,21 @@ void WorkspaceActions::move(bool rename)
         : (value == "." ? QFileInfo(source).fileName() : value + '/' + QFileInfo(source).fileName());
     if (source == target) { return; }
     const QString from = QDir(m_workspace->rootPath()).filePath(source);
-    if ((m_document->filePath() == from || m_document->filePath().startsWith(from + '/'))
-        && m_document->externalStatus().state != DocumentSession::ExternalState::Unchanged) {
+    const auto sessions = m_documents ? m_documents->documents() : QList<OpenDocument*>();
+    const auto conflict = [&](DocumentSession* session) {
+        return (session->filePath() == from || session->filePath().startsWith(from + '/'))
+            && session->externalStatus().state != DocumentSession::ExternalState::Unchanged;
+    };
+    if (conflict(m_document)) {
         error(tr("Открытый документ изменён или удалён извне. Сначала разрешите конфликт.")); return;
+    }
+    for (auto* entry : sessions) {
+        if (conflict(entry->session)) { error(tr("Документ другой вкладки изменён извне. Сначала разрешите конфликт.")); return; }
     }
     // Refresh before inspecting, so new Markdown files are included in the report.
     m_workspace->refresh();
-    const auto report = WorkspaceLinks::inspectMove(*m_workspace, source, target, m_document);
+    const auto report = WorkspaceLinks::inspectMove(*m_workspace, source, target, m_document,
+        m_documents ? m_documents->sources() : QMap<QString, QString>());
     if (!report.error.isEmpty()) { error(report.error); return; }
     if (report.affected > 0) {
         QMessageBox confirm(QMessageBox::Warning, tr("Затронутые ссылки"),
@@ -179,7 +196,8 @@ void WorkspaceActions::move(bool rename)
         }
         confirm.setDetailedText(details);
         if (confirm.exec() != QMessageBox::Yes) { return; }
-        const auto current = WorkspaceLinks::inspectMove(*m_workspace, source, target, m_document);
+        const auto current = WorkspaceLinks::inspectMove(*m_workspace, source, target, m_document,
+        m_documents ? m_documents->sources() : QMap<QString, QString>());
         if (!current.error.isEmpty() || current.affected != report.affected
             || current.examples != report.examples) {
             error(tr("Ссылки изменились во время подтверждения. Повторите операцию.")); return;
@@ -187,6 +205,14 @@ void WorkspaceActions::move(bool rename)
     }
     QString message;
     if (!m_workspace->moveEntry(source, target, &message)) { error(message); return; }
+    for (auto* entry : sessions) {
+        const QString previous = entry->session->filePath();
+        if (previous == from || previous.startsWith(from + '/')) {
+            if (!entry->session->relocateFile(QDir(m_workspace->rootPath()).filePath(target) + previous.mid(from.size()))) {
+                error(tr("Файл перемещён и изменён извне; текст вкладки сохранён в редакторе."));
+            }
+        }
+    }
     m_lastSource = source; m_lastTarget = target; m_lastRoot = m_workspace->rootPath();
     m_window->statusBar()->showMessage(tr("Перемещено: %1 → %2").arg(source, target), 10000);
 }

@@ -304,7 +304,10 @@ void NavigationTests::openingAnotherDocument()
     auto* navigation = window.findChild<DocumentNavigation*>();
     QTRY_COMPARE(navigation->index().headings.size(), 1);
     QCOMPARE(navigation->index().headings[0].title, QString("First"));
-    QVERIFY(open(window, directory, "# Other\n\ntext\n"));
+    QFile other(directory.filePath("other.md"));
+    QVERIFY(other.open(QIODevice::WriteOnly));
+    QCOMPARE(other.write("# Other\n\ntext\n"), 14); other.close();
+    QVERIFY(window.openDocument(directory.filePath("other.md")));
     QTRY_COMPARE(navigation->index().headings[0].title, QString("Other"));
     QCOMPARE(navigation->index().source, window.session()->sourceText());
     QVERIFY(!window.session()->isModified());

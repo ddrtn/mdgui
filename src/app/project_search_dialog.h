@@ -5,6 +5,7 @@
 #include <QPointer>
 
 class DocumentSession;
+class DocumentManager;
 class WorkspaceController;
 class ProjectJob;
 class QLineEdit;
@@ -18,7 +19,7 @@ class ProjectSearchDialog : public QDialog {
     Q_OBJECT
 public:
     ProjectSearchDialog(WorkspaceController* workspace, DocumentSession* document,
-                        const TextSearch::Query& initial, QWidget* parent);
+                        const TextSearch::Query& initial, QWidget* parent, DocumentManager* documents = nullptr);
     ~ProjectSearchDialog() override;
     bool isSearching() const;
 signals:
@@ -28,6 +29,7 @@ private:
     void search();
     void locate();
     DocumentSession* m_document;
+    DocumentManager* m_documents;
     WorkspaceController* m_workspace;
     ProjectSearch::Report m_report;
     QPointer<ProjectJob> m_job;

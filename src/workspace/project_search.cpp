@@ -24,7 +24,8 @@ ProjectSearch::Report ProjectSearch::run(const Request& request, const ProjectFi
         }
         QString text;
         qint64 bytes = 0;
-        if (path == request.activePath) { text = request.activeText; bytes = text.toUtf8().size(); }
+        if (request.openSources.contains(path)) { text = request.openSources.value(path); bytes = text.toUtf8().size(); }
+        else if (path == request.activePath) { text = request.activeText; bytes = text.toUtf8().size(); }
         else {
             const QFileInfo info(path);
             bytes = info.size();

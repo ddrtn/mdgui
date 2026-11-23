@@ -28,7 +28,9 @@ Report inspect(const Request& request, const ProjectFiles::Cancel& cancelled, co
         }
         QString text;
         qint64 bytes = 0;
-        if (request.activePath == path) {
+        if (request.openSources.contains(path)) {
+            text = request.openSources.value(path); bytes = text.toUtf8().size();
+        } else if (request.activePath == path) {
             text = request.activeText;
             bytes = text.toUtf8().size();
         } else {

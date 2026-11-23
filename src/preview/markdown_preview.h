@@ -18,6 +18,7 @@ public:
     ~MarkdownPreview() override;
     void render(const QString& source, const QString& documentPath);
     void invalidate();
+    void reset();
     bool isRendering() const;
     void navigateToAnchor(const QString& anchor);
     const QString& displayedSource() const;

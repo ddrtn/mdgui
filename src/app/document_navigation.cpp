@@ -90,6 +90,14 @@ QDockWidget* DocumentNavigation::dock() const { return m_dock; }
 QAction* DocumentNavigation::syncAction() const { return m_sync; }
 const DocumentIndex& DocumentNavigation::index() const { return m_index; }
 
+void DocumentNavigation::reset()
+{
+    m_indexTimer.stop(); m_scrollTimer.stop();
+    m_revision = -1; m_bound = false; m_pendingNavigation.reset();
+    m_origin = Pane::Editor;
+    refresh();
+}
+
 bool DocumentNavigation::eventFilter(QObject* watched, QEvent* event)
 {
     if ((watched == m_editor || watched == m_preview)

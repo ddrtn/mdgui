@@ -6,6 +6,7 @@
 #include <QPointer>
 
 class DocumentSession;
+class DocumentManager;
 class WorkspaceController;
 class QLabel;
 class QTreeWidget;
@@ -17,7 +18,7 @@ class AttachmentDialog : public QDialog {
     Q_OBJECT
 public:
     AttachmentDialog(DocumentSession* document, WorkspaceController* workspace, bool project,
-                     QWidget* parent = nullptr);
+                     QWidget* parent = nullptr, DocumentManager* documents = nullptr);
     ~AttachmentDialog() override;
     bool isScanning() const;
 
@@ -30,6 +31,7 @@ private:
     void locate();
     void display(const QString& base);
     DocumentSession* m_document;
+    DocumentManager* m_documents;
     WorkspaceController* m_workspace;
     bool m_project;
     AttachmentCheck::Report m_report;

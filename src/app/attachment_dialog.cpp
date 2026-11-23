@@ -1,5 +1,6 @@
 #include "attachment_dialog.h"
 #include "document/document_session.h"
+#include "document/document_manager.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/project_job.h"
 
@@ -15,8 +16,8 @@
 #include <memory>
 
 AttachmentDialog::AttachmentDialog(DocumentSession* document, WorkspaceController* workspace,
-                                   bool project, QWidget* parent)
-    : QDialog(parent), m_document(document), m_workspace(workspace), m_project(project),
+                                   bool project, QWidget* parent, DocumentManager* documents)
+    : QDialog(parent), m_document(document), m_documents(documents), m_workspace(workspace), m_project(project),
       m_status(new QLabel(this)), m_results(new QTreeWidget(this)),
       m_locate(new QPushButton(tr("Перейти к ссылке"), this))
 {
@@ -75,7 +76,8 @@ void AttachmentDialog::refresh()
     m_cancelled = false;
     AttachmentCheck::Limits limits{20000, 4 * 1024 * 1024, 256 * 1024 * 1024, 10000};
     const AttachmentCheck::Request request{m_workspace->rootPath(), m_document->filePath(),
-                                          m_document->sourceText(), m_project, limits};
+                                          m_document->sourceText(), m_project, limits,
+                                          m_documents ? m_documents->sources() : QMap<QString, QString>()};
     const QString base = m_project ? request.root : QFileInfo(request.activePath).absolutePath();
     auto result = std::make_shared<AttachmentCheck::Report>();
     m_job = new ProjectJob([request, result](const auto& cancelled, const auto& progress) {
@@ -89,6 +91,7 @@ void AttachmentDialog::refresh()
         m_report = std::move(*result);
         if (m_cancelled) { m_report.complete = false; m_report.cancelled = true; m_report.error = tr("Проверка отменена."); }
         if ((m_project && m_workspace->rootPath() != request.root)
+            || (m_documents && request.openSources != m_documents->sources())
             || m_document->filePath() != request.activePath || m_document->sourceText() != request.activeText) {
             m_report.complete = false;
             m_report.error += tr("\nПроект или открытый документ изменился во время проверки. Проверьте снова.");

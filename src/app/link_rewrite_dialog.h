@@ -5,6 +5,7 @@
 #include <QPointer>
 
 class DocumentSession;
+class DocumentManager;
 class WorkspaceController;
 class ProjectJob;
 class QLineEdit;
@@ -17,7 +18,7 @@ class LinkRewriteDialog : public QDialog {
     Q_OBJECT
 public:
     LinkRewriteDialog(WorkspaceController* workspace, DocumentSession* document,
-                      const QString& journals, bool recovery, QWidget* parent);
+                      const QString& journals, bool recovery, QWidget* parent, DocumentManager* documents = nullptr);
     ~LinkRewriteDialog() override;
     bool isBusy() const;
 protected:
@@ -32,6 +33,7 @@ private:
     void progress(const QString& path, int count);
     WorkspaceController* m_workspace;
     DocumentSession* m_document;
+    DocumentManager* m_documents;
     QString m_journals;
     bool m_recovery;
     bool m_writing = false;

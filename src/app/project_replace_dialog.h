@@ -5,6 +5,7 @@
 #include <QPointer>
 
 class DocumentSession;
+class DocumentManager;
 class WorkspaceController;
 class ProjectJob;
 class QLineEdit;
@@ -18,7 +19,7 @@ class ProjectReplaceDialog : public QDialog {
     Q_OBJECT
 public:
     ProjectReplaceDialog(WorkspaceController* workspace, DocumentSession* document,
-                         const QString& journals, QWidget* parent);
+                         const QString& journals, QWidget* parent, DocumentManager* documents = nullptr);
     ~ProjectReplaceDialog() override;
     bool isBusy() const;
 protected:
@@ -31,6 +32,7 @@ private:
     void progress(const QString& path, int count);
     WorkspaceController* m_workspace;
     DocumentSession* m_document;
+    DocumentManager* m_documents;
     QString m_journals;
     ProjectReplace::Plan m_plan;
     QPointer<ProjectJob> m_job;

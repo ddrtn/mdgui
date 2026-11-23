@@ -7,6 +7,11 @@ class QCheckBox;
 namespace TextSearch { struct Query; }
 class DocumentSession;
 class DocumentRecovery;
+class DocumentManager;
+class OpenDocument;
+class DocumentChangesBar;
+class DocumentNavigation;
+class QTabBar;
 class ExportService;
 class MarkdownEditor;
 class MarkdownPreview;
@@ -44,6 +49,7 @@ public:
     WorkspaceController* workspace() const;
     ExportService* exportService() const;
     DocumentRecovery* recovery() const;
+    DocumentManager* documents() const;
     void showRecoveryDialog(bool startup = false);
     void persistSettings();
 
@@ -52,6 +58,11 @@ protected:
 
 private:
     void createActions();
+    void activateDocument();
+    void rememberView(OpenDocument* document);
+    void updateTabs();
+    bool closeTab(int index);
+    bool confirmDocuments(const QList<OpenDocument*>& documents);
     void createThemeMenu(QMenu* viewMenu);
     void createDocumentActions(QMenu* fileMenu);
     void createFormattingActions();
@@ -91,6 +102,7 @@ private:
     void chooseExport();
 
     QSettings& m_settings;
+    DocumentManager* m_documents;
     DocumentSession* m_session;
     DocumentRecovery* m_recovery;
     MarkdownEditor* m_editor;
@@ -107,6 +119,12 @@ private:
     QLabel* m_encodingLabel;
     QWidget* m_searchBar;
     QLineEdit* m_searchInput;
+    QTabBar* m_tabs;
+    DocumentChangesBar* m_changes;
+    DocumentNavigation* m_navigation = nullptr;
+    bool m_switchingDocument = false;
+    bool m_restorePreviewView = false;
+    QString m_lastEditorSource;
     QWidget* m_replaceRow = nullptr;
     QLineEdit* m_replaceInput = nullptr;
     QCheckBox* m_searchCase = nullptr;

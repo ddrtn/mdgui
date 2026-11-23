@@ -94,14 +94,14 @@ bool LinkRewrite::touches(const Plan& plan, const QString& path, const QString& 
 }
 
 LinkRewrite::Result LinkRewrite::apply(const Plan& plan, const QString& directory, const QString& activePath,
-    const ProjectFiles::Cancel& cancelled, const Progress& progress)
+    const ProjectFiles::Cancel& cancelled, const Progress& progress, const QStringList& protectedPaths)
 {
     return ProjectTransaction::apply(plan, directory, activePath, cancelled, progress, [&plan] {
         for (const auto& change : plan.changes) {
             if (!QFileInfo::exists(change.target)) { return QObject::tr("Новое назначение исчезло."); }
         }
         return QString();
-    });
+    }, protectedPaths);
 }
 QList<LinkRewrite::Pending> LinkRewrite::pending(const QString& directory)
 {

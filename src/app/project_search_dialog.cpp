@@ -1,5 +1,6 @@
 #include "project_search_dialog.h"
 #include "document/document_session.h"
+#include "document/document_manager.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/project_job.h"
 
@@ -17,8 +18,8 @@
 #include <memory>
 
 ProjectSearchDialog::ProjectSearchDialog(WorkspaceController* workspace, DocumentSession* document,
-    const TextSearch::Query& initial, QWidget* parent)
-    : QDialog(parent), m_document(document), m_workspace(workspace), m_query(new QLineEdit(this)),
+    const TextSearch::Query& initial, QWidget* parent, DocumentManager* documents)
+    : QDialog(parent), m_document(document), m_documents(documents), m_workspace(workspace), m_query(new QLineEdit(this)),
       m_case(new QCheckBox(tr("Учитывать регистр"), this)),
       m_words(new QCheckBox(tr("Только целые слова"), this)), m_status(new QLabel(this)),
       m_table(new QTreeWidget(this)), m_progress(new QProgressBar(this))
@@ -94,7 +95,8 @@ void ProjectSearchDialog::search()
         m_status->setText(tr("Откройте проект и введите текст для поиска.")); return;
     }
     const ProjectSearch::Request request{m_workspace->rootPath(), m_document->filePath(),
-        m_document->sourceText(), {m_query->text(), m_case->isChecked(), m_words->isChecked()}, {}};
+        m_document->sourceText(), {m_query->text(), m_case->isChecked(), m_words->isChecked()}, {},
+        m_documents ? m_documents->sources() : QMap<QString, QString>()};
     m_root = request.root;
     m_table->clear(); m_locate->setEnabled(false); m_cancelled = false;
     m_search->setEnabled(false); m_query->setEnabled(false); m_case->setEnabled(false); m_words->setEnabled(false);
@@ -111,7 +113,8 @@ void ProjectSearchDialog::search()
         if (m_cancelled) { m_report.complete = false; m_report.cancelled = true; m_report.error = tr("Поиск отменён."); }
         if (request.root != m_workspace->rootPath()) {
             m_report.matches.clear(); m_report.complete = false; m_report.error = tr("Открытый проект изменился. Повторите поиск.");
-        } else if (request.activePath != m_document->filePath() || request.activeText != m_document->sourceText()) {
+        } else if ((m_documents && request.openSources != m_documents->sources())
+            || request.activePath != m_document->filePath() || request.activeText != m_document->sourceText()) {
             m_report.complete = false; m_report.error += tr("\nОткрытый документ изменился. Обновите результаты.");
         }
         const QDir root(request.root);

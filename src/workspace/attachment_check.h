@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QMap>
 #include <QList>
 #include <QString>
 #include "project_files.h"
@@ -38,6 +39,7 @@ struct Request {
     QString activeText;
     bool project = false;
     Limits limits;
+    QMap<QString, QString> openSources = {};
 };
 using Progress = std::function<void(const QString&, int)>;
 Report run(const Request& request, const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {});

@@ -136,6 +136,15 @@ void MarkdownPreview::invalidate()
     setRendering(false);
 }
 
+void MarkdownPreview::reset()
+{
+    invalidate(); m_source.clear(); m_documentPath.clear(); m_displayedSource.clear();
+    m_largeDocument = false;
+    auto blank = std::make_unique<QTextDocument>();
+    blank->setDefaultStyleSheet(styleSheetForPalette());
+    installDocument(std::move(blank));
+}
+
 void MarkdownPreview::render(const QString& source, const QString& documentPath)
 {
     m_resizeTimer.stop();
