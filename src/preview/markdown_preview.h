@@ -6,6 +6,9 @@
 
 class PreviewWorker;
 class QResizeEvent;
+class QContextMenuEvent;
+class QMouseEvent;
+class QTextImageFormat;
 
 class MarkdownPreview : public QTextBrowser {
     Q_OBJECT
@@ -28,6 +31,8 @@ signals:
 protected:
     void changeEvent(QEvent* event) override;
     void resizeEvent(QResizeEvent* event) override;
+    void mouseDoubleClickEvent(QMouseEvent* event) override;
+    void contextMenuEvent(QContextMenuEvent* event) override;
 
 private:
     void navigate(const QUrl& url);
@@ -35,6 +40,8 @@ private:
     void acceptPrepared();
     void installDocument(std::unique_ptr<QTextDocument> document);
     void setRendering(bool rendering);
+    bool imageAt(const QPoint& position, QTextImageFormat* format) const;
+    void showImage(const QTextImageFormat& format);
     QString styleSheetForPalette() const;
     std::unique_ptr<PreviewWorker> m_worker;
     QTimer m_resizeTimer;

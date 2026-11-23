@@ -23,6 +23,7 @@
 #include "preview/markdown_preview.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/workspace_model.h"
+#include "workspace/attachment_check.h"
 
 #include <QAction>
 #include <QActionGroup>
@@ -324,7 +325,30 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     setActionIcon(navigation->dock()->toggleViewAction(), QStringLiteral("sidebar"));
     viewMenu->addAction(navigation->syncAction());
     setActionIcon(navigation->syncAction(), QStringLiteral("split"));
-    new WorkspaceActions(this, m_tree, m_workspace, m_session);
+    auto* projectActions = new WorkspaceActions(this, m_tree, m_workspace, m_session);
+    connect(projectActions, &WorkspaceActions::sourceRequested, this,
+        [this](const QString& path, int position, int length, const QByteArray& expectedHash) {
+            const auto stale = [this] {
+                statusBar()->showMessage(tr("Документ изменился после проверки вложений. Проверьте его снова."), 15000);
+            };
+            if (path != m_session->filePath()) {
+                DocumentSession candidate;
+                QString error;
+                if (!candidate.openFile(path, &error)) { statusBar()->showMessage(error, 15000); return; }
+                if (AttachmentCheck::sourceHash(candidate.sourceText()) != expectedHash) { stale(); return; }
+                if (!maybeSave()) { return; }
+                if (!openDocument(path, &error)) { statusBar()->showMessage(error, 15000); return; }
+            }
+            if (AttachmentCheck::sourceHash(m_session->sourceText()) != expectedHash) { stale(); return; }
+            if (m_mode == DisplayMode::Preview) { setDisplayMode(DisplayMode::Split); }
+            auto cursor = m_editor->textCursor();
+            const int last = m_session->document()->characterCount() - 1;
+            cursor.setPosition(qBound(0, position, last));
+            cursor.setPosition(qBound(0, position + length, last), QTextCursor::KeepAnchor);
+            m_editor->setTextCursor(cursor);
+            m_editor->centerCursor();
+            m_editor->setFocus();
+        });
     restoreSettings();
     updateStatus();
     updateDocumentStatistics();

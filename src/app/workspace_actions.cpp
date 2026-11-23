@@ -1,5 +1,6 @@
 #include "workspace_actions.h"
 #include "action_icons.h"
+#include "attachment_dialog.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/workspace_model.h"
 #include "workspace/workspace_links.h"
@@ -41,6 +42,11 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     auto* folder = add(tr("Создать каталог…"), "createProjectDirectoryAction", "folder", [this] { create(true); });
     auto* rename = add(tr("Переименовать…"), "renameProjectEntryAction", "save-as", [this] { move(true); });
     auto* moveAction = add(tr("Переместить в каталог…"), "moveProjectEntryAction", "open", [this] { move(false); });
+    menu->addSeparator();
+    auto* checkDocument = add(tr("Проверить вложения документа…"), "checkDocumentAttachments", "search",
+                              [this] { checkAttachments(false); });
+    auto* checkProject = add(tr("Проверить вложения проекта…"), "checkProjectAttachments", "search",
+                             [this] { checkAttachments(true); });
     rename->setShortcut(QKeySequence(Qt::Key_F2));
     rename->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     if (auto* tools = window->findChild<QToolBar*>("workspaceTools")) {
@@ -49,12 +55,23 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     const auto update = [=, this] {
         const bool open = !workspace->rootPath().isEmpty();
         file->setEnabled(open); folder->setEnabled(open);
+        checkDocument->setEnabled(!document->filePath().isEmpty());
+        checkProject->setEnabled(open);
         rename->setEnabled(open && tree->currentIndex().isValid());
         moveAction->setEnabled(open && tree->currentIndex().isValid());
     };
     connect(workspace, &WorkspaceController::treeChanged, this, update);
+    connect(document, &DocumentSession::filePathChanged, this, update);
     connect(tree->selectionModel(), &QItemSelectionModel::currentChanged, this, update);
     update();
+}
+
+void WorkspaceActions::checkAttachments(bool project)
+{
+    if (auto* existing = m_window->findChild<AttachmentDialog*>("attachmentCheckDialog")) { existing->close(); }
+    auto* dialog = new AttachmentDialog(m_document, m_workspace, project, m_window);
+    connect(dialog, &AttachmentDialog::sourceRequested, this, &WorkspaceActions::sourceRequested);
+    dialog->show();
 }
 
 void WorkspaceActions::error(const QString& message)

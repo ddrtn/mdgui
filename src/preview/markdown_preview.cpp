@@ -2,8 +2,17 @@
 #include "preview_worker.h"
 #include "mermaid_renderer.h"
 #include "preview_markup.h"
+#include "math_markup.h"
+#include "image_viewer.h"
 
 #include <QEvent>
+#include <QAction>
+#include <QPixmap>
+#include <QAbstractTextDocumentLayout>
+#include <QContextMenuEvent>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
 #include <QDialog>
 #include <QLabel>
 #include <QPainter>
@@ -15,6 +24,9 @@
 #include <QSlider>
 #include <QSvgRenderer>
 #include <QTextDocument>
+#include <QTextBlock>
+#include <QTextImageFormat>
+#include <QTextLayout>
 #include <QVBoxLayout>
 #include <QtMath>
 
@@ -285,4 +297,75 @@ void MarkdownPreview::changeEvent(QEvent* event)
     if (event->type() == QEvent::PaletteChange || event->type() == QEvent::FontChange) {
         updateStyle();
     }
+}
+
+bool MarkdownPreview::imageAt(const QPoint& position, QTextImageFormat* format) const
+{
+    if (isRendering() || !viewport()->rect().contains(position)) { return false; }
+    const QPointF point = QPointF(position) + QPointF(horizontalScrollBar()->value(), verticalScrollBar()->value());
+    auto* layout = document()->documentLayout();
+    const int hit = layout->hitTest(point, Qt::ExactHit);
+    if (hit < 0) { return false; }
+    const auto block = document()->findBlock(hit);
+    for (auto it = block.begin(); !it.atEnd(); ++it) {
+        const auto fragment = it.fragment();
+        if (!fragment.charFormat().isImageFormat() || fragment.charFormat().hasProperty(MathMarkup::SourceProperty)
+            || hit < fragment.position() || hit > fragment.position() + fragment.length()) { continue; }
+        const int offset = fragment.position() - block.position();
+        const auto line = block.layout()->lineForTextPosition(offset);
+        if (!line.isValid()) { continue; }
+        const qreal left = line.cursorToX(offset), right = line.cursorToX(offset + 1);
+        const auto bounds = layout->blockBoundingRect(block);
+        const QRectF rect(bounds.left() + qMin(left, right), bounds.top() + line.y(),
+                          qAbs(right - left), line.height());
+        if (!rect.contains(point)) { continue; }
+        *format = fragment.charFormat().toImageFormat();
+        return true;
+    }
+    return false;
+}
+
+void MarkdownPreview::showImage(const QTextImageFormat& format)
+{
+    if (QUrl(format.anchorHref()).scheme() == QStringLiteral("mdgui-mermaid-svg")) {
+        navigate(QUrl(format.anchorHref())); return;
+    }
+    const QUrl url(format.name());
+    const auto resource = document()->resource(QTextDocument::ImageResource, url);
+    QImage image = resource.value<QImage>();
+    if (image.isNull() && resource.canConvert<QPixmap>()) { image = resource.value<QPixmap>().toImage(); }
+    if (image.isNull()) {
+        QMessageBox::warning(this, tr("Изображение"), tr("Изображение недоступно или его формат не поддерживается."));
+        return;
+    }
+    const QString caption = format.property(QTextFormat::ImageAltText).toString();
+    auto* viewer = new ImageViewer(image, caption.isEmpty() ? document()->baseUrl().resolved(url).toDisplayString()
+                                                           : caption, this);
+    viewer->show();
+}
+
+void MarkdownPreview::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    QTextImageFormat image;
+    if (event->button() == Qt::LeftButton && imageAt(event->position().toPoint(), &image)
+        && image.anchorHref().isEmpty()) {
+        showImage(image); event->accept(); return;
+    }
+    QTextBrowser::mouseDoubleClickEvent(event);
+}
+
+void MarkdownPreview::contextMenuEvent(QContextMenuEvent* event)
+{
+    auto* menu = createStandardContextMenu();
+    QTextImageFormat image;
+    const QPoint point = event->reason() == QContextMenuEvent::Keyboard
+        ? cursorRect().center() : event->pos();
+    if (imageAt(point, &image)) {
+        menu->addSeparator();
+        auto* zoom = menu->addAction(tr("Увеличить изображение…"));
+        zoom->setObjectName(QStringLiteral("enlargePreviewImage"));
+        connect(zoom, &QAction::triggered, this, [this, image] { showImage(image); });
+    }
+    menu->exec(event->globalPos());
+    delete menu;
 }
