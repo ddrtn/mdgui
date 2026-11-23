@@ -22,6 +22,7 @@ private:
     void error(const QString& message);
     void checkAttachments(bool project);
     void rewriteLinks(bool recovery);
+    void replaceText();
     QMainWindow* m_window;
     QTreeView* m_tree;
     WorkspaceController* m_workspace;

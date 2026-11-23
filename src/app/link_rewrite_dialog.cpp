@@ -26,7 +26,7 @@ LinkRewriteDialog::LinkRewriteDialog(WorkspaceController* workspace, DocumentSes
 {
     setObjectName(recovery ? "linkRecoveryDialog" : "linkRewriteDialog");
     setAttribute(Qt::WA_DeleteOnClose);
-    setWindowTitle(recovery ? tr("Восстановление правки ссылок") : tr("Исправление ссылок проекта"));
+    setWindowTitle(recovery ? tr("Восстановление правки проекта") : tr("Исправление ссылок проекта"));
     resize(900, 480);
     auto* layout = new QVBoxLayout(this);
     auto* form = new QFormLayout;
@@ -167,7 +167,7 @@ void LinkRewriteDialog::apply()
 void LinkRewriteDialog::refreshRecovery()
 {
     m_table->clear(); m_apply->setEnabled(false);
-    m_pending = LinkRewrite::pending(m_journals);
+    m_pending = ProjectTransaction::pending(m_journals);
     for (int i = 0; i < m_pending.size(); ++i) {
         const auto& pending = m_pending[i];
         auto* item = new QTreeWidgetItem(m_table, {pending.root, QString::number(pending.files), pending.id});
@@ -188,7 +188,7 @@ void LinkRewriteDialog::restore()
         QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes) { return; }
     auto result = std::make_shared<LinkRewrite::Result>();
     const QString directory = m_journals;
-    m_job = new ProjectJob([=](const auto&, const auto&) { *result = LinkRewrite::recover(directory, entry.id); }, parentWidget());
+    m_job = new ProjectJob([=](const auto&, const auto&) { *result = ProjectTransaction::recover(directory, entry.id); }, parentWidget());
     m_writing = true; m_apply->setEnabled(false); m_prepare->setEnabled(false); m_progress->show();
     m_cancel->setEnabled(false); hide(); setWindowModality(Qt::WindowModal); show();
     connect(m_job, &QThread::finished, this, [this, result] {

@@ -80,11 +80,15 @@ add_library(mdgui_core STATIC
     src/app/link_rewrite_dialog.h
     src/app/project_search_dialog.cpp
     src/app/project_search_dialog.h
+    src/app/project_replace_dialog.cpp
+    src/app/project_replace_dialog.h
     src/document/document_session.cpp
     src/document/document_session.h
     src/document/document_recovery.cpp
     src/document/document_recovery.h
     src/document/source_edit.h
+    src/document/source_patch.cpp
+    src/document/source_patch.h
     src/document/text_search.cpp
     src/document/text_search.h
     src/document/document_index.cpp
@@ -170,6 +174,10 @@ add_library(mdgui_core STATIC
     src/workspace/project_job.h
     src/workspace/project_search.cpp
     src/workspace/project_search.h
+    src/workspace/project_replace.cpp
+    src/workspace/project_replace.h
+    src/workspace/project_transaction.cpp
+    src/workspace/project_transaction.h
     src/workspace/link_rewrite.cpp
     src/workspace/link_rewrite.h
 )
@@ -224,6 +232,7 @@ install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES
     docs/ATTACHMENTS.md
     docs/LINK_REWRITE.md
     docs/SEARCH.md
+    docs/PROJECT_REPLACE.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -266,6 +275,14 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_project_replace_tests tests/unit/project_replace_tests.cpp)
+    target_link_libraries(mdgui_project_replace_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_project_replace_tests COMMAND mdgui_project_replace_tests)
+    add_test(NAME mdgui_project_replace_hidpi_tests COMMAND mdgui_project_replace_tests dialogPreviewAndApply dialogRecovery)
+    set_tests_properties(mdgui_project_replace_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_project_replace_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_search_tests tests/unit/search_tests.cpp)
     target_link_libraries(mdgui_search_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_search_tests COMMAND mdgui_search_tests)

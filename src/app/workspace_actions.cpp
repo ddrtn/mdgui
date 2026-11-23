@@ -2,7 +2,8 @@
 #include "action_icons.h"
 #include "attachment_dialog.h"
 #include "link_rewrite_dialog.h"
-#include "workspace/link_rewrite.h"
+#include "project_replace_dialog.h"
+#include "workspace/project_transaction.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/workspace_model.h"
 #include "workspace/workspace_links.h"
@@ -54,10 +55,11 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     auto* checkProject = add(tr("Проверить вложения проекта…"), "checkProjectAttachments", "search",
                              [this] { checkAttachments(true); });
     auto* rewrite = add(tr("Исправить ссылки проекта…"), "rewriteProjectLinks", "link", [this] { rewriteLinks(false); });
-    add(tr("Восстановить правку ссылок…"), "recoverProjectLinks", "recent", [this] { rewriteLinks(true); });
-    const int interrupted = static_cast<int>(LinkRewrite::pending(m_journals).size());
+    auto* replace = add(tr("Заменить текст в проекте…"), "replaceProjectText", "editor", [this] { replaceText(); });
+    add(tr("Восстановить правку проекта…"), "recoverProjectLinks", "recent", [this] { rewriteLinks(true); });
+    const int interrupted = static_cast<int>(ProjectTransaction::pending(m_journals).size());
     if (interrupted) {
-        window->statusBar()->showMessage(tr("Незавершённых правок ссылок: %1. Доступно восстановление в меню «Проект».").arg(interrupted), 20000);
+        window->statusBar()->showMessage(tr("Незавершённых правок проекта: %1. Доступно восстановление в меню «Проект».").arg(interrupted), 20000);
     }
     rename->setShortcut(QKeySequence(Qt::Key_F2));
     rename->setShortcutContext(Qt::WidgetWithChildrenShortcut);
@@ -70,6 +72,7 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
         checkDocument->setEnabled(!document->filePath().isEmpty());
         checkProject->setEnabled(open);
         rewrite->setEnabled(open);
+        replace->setEnabled(open);
         rename->setEnabled(open && tree->currentIndex().isValid());
         moveAction->setEnabled(open && tree->currentIndex().isValid());
     };
@@ -77,6 +80,16 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     connect(document, &DocumentSession::filePathChanged, this, update);
     connect(tree->selectionModel(), &QItemSelectionModel::currentChanged, this, update);
     update();
+}
+
+void WorkspaceActions::replaceText()
+{
+    if (auto* existing = m_window->findChild<ProjectReplaceDialog*>("projectReplaceDialog")) {
+        if (existing->isVisible()) { existing->raise(); existing->activateWindow(); return; }
+        existing->setObjectName({}); existing->close();
+    }
+    auto* dialog = new ProjectReplaceDialog(m_workspace, m_document, m_journals, m_window);
+    dialog->show();
 }
 
 void WorkspaceActions::rewriteLinks(bool recovery)

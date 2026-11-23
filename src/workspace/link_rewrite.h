@@ -1,22 +1,17 @@
 #pragma once
 
-#include "project_files.h"
-#include <QByteArray>
-#include <QList>
-#include <QMap>
+#include "project_transaction.h"
 
 namespace LinkRewrite {
-using Progress = std::function<void(const QString&, int)>;
+using Progress = ProjectTransaction::Progress;
 struct Change { QString path; int line; QString before; QString after; QString target; };
-struct File { QString relative; QByteArray original; QByteArray replacement; };
-struct Plan {
-    QString root, oldPath, newPath, error;
-    QMap<QString, QByteArray> checked;
-    QList<File> files;
+using File = ProjectTransaction::File;
+struct Plan : ProjectTransaction::Plan {
+    QString oldPath, newPath;
     QList<Change> changes;
 };
-struct Result { bool success = false; QString error; QString journal; };
-struct Pending { QString id, root, error; int files = 0; };
+using Result = ProjectTransaction::Result;
+using Pending = ProjectTransaction::Pending;
 
 Plan prepare(const QString& root, const QString& oldPath, const QString& newPath,
              const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {});
