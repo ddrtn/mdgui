@@ -1,6 +1,8 @@
 #include "workspace_actions.h"
 #include "action_icons.h"
 #include "attachment_dialog.h"
+#include "link_rewrite_dialog.h"
+#include "workspace/link_rewrite.h"
 #include "workspace/workspace_controller.h"
 #include "workspace/workspace_model.h"
 #include "workspace/workspace_links.h"
@@ -11,18 +13,22 @@
 #include <QFileInfo>
 #include <QInputDialog>
 #include <QItemSelectionModel>
+#include <QLineEdit>
 #include <QMainWindow>
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QStatusBar>
+#include <QStandardPaths>
 #include <QToolBar>
 #include <QTreeView>
 #include <functional>
 
 WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
-    WorkspaceController* workspace, DocumentSession* document)
-    : QObject(window), m_window(window), m_tree(tree), m_workspace(workspace), m_document(document)
+    WorkspaceController* workspace, DocumentSession* document, const QString& journals)
+    : QObject(window), m_window(window), m_tree(tree), m_workspace(workspace), m_document(document),
+      m_journals(journals.isEmpty() ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)
+          + "/link-transactions" : journals)
 {
     auto* menu = new QMenu(tr("Проект"), window);
     if (auto* help = window->findChild<QMenu*>("helpMenu")) {
@@ -47,6 +53,12 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
                               [this] { checkAttachments(false); });
     auto* checkProject = add(tr("Проверить вложения проекта…"), "checkProjectAttachments", "search",
                              [this] { checkAttachments(true); });
+    auto* rewrite = add(tr("Исправить ссылки проекта…"), "rewriteProjectLinks", "link", [this] { rewriteLinks(false); });
+    add(tr("Восстановить правку ссылок…"), "recoverProjectLinks", "recent", [this] { rewriteLinks(true); });
+    const int interrupted = static_cast<int>(LinkRewrite::pending(m_journals).size());
+    if (interrupted) {
+        window->statusBar()->showMessage(tr("Незавершённых правок ссылок: %1. Доступно восстановление в меню «Проект».").arg(interrupted), 20000);
+    }
     rename->setShortcut(QKeySequence(Qt::Key_F2));
     rename->setShortcutContext(Qt::WidgetWithChildrenShortcut);
     if (auto* tools = window->findChild<QToolBar*>("workspaceTools")) {
@@ -57,6 +69,7 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
         file->setEnabled(open); folder->setEnabled(open);
         checkDocument->setEnabled(!document->filePath().isEmpty());
         checkProject->setEnabled(open);
+        rewrite->setEnabled(open);
         rename->setEnabled(open && tree->currentIndex().isValid());
         moveAction->setEnabled(open && tree->currentIndex().isValid());
     };
@@ -64,6 +77,18 @@ WorkspaceActions::WorkspaceActions(QMainWindow* window, QTreeView* tree,
     connect(document, &DocumentSession::filePathChanged, this, update);
     connect(tree->selectionModel(), &QItemSelectionModel::currentChanged, this, update);
     update();
+}
+
+void WorkspaceActions::rewriteLinks(bool recovery)
+{
+    const QString name = recovery ? "linkRecoveryDialog" : "linkRewriteDialog";
+    if (auto* existing = m_window->findChild<LinkRewriteDialog*>(name)) { existing->raise(); existing->activateWindow(); return; }
+    auto* dialog = new LinkRewriteDialog(m_workspace, m_document, m_journals, recovery, m_window);
+    if (!recovery && !m_lastSource.isEmpty() && m_lastRoot == m_workspace->rootPath()) {
+        dialog->findChild<QLineEdit*>("oldLinkPath")->setText(m_lastSource);
+        dialog->findChild<QLineEdit*>("newLinkPath")->setText(m_lastTarget);
+    }
+    dialog->show();
 }
 
 void WorkspaceActions::checkAttachments(bool project)
@@ -128,7 +153,8 @@ void WorkspaceActions::move(bool rename)
     if (!report.error.isEmpty()) { error(report.error); return; }
     if (report.affected > 0) {
         QMessageBox confirm(QMessageBox::Warning, tr("Затронутые ссылки"),
-            tr("Затронутых относительных ссылок: %1. Ссылки потребуется исправить вручную. "
+            tr("Затронутых относительных ссылок: %1. Перенос не исправляет ссылки. "
+               "Для отдельной правки доступна команда «Исправить ссылки проекта…». "
                "Рекомендуемые адреса приведены в подробностях. Продолжить?")
                 .arg(report.affected), QMessageBox::Yes | QMessageBox::Cancel, m_window);
         confirm.setObjectName(QStringLiteral("projectLinksWarning"));
@@ -148,5 +174,6 @@ void WorkspaceActions::move(bool rename)
     }
     QString message;
     if (!m_workspace->moveEntry(source, target, &message)) { error(message); return; }
+    m_lastSource = source; m_lastTarget = target; m_lastRoot = m_workspace->rootPath();
     m_window->statusBar()->showMessage(tr("Перемещено: %1 → %2").arg(source, target), 10000);
 }

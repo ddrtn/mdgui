@@ -194,6 +194,7 @@ void AttachmentTests::dialogNavigation()
     window.setDisplayMode(MainWindow::DisplayMode::Preview);
     action->trigger();
     auto* dialog = window.findChild<AttachmentDialog*>();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
     QVERIFY(dialog && dialog->isVisible());
     auto* results = dialog->findChild<QTreeWidget*>("attachmentResults");
     QCOMPARE(results->topLevelItemCount(), 1);
@@ -220,6 +221,7 @@ void AttachmentTests::staleReport()
     auto* action = window.findChild<QAction*>("checkDocumentAttachments");
     action->trigger();
     auto* dialog = window.findChild<AttachmentDialog*>();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
     auto* results = dialog->findChild<QTreeWidget*>("attachmentResults");
     results->setCurrentItem(results->topLevelItem(0));
     window.editor()->insertPlainText("changed ");
@@ -231,8 +233,10 @@ void AttachmentTests::staleReport()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     action->trigger();
     dialog = window.findChild<AttachmentDialog*>();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
     QVERIFY(write(d.filePath("missing.png"), "resource"));
     dialog->findChild<QPushButton*>("refreshAttachments")->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!dialog->isScanning(), 15000);
     QCOMPARE(dialog->findChild<QTreeWidget*>("attachmentResults")->topLevelItemCount(), 0);
     QVERIFY(!dialog->findChild<QPushButton*>("locateAttachment")->isEnabled());
     window.editor()->undo();
@@ -251,6 +255,7 @@ void AttachmentTests::otherDocumentNavigation()
     window.editor()->insertPlainText("unsaved ");
     window.findChild<QAction*>("checkProjectAttachments")->trigger();
     auto* dialog = window.findChild<AttachmentDialog*>();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
     auto* results = dialog->findChild<QTreeWidget*>("attachmentResults");
     QCOMPARE(results->topLevelItemCount(), 1);
     results->setCurrentItem(results->topLevelItem(0));
@@ -266,6 +271,7 @@ void AttachmentTests::otherDocumentNavigation()
     QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     window.findChild<QAction*>("checkProjectAttachments")->trigger();
     dialog = window.findChild<AttachmentDialog*>();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog && !dialog->isScanning(), 15000);
     results = dialog->findChild<QTreeWidget*>("attachmentResults");
     results->setCurrentItem(results->topLevelItem(0));
     dialog->findChild<QPushButton*>("locateAttachment")->click();

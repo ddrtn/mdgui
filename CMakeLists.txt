@@ -76,6 +76,8 @@ add_library(mdgui_core STATIC
     src/app/workspace_actions.h
     src/app/attachment_dialog.cpp
     src/app/attachment_dialog.h
+    src/app/link_rewrite_dialog.cpp
+    src/app/link_rewrite_dialog.h
     src/document/document_session.cpp
     src/document/document_session.h
     src/document/document_recovery.cpp
@@ -158,6 +160,12 @@ add_library(mdgui_core STATIC
     src/workspace/workspace_links.h
     src/workspace/attachment_check.cpp
     src/workspace/attachment_check.h
+    src/workspace/project_files.cpp
+    src/workspace/project_files.h
+    src/workspace/project_job.cpp
+    src/workspace/project_job.h
+    src/workspace/link_rewrite.cpp
+    src/workspace/link_rewrite.h
 )
 target_include_directories(mdgui_core PUBLIC src)
 target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
@@ -208,6 +216,7 @@ install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES
     docs/DOCUMENT_NAVIGATION.md
     docs/PROJECT_OPERATIONS.md
     docs/ATTACHMENTS.md
+    docs/LINK_REWRITE.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -250,6 +259,14 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_project_tasks_tests tests/unit/project_tasks_tests.cpp)
+    target_link_libraries(mdgui_project_tasks_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_project_tasks_tests COMMAND mdgui_project_tasks_tests)
+    add_test(NAME mdgui_project_tasks_hidpi_tests COMMAND mdgui_project_tasks_tests rewriteDialog)
+    set_tests_properties(mdgui_project_tasks_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_project_tasks_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_attachment_tests tests/unit/attachment_tests.cpp)
     target_link_libraries(mdgui_attachment_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_attachment_tests COMMAND mdgui_attachment_tests)

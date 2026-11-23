@@ -13,7 +13,7 @@ class WorkspaceActions : public QObject {
     Q_OBJECT
 public:
     WorkspaceActions(QMainWindow* window, QTreeView* tree, WorkspaceController* workspace,
-                     DocumentSession* document);
+                     DocumentSession* document, const QString& journals = {});
 signals:
     void sourceRequested(const QString& path, int position, int length, const QByteArray& sourceHash);
 private:
@@ -21,8 +21,13 @@ private:
     void move(bool rename);
     void error(const QString& message);
     void checkAttachments(bool project);
+    void rewriteLinks(bool recovery);
     QMainWindow* m_window;
     QTreeView* m_tree;
     WorkspaceController* m_workspace;
     DocumentSession* m_document;
+    QString m_journals;
+    QString m_lastSource;
+    QString m_lastTarget;
+    QString m_lastRoot;
 };

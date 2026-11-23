@@ -325,7 +325,9 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     setActionIcon(navigation->dock()->toggleViewAction(), QStringLiteral("sidebar"));
     viewMenu->addAction(navigation->syncAction());
     setActionIcon(navigation->syncAction(), QStringLiteral("split"));
-    auto* projectActions = new WorkspaceActions(this, m_tree, m_workspace, m_session);
+    auto* projectActions = new WorkspaceActions(this, m_tree, m_workspace, m_session,
+        (settings.format() == QSettings::IniFormat ? QFileInfo(settings.fileName()).absolutePath()
+            : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) + "/link-transactions");
     connect(projectActions, &WorkspaceActions::sourceRequested, this,
         [this](const QString& path, int position, int length, const QByteArray& expectedHash) {
             const auto stale = [this] {

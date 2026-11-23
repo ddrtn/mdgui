@@ -3,6 +3,7 @@
 #include <QByteArray>
 #include <QList>
 #include <QString>
+#include "project_files.h"
 
 class DocumentSession;
 
@@ -28,7 +29,18 @@ struct Report {
     int checkedFiles = 0;
     bool complete = true;
     QString error;
+    bool cancelled = false;
 };
+
+struct Request {
+    QString root;
+    QString activePath;
+    QString activeText;
+    bool project = false;
+    Limits limits;
+};
+using Progress = std::function<void(const QString&, int)>;
+Report run(const Request& request, const ProjectFiles::Cancel& cancelled = {}, const Progress& progress = {});
 
 QByteArray sourceHash(const QString& text);
 Report document(const DocumentSession& document, const Limits& limits = {});
