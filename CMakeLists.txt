@@ -72,6 +72,8 @@ add_library(mdgui_core STATIC
     src/app/document_changes_bar.h
     src/app/document_navigation.cpp
     src/app/document_navigation.h
+    src/app/workspace_actions.cpp
+    src/app/workspace_actions.h
     src/document/document_session.cpp
     src/document/document_session.h
     src/document/document_recovery.cpp
@@ -148,6 +150,8 @@ add_library(mdgui_core STATIC
     src/workspace/workspace_model.h
     src/workspace/workspace_controller.cpp
     src/workspace/workspace_controller.h
+    src/workspace/workspace_links.cpp
+    src/workspace/workspace_links.h
 )
 target_include_directories(mdgui_core PUBLIC src)
 target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
@@ -196,6 +200,7 @@ install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES
     docs/DOCUMENT_RECOVERY.md
     docs/DOCUMENT_SAVING.md
     docs/DOCUMENT_NAVIGATION.md
+    docs/PROJECT_OPERATIONS.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
@@ -238,6 +243,14 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_project_operations_tests tests/unit/project_operations_tests.cpp)
+    target_link_libraries(mdgui_project_operations_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_project_operations_tests COMMAND mdgui_project_operations_tests)
+    add_test(NAME mdgui_project_operations_hidpi_tests COMMAND mdgui_project_operations_tests dialogs)
+    set_tests_properties(mdgui_project_operations_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_project_operations_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_navigation_tests tests/unit/navigation_tests.cpp)
     target_link_libraries(mdgui_navigation_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_navigation_tests COMMAND mdgui_navigation_tests)

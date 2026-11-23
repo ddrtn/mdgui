@@ -45,7 +45,7 @@ public:
     bool moveRows(const QModelIndex& sourceParent, int sourceRow, int count,
                   const QModelIndex& destinationParent, int destinationChild) override;
 
-    static WorkspaceScan scan(const QString& rootPath);
+    static WorkspaceScan scan(const QString& rootPath, const QStringList& visibleDirectories = {});
     void replaceTree(const QString& rootPath, std::unique_ptr<WorkspaceNode> root,
                      const QMap<QString, QStringList>& order);
     QString rootPath() const;

@@ -1,4 +1,5 @@
 #include "workspace_model.h"
+#include "layout_store.h"
 
 #include <QApplication>
 #include <QDir>
@@ -55,7 +56,8 @@ void readIdentity(WorkspaceNode* node, const QString& path)
 }
 
 std::unique_ptr<WorkspaceNode> scanDirectory(const QString& path, const QString& relative,
-                                            WorkspaceNode* parent, WorkspaceScan* result)
+                                            WorkspaceNode* parent, WorkspaceScan* result,
+                                            const QSet<QString>& visibleDirectories)
 {
     auto node = std::make_unique<WorkspaceNode>();
     node->name = QFileInfo(path).fileName();
@@ -83,8 +85,9 @@ std::unique_ptr<WorkspaceNode> scanDirectory(const QString& path, const QString&
         const QString childPath = relative == QStringLiteral(".") ? entry.fileName()
                                     : relative + QLatin1Char('/') + entry.fileName();
         if (entry.isDir()) {
-            auto child = scanDirectory(entry.absoluteFilePath(), childPath, node.get(), result);
-            if (!child->children.empty() || !entry.isReadable()) {
+            auto child = scanDirectory(entry.absoluteFilePath(), childPath, node.get(), result,
+                                       visibleDirectories);
+            if (!child->children.empty() || !entry.isReadable() || visibleDirectories.contains(childPath)) {
                 node->children.push_back(std::move(child));
             }
         } else if (entry.isFile() && (entry.suffix().compare(QStringLiteral("md"), Qt::CaseInsensitive) == 0
@@ -298,10 +301,19 @@ bool WorkspaceModel::moveRows(const QModelIndex& sourceParent, int sourceRow, in
     return true;
 }
 
-WorkspaceScan WorkspaceModel::scan(const QString& rootPath)
+WorkspaceScan WorkspaceModel::scan(const QString& rootPath, const QStringList& visibleDirectories)
 {
     WorkspaceScan result;
-    result.root = scanDirectory(rootPath, QStringLiteral("."), nullptr, &result);
+    QSet<QString> visible;
+    for (QString path : visibleDirectories) {
+        while (LayoutStore::isSafeRelativePath(path)) {
+            visible.insert(path);
+            const int slash = static_cast<int>(path.lastIndexOf('/'));
+            if (slash < 0) { break; }
+            path.truncate(slash);
+        }
+    }
+    result.root = scanDirectory(rootPath, QStringLiteral("."), nullptr, &result, visible);
     return result;
 }
 

@@ -25,6 +25,10 @@ public:
     void setExpanded(const QString& relativePath, bool expanded);
     void setSelected(const QString& relativePath);
     void setActiveDocument(const QString& absolutePath);
+    bool createEntry(const QString& parent, const QString& name, bool directory,
+                     QString* error = nullptr);
+    bool moveEntry(const QString& source, const QString& target, QString* error = nullptr);
+    bool safePath(const QString& relative, bool allowRoot = false) const;
 
 signals:
     void treeAboutToChange();

@@ -3,6 +3,8 @@
 
 #include <QDir>
 #include <QFileInfo>
+#include <QFile>
+#include <QStorageInfo>
 #include <QSet>
 
 namespace {
@@ -92,16 +94,18 @@ bool WorkspaceController::openDirectory(const QString& path, QString* error)
         }
         return false;
     }
-    auto scanned = WorkspaceModel::scan(root);
+    const auto previousStore = m_store;
+    WorkspaceLayout layout;
+    QString layoutWarning;
+    m_store.load(root, &layout, &layoutWarning);
+    auto scanned = WorkspaceModel::scan(root, layout.order.keys());
     if (!QFileInfo(root).isDir() || !QFileInfo(root).isReadable()) {
         if (error) {
             *error = tr("Каталог исчез или стал недоступен во время сканирования: %1").arg(root);
         }
+        m_store = previousStore;
         return false;
     }
-    WorkspaceLayout layout;
-    QString layoutWarning;
-    m_store.load(root, &layout, &layoutWarning);
     m_refreshTimer.stop();
     m_saveTimer.stop();
     emit treeAboutToChange();
@@ -187,7 +191,7 @@ void WorkspaceController::refresh()
         return;
     }
     const auto previousIdentities = m_model->identities();
-    auto scanned = WorkspaceModel::scan(m_rootPath);
+    auto scanned = WorkspaceModel::scan(m_rootPath, m_layout.order.keys());
     // Build identity lookup without changing the visible model yet.
     QMap<QString, QString> newIdentities;
     QSet<QString> newPaths;
@@ -299,4 +303,124 @@ void WorkspaceController::setActiveDocument(const QString& path)
         m_model->setActiveDocument(relative);
         scheduleSave();
     }
+}
+
+bool WorkspaceController::safePath(const QString& relative, bool allowRoot) const
+{
+    if (m_rootPath.isEmpty() || !LayoutStore::isSafeRelativePath(relative, allowRoot)
+        || relative.contains(QLatin1Char('\\'))
+        || QFileInfo(m_rootPath).canonicalFilePath() != m_rootPath) { return false; }
+    QString absolute = m_rootPath;
+    const auto parts = relative == "." ? QStringList() : relative.split('/');
+    for (int i = 0; i < parts.size(); ++i) {
+        const auto& name = parts[i];
+        if (name.endsWith('.') || name.endsWith(' ')
+            || name.compare(".git", Qt::CaseInsensitive) == 0
+            || name.compare(".mdgui", Qt::CaseInsensitive) == 0) { return false; }
+        for (const auto character : name) {
+            if (character.unicode() < 32 || QStringLiteral("<>:\"|?*").contains(character)) { return false; }
+        }
+        absolute = QDir(absolute).filePath(name);
+        const QFileInfo info(absolute);
+        if (info.isSymLink()) { return false; }
+#ifdef Q_OS_WIN
+        if (info.isJunction()) { return false; }
+#endif
+        if (i + 1 < parts.size() && !info.isDir()) { return false; }
+    }
+    return true;
+}
+
+bool WorkspaceController::createEntry(const QString& parent, const QString& name,
+                                      bool directory, QString* error)
+{
+    const auto fail = [&](const QString& message) { if (error) { *error = message; } return false; };
+    const QString relative = parent == "." ? name : parent + '/' + name;
+    if (name.isEmpty() || name.contains('/') || name.contains('\\')
+        || !safePath(parent, true) || !safePath(relative)
+        || !QFileInfo(QDir(m_rootPath).filePath(parent)).isDir()) {
+        return fail(tr("Выберите обычный каталог проекта и допустимое имя без разделителей пути."));
+    }
+    if (!directory && QFileInfo(name).suffix().compare("md", Qt::CaseInsensitive) != 0
+        && QFileInfo(name).suffix().compare("markdown", Qt::CaseInsensitive) != 0) {
+        return fail(tr("Для документа нужно расширение .md или .markdown."));
+    }
+    const QString absolute = QDir(m_rootPath).filePath(relative);
+    if (QFileInfo::exists(absolute) || QFileInfo(absolute).isSymLink()) {
+        return fail(tr("Файл или каталог с таким именем уже существует."));
+    }
+    if (!flush(error)) { return false; }
+    bool created = false;
+    if (directory) { created = QDir().mkdir(absolute); }
+    else { QFile file(absolute); created = file.open(QIODevice::WriteOnly | QIODevice::NewOnly); }
+    if (!created) { return fail(tr("Не удалось создать: %1").arg(relative)); }
+    auto next = m_layout;
+    next.order[parent].append(name);
+    if (directory) { next.order[relative] = {}; }
+    if (parent != "." && !next.expanded.contains(parent)) { next.expanded.append(parent); }
+    next.selected = relative;
+    if (!m_store.save(next, error)) {
+        const bool reverted = directory ? QDir().rmdir(absolute)
+            : (!QFileInfo(absolute).isSymLink() && QFileInfo(absolute).size() == 0 && QFile::remove(absolute));
+        if (!reverted) {
+            if (error) { *error += tr("\nСозданный объект не удалён: он изменён или недоступен."); }
+            refresh();
+        }
+        return false;
+    }
+    m_layout = next;
+    m_dirty = false;
+    refresh();
+    return true;
+}
+
+bool WorkspaceController::moveEntry(const QString& source, const QString& target, QString* error)
+{
+    const auto fail = [&](const QString& message) { if (error) { *error = message; } return false; };
+    const QString parent = QFileInfo(target).path();
+    if (!safePath(source) || !safePath(target) || source == target
+        || target.startsWith(source + '/') || !safePath(parent, true)) {
+        return fail(tr("Нельзя переместить корень, служебный путь, ссылку или каталог внутрь себя."));
+    }
+    const QString from = QDir(m_rootPath).filePath(source), to = QDir(m_rootPath).filePath(target);
+    const QFileInfo info(from);
+    if ((!info.isFile() && !info.isDir()) || !QFileInfo(QDir(m_rootPath).filePath(parent)).isDir()) {
+        return fail(tr("Источник или каталог назначения недоступен."));
+    }
+    if (QFileInfo::exists(to) || QFileInfo(to).isSymLink()) {
+        return fail(tr("Назначение уже существует; перезапись не выполняется."));
+    }
+    const QStorageInfo sourceStorage(from), targetStorage(QFileInfo(to).absolutePath());
+    if (sourceStorage.device() != targetStorage.device()
+        || sourceStorage.rootPath() != targetStorage.rootPath()) {
+        return fail(tr("Перемещение между файловыми системами пока не поддерживается."));
+    }
+    if (!info.isDir() && QFileInfo(target).suffix().compare("md", Qt::CaseInsensitive) != 0
+        && QFileInfo(target).suffix().compare("markdown", Qt::CaseInsensitive) != 0) {
+        return fail(tr("Сохраните расширение .md или .markdown."));
+    }
+    if (!flush(error)) { return false; }
+    auto next = m_layout;
+    const QString previousActive = next.activeDocument;
+    remapLayout(&next, {{source, target}});
+    const QString name = QFileInfo(target).fileName();
+    if (!next.order[parent].contains(name)) { next.order[parent].append(name); }
+    if (parent != "." && !next.expanded.contains(parent)) { next.expanded.append(parent); }
+    next.selected = target;
+    if (!QDir(m_rootPath).rename(source, target)) { return fail(tr("Не удалось переместить: %1").arg(source)); }
+    if (!m_store.save(next, error)) {
+        if (!QDir(m_rootPath).rename(target, source)) {
+            if (error) { *error += tr("\nНе удалось вернуть объект на прежнее место; дерево обновлено."); }
+            refresh();
+        }
+        return false;
+    }
+    m_layout = next;
+    m_dirty = false;
+    refresh();
+    if (!previousActive.isEmpty() && previousActive != m_layout.activeDocument) {
+        emit activeDocumentRenamed(QDir(m_rootPath).filePath(previousActive),
+                                  QDir(m_rootPath).filePath(m_layout.activeDocument));
+    }
+    return true;
 }

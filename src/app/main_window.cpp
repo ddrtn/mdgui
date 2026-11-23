@@ -12,6 +12,7 @@
 #include "save_as_dialog.h"
 #include "document_changes_bar.h"
 #include "document_navigation.h"
+#include "workspace_actions.h"
 
 #include "document/document_session.h"
 #include "document/document_recovery.h"
@@ -323,6 +324,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     setActionIcon(navigation->dock()->toggleViewAction(), QStringLiteral("sidebar"));
     viewMenu->addAction(navigation->syncAction());
     setActionIcon(navigation->syncAction(), QStringLiteral("split"));
+    new WorkspaceActions(this, m_tree, m_workspace, m_session);
     restoreSettings();
     updateStatus();
     updateDocumentStatistics();
