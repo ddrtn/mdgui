@@ -3,6 +3,8 @@
 #include <QMainWindow>
 
 class QAction;
+class QCheckBox;
+namespace TextSearch { struct Query; }
 class DocumentSession;
 class DocumentRecovery;
 class ExportService;
@@ -79,6 +81,12 @@ private:
     void newDocument();
     void showSearch();
     void findText(bool backwards = false);
+    void showReplace();
+    void replaceNext();
+    void replaceAll();
+    void showProjectSearch();
+    TextSearch::Query searchQuery() const;
+    void locateSource(const QString& path, int position, int length, const QByteArray& expectedHash);
     void goToLine();
     void chooseExport();
 
@@ -99,6 +107,11 @@ private:
     QLabel* m_encodingLabel;
     QWidget* m_searchBar;
     QLineEdit* m_searchInput;
+    QWidget* m_replaceRow = nullptr;
+    QLineEdit* m_replaceInput = nullptr;
+    QCheckBox* m_searchCase = nullptr;
+    QCheckBox* m_searchWords = nullptr;
+    QAction* m_projectSearchAction = nullptr;
     QAction* m_modeActions[3]{};
     QAction* m_swapPanelsAction = nullptr;
     QAction* m_undoAction = nullptr;

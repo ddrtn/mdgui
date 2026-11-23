@@ -13,6 +13,8 @@
 #include "document_changes_bar.h"
 #include "document_navigation.h"
 #include "workspace_actions.h"
+#include "project_search_dialog.h"
+#include "document/text_search.h"
 
 #include "document/document_session.h"
 #include "document/document_recovery.h"
@@ -27,6 +29,8 @@
 
 #include <QAction>
 #include <QActionGroup>
+#include <QCheckBox>
+#include <QShortcut>
 #include <QApplication>
 #include <QCloseEvent>
 #include <QClipboard>
@@ -107,7 +111,10 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     connect(changes, &DocumentChangesBar::notification, this,
             [this](const QString& text) { statusBar()->showMessage(text, 15000); });
     centralLayout->addWidget(m_documentSplitter, 1);
-    auto* searchLayout = new QHBoxLayout(m_searchBar);
+    m_searchBar->setObjectName(QStringLiteral("searchBar"));
+    auto* searchPanel = new QVBoxLayout(m_searchBar);
+    auto* searchLayout = new QHBoxLayout;
+    searchPanel->addLayout(searchLayout);
     searchLayout->addWidget(new QLabel(tr("Найти:"), m_searchBar));
     m_searchInput->setObjectName(QStringLiteral("searchInput"));
     m_searchInput->setClearButtonEnabled(true);
@@ -118,6 +125,31 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     searchLayout->addWidget(previous);
     searchLayout->addWidget(next);
     searchLayout->addWidget(closeSearch);
+    auto* options = new QHBoxLayout;
+    m_searchCase = new QCheckBox(tr("Учитывать регистр"), m_searchBar);
+    m_searchCase->setObjectName(QStringLiteral("searchCaseSensitive"));
+    m_searchWords = new QCheckBox(tr("Только целые слова"), m_searchBar);
+    m_searchWords->setObjectName(QStringLiteral("searchWholeWords"));
+    options->addWidget(m_searchCase); options->addWidget(m_searchWords); options->addStretch();
+    searchPanel->addLayout(options);
+    m_replaceRow = new QWidget(m_searchBar);
+    auto* replaceLayout = new QHBoxLayout(m_replaceRow);
+    replaceLayout->setContentsMargins(0, 0, 0, 0);
+    replaceLayout->addWidget(new QLabel(tr("Заменить на:"), m_replaceRow));
+    m_replaceInput = new QLineEdit(m_replaceRow);
+    m_replaceInput->setObjectName(QStringLiteral("replaceInput"));
+    m_replaceInput->setClearButtonEnabled(true);
+    replaceLayout->addWidget(m_replaceInput, 1);
+    auto* replace = new QPushButton(tr("Заменить и далее"), m_replaceRow);
+    replace->setObjectName(QStringLiteral("replaceNextButton"));
+    replace->setToolTip(tr("Заменить выделенное совпадение или ближайшее следующее в исходном Markdown"));
+    auto* replaceEverywhere = new QPushButton(tr("Заменить всё"), m_replaceRow);
+    replaceEverywhere->setObjectName(QStringLiteral("replaceAllButton"));
+    replaceLayout->addWidget(replace); replaceLayout->addWidget(replaceEverywhere);
+    searchPanel->addWidget(m_replaceRow); m_replaceRow->hide();
+    connect(replace, &QPushButton::clicked, this, &MainWindow::replaceNext);
+    connect(replaceEverywhere, &QPushButton::clicked, this, &MainWindow::replaceAll);
+    connect(m_replaceInput, &QLineEdit::returnPressed, this, &MainWindow::replaceNext);
     centralLayout->addWidget(m_searchBar);
     m_searchBar->hide();
     setCentralWidget(central);
@@ -235,11 +267,15 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     connect(m_searchInput, &QLineEdit::returnPressed, this, [this] { findText(); });
     connect(next, &QPushButton::clicked, this, [this] { findText(); });
     connect(previous, &QPushButton::clicked, this, [this] { findText(true); });
-    connect(closeSearch, &QPushButton::clicked, this, [this] {
+    const auto closeFind = [this] {
         m_searchBar->hide();
         (m_mode == DisplayMode::Preview ? static_cast<QWidget*>(m_preview)
                                        : static_cast<QWidget*>(m_editor))->setFocus();
-    });
+    };
+    connect(closeSearch, &QPushButton::clicked, this, closeFind);
+    auto* closeFindShortcut = new QShortcut(QKeySequence(Qt::Key_Escape), m_searchBar);
+    closeFindShortcut->setContext(Qt::WidgetWithChildrenShortcut);
+    connect(closeFindShortcut, &QShortcut::activated, this, closeFind);
     m_statisticsLabel->setObjectName(QStringLiteral("documentStatistics"));
     m_statisticsLabel->setAccessibleName(tr("Статистика документа"));
     m_statisticsLabel->setToolTip(tr("Статистика исходного Markdown, включая разметку. "
@@ -328,29 +364,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
     auto* projectActions = new WorkspaceActions(this, m_tree, m_workspace, m_session,
         (settings.format() == QSettings::IniFormat ? QFileInfo(settings.fileName()).absolutePath()
             : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) + "/link-transactions");
-    connect(projectActions, &WorkspaceActions::sourceRequested, this,
-        [this](const QString& path, int position, int length, const QByteArray& expectedHash) {
-            const auto stale = [this] {
-                statusBar()->showMessage(tr("Документ изменился после проверки вложений. Проверьте его снова."), 15000);
-            };
-            if (path != m_session->filePath()) {
-                DocumentSession candidate;
-                QString error;
-                if (!candidate.openFile(path, &error)) { statusBar()->showMessage(error, 15000); return; }
-                if (AttachmentCheck::sourceHash(candidate.sourceText()) != expectedHash) { stale(); return; }
-                if (!maybeSave()) { return; }
-                if (!openDocument(path, &error)) { statusBar()->showMessage(error, 15000); return; }
-            }
-            if (AttachmentCheck::sourceHash(m_session->sourceText()) != expectedHash) { stale(); return; }
-            if (m_mode == DisplayMode::Preview) { setDisplayMode(DisplayMode::Split); }
-            auto cursor = m_editor->textCursor();
-            const int last = m_session->document()->characterCount() - 1;
-            cursor.setPosition(qBound(0, position, last));
-            cursor.setPosition(qBound(0, position + length, last), QTextCursor::KeepAnchor);
-            m_editor->setTextCursor(cursor);
-            m_editor->centerCursor();
-            m_editor->setFocus();
-        });
+    connect(projectActions, &WorkspaceActions::sourceRequested, this, &MainWindow::locateSource);
     restoreSettings();
     updateStatus();
     updateDocumentStatistics();
@@ -432,7 +446,8 @@ void MainWindow::createActions()
     toolBar->addAction(m_undoAction);
     toolBar->addAction(m_redoAction);
     editMenu->addSeparator();
-    toolBar->addAction(addAction(editMenu, tr("Найти…"), QKeySequence::Find, [this] { showSearch(); }));
+    toolBar->addAction(addAction(editMenu, tr("Найти…"), QKeySequence::Find,
+        [this] { m_replaceRow->hide(); showSearch(); }));
     addAction(editMenu, tr("Найти далее"), QKeySequence::FindNext, [this] { findText(); });
     addAction(editMenu, tr("Найти назад"), QKeySequence::FindPrevious,
               [this] { findText(true); });
@@ -506,6 +521,16 @@ void MainWindow::createActions()
     decorate(fileMenu, {"new", "open", "folder", "save", "save-as", "export", "quit"});
     decorate(editMenu, {"undo", "redo", "search", "next", "previous", "line", "up", "down"});
     decorate(viewMenu, {"editor", "preview", "split", "swap-panels", "wrap"});
+    editMenu->addSeparator();
+    auto* replace = addAction(editMenu, tr("Заменить в документе…"), QKeySequence::Replace, [this] { showReplace(); });
+    replace->setObjectName(QStringLiteral("replaceAction")); setActionIcon(replace, QStringLiteral("editor"));
+    m_projectSearchAction = addAction(editMenu, tr("Найти в проекте…"), QKeySequence(QStringLiteral("Ctrl+Shift+F")),
+                                     [this] { showProjectSearch(); });
+    m_projectSearchAction->setObjectName(QStringLiteral("projectSearchAction"));
+    setActionIcon(m_projectSearchAction, QStringLiteral("search"));
+    m_projectSearchAction->setEnabled(!m_workspace->rootPath().isEmpty());
+    connect(m_workspace, &WorkspaceController::treeChanged, this,
+        [this] { m_projectSearchAction->setEnabled(!m_workspace->rootPath().isEmpty()); });
     createThemeMenu(viewMenu);
     createDocumentActions(fileMenu);
     createFormattingActions();
@@ -925,6 +950,7 @@ void MainWindow::setDisplayMode(DisplayMode mode)
     m_swapPanelsAction->setEnabled(mode == DisplayMode::Split);
     m_formatToolBar->setVisible(mode != DisplayMode::Preview);
     m_formatMenu->setEnabled(mode != DisplayMode::Preview);
+    m_replaceRow->setEnabled(mode != DisplayMode::Preview);
     updateImageActions();
     for (auto* action : m_formatMenu->actions()) {
         action->setEnabled(mode != DisplayMode::Preview);
@@ -1495,30 +1521,98 @@ void MainWindow::showSearch()
     m_searchInput->selectAll();
 }
 
+TextSearch::Query MainWindow::searchQuery() const
+{
+    return {m_searchInput->text(), m_searchCase->isChecked(), m_searchWords->isChecked()};
+}
+
 void MainWindow::findText(bool backwards)
 {
-    const QString text = m_searchInput->text();
-    if (text.isEmpty()) {
-        showSearch();
-        return;
+    const auto query = searchQuery();
+    if (query.text.isEmpty()) { showSearch(); return; }
+    const bool preview = m_mode == DisplayMode::Preview;
+    auto cursor = preview ? m_preview->textCursor() : m_editor->textCursor();
+    const auto match = TextSearch::find(TextSearch::source(*cursor.document()), query,
+        backwards ? cursor.selectionStart() : cursor.selectionEnd(), backwards);
+    if (!match) { statusBar()->showMessage(tr("Текст не найден"), 3000); return; }
+    cursor.setPosition(match->start); cursor.setPosition(match->start + match->length, QTextCursor::KeepAnchor);
+    if (preview) { m_preview->setTextCursor(cursor); m_preview->ensureCursorVisible(); }
+    else { m_editor->setTextCursor(cursor); m_editor->ensureCursorVisible(); }
+}
+
+void MainWindow::showReplace()
+{
+    if (m_mode == DisplayMode::Preview) { setDisplayMode(DisplayMode::Split); }
+    showSearch(); m_replaceRow->show();
+}
+
+void MainWindow::replaceNext()
+{
+    if (m_mode == DisplayMode::Preview || m_editor->isReadOnly()) { return; }
+    const auto query = searchQuery();
+    if (query.text.isEmpty()) { m_searchInput->setFocus(); return; }
+    const auto text = m_session->sourceText();
+    auto cursor = m_editor->textCursor();
+    std::optional<TextSearch::Match> match;
+    if (cursor.hasSelection() && cursor.selectionEnd() - cursor.selectionStart() == query.text.size()
+        && TextSearch::matchesAt(text, query, cursor.selectionStart())) {
+        match = TextSearch::Match{cursor.selectionStart(), static_cast<int>(query.text.size())};
+    } else { match = TextSearch::find(text, query, cursor.selectionEnd()); }
+    if (!match) { statusBar()->showMessage(tr("Текст не найден"), 3000); return; }
+    const QString replacement = m_replaceInput->text();
+    cursor.setPosition(match->start); cursor.setPosition(match->start + match->length, QTextCursor::KeepAnchor);
+    const bool changed = text.mid(match->start, match->length) != replacement;
+    if (changed) {
+        cursor.beginEditBlock(); cursor.insertText(replacement); cursor.endEditBlock();
+    } else { cursor.clearSelection(); }
+    m_editor->setTextCursor(cursor);
+    findText();
+    statusBar()->showMessage(changed ? tr("Заменено совпадений: 1") : tr("Совпадение уже содержит этот текст"), 4000);
+}
+
+void MainWindow::replaceAll()
+{
+    if (m_mode == DisplayMode::Preview || m_editor->isReadOnly()) { return; }
+    if (m_searchInput->text().isEmpty()) { m_searchInput->setFocus(); return; }
+    const auto result = TextSearch::replaceAll(*m_session->document(), searchQuery(), m_replaceInput->text());
+    statusBar()->showMessage(result.error.isEmpty() ? tr("Заменено совпадений: %1").arg(result.count) : result.error, 6000);
+}
+
+void MainWindow::showProjectSearch()
+{
+    if (m_workspace->rootPath().isEmpty()) { return; }
+    if (auto* existing = findChild<ProjectSearchDialog*>("projectSearchDialog")) {
+        if (existing->isVisible()) { existing->raise(); existing->activateWindow(); return; }
+        existing->setObjectName({}); existing->close();
     }
-    const auto flags = backwards ? QTextDocument::FindBackward : QTextDocument::FindFlags();
-    const auto searchIn = [&text, flags, backwards](auto* widget) {
-        const QTextCursor original = widget->textCursor();
-        if (widget->find(text, flags)) {
-            return true;
-        }
-        widget->moveCursor(backwards ? QTextCursor::End : QTextCursor::Start);
-        if (widget->find(text, flags)) {
-            return true;
-        }
-        widget->setTextCursor(original);
-        return false;
+    auto query = searchQuery();
+    QString selected = m_editor->textCursor().selectedText();
+    if (!selected.isEmpty() && !selected.contains(QChar::ParagraphSeparator)) { query.text = selected; }
+    auto* dialog = new ProjectSearchDialog(m_workspace, m_session, query, this);
+    connect(dialog, &ProjectSearchDialog::sourceRequested, this, &MainWindow::locateSource);
+    dialog->show();
+}
+
+void MainWindow::locateSource(const QString& path, int position, int length, const QByteArray& expectedHash)
+{
+    const auto stale = [this] {
+        statusBar()->showMessage(tr("Документ изменился после поиска или проверки. Обновите результаты."), 15000);
     };
-    const bool found = m_mode == DisplayMode::Preview ? searchIn(m_preview) : searchIn(m_editor);
-    if (!found) {
-        statusBar()->showMessage(tr("Текст не найден"), 3000);
+    if (path != m_session->filePath()) {
+        DocumentSession candidate;
+        QString error;
+        if (!candidate.openFile(path, &error)) { statusBar()->showMessage(error, 15000); return; }
+        if (AttachmentCheck::sourceHash(candidate.sourceText()) != expectedHash) { stale(); return; }
+        if (!maybeSave()) { return; }
+        if (!openDocument(path, &error)) { statusBar()->showMessage(error, 15000); return; }
     }
+    if (AttachmentCheck::sourceHash(m_session->sourceText()) != expectedHash) { stale(); return; }
+    if (m_mode == DisplayMode::Preview) { setDisplayMode(DisplayMode::Split); }
+    auto cursor = m_editor->textCursor();
+    const int last = m_session->document()->characterCount() - 1;
+    cursor.setPosition(qBound(0, position, last));
+    cursor.setPosition(qBound(0, position + length, last), QTextCursor::KeepAnchor);
+    m_editor->setTextCursor(cursor); m_editor->centerCursor(); m_editor->setFocus();
 }
 
 void MainWindow::goToLine()
