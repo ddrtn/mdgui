@@ -52,6 +52,8 @@ add_library(mdgui_core STATIC
     src/app/font_family_picker.h
     src/app/export_page_widget.cpp
     src/app/export_page_widget.h
+    src/app/export_profile_widget.cpp
+    src/app/export_profile_widget.h
     src/app/export_paragraph_widget.cpp
     src/app/export_paragraph_widget.h
     src/app/export_odt_text_widget.cpp
@@ -120,6 +122,8 @@ add_library(mdgui_core STATIC
     src/editor/markdown_highlighter.h
     src/export/export_service.cpp
     src/export/export_service.h
+    src/export/export_profiles.cpp
+    src/export/export_profiles.h
     src/export/export_preparation.cpp
     src/export/export_preparation.h
     src/export/page_options.cpp
@@ -616,6 +620,14 @@ if(BUILD_TESTING)
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_paragraph_tests mdgui_fake_mermaid)
     add_test(NAME mdgui_paragraph_tests COMMAND mdgui_paragraph_tests)
+    add_executable(mdgui_export_profile_tests tests/unit/export_profile_tests.cpp)
+    target_link_libraries(mdgui_export_profile_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_export_profile_tests COMMAND mdgui_export_profile_tests)
+    add_test(NAME mdgui_export_profile_hidpi_tests COMMAND mdgui_export_profile_tests dialogWorkflow)
+    set_tests_properties(mdgui_export_profile_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_export_profile_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_font_tests tests/unit/font_tests.cpp)
     target_link_libraries(mdgui_font_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_font_tests PRIVATE

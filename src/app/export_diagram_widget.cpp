@@ -58,13 +58,28 @@ ExportDiagramWidget::ExportDiagramWidget(QSettings& settings, QWidget* parent) :
 
 DiagramOptions ExportDiagramWidget::options() const
 {
+    auto result = storedOptions();
+    if (!m_paginate->isEnabled()) { result.overflow = DiagramOptions::OverflowPolicy::Warn; }
+    return result;
+}
+
+DiagramOptions ExportDiagramWidget::storedOptions() const
+{
     DiagramOptions result;
     result.dpi = m_dpi->currentData().toInt();
     result.dark = m_dark->isChecked();
     result.keepSourceOnError = m_keepSource->isChecked();
-    result.overflow = m_paginate->isEnabled() && m_paginate->isChecked()
+    result.overflow = m_paginate->isChecked()
         ? DiagramOptions::OverflowPolicy::Paginate : DiagramOptions::OverflowPolicy::Warn;
     return result;
+}
+
+void ExportDiagramWidget::setOptions(const DiagramOptions& options)
+{
+    m_dpi->setCurrentIndex(m_dpi->findData(options.dpi));
+    m_dark->setChecked(options.dark);
+    m_paginate->setChecked(options.overflow != DiagramOptions::OverflowPolicy::Warn);
+    m_keepSource->setChecked(options.keepSourceOnError);
 }
 
 void ExportDiagramWidget::setPaginationSupported(bool supported)

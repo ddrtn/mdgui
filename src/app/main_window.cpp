@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "action_icons.h"
 #include "export_page_widget.h"
+#include "export_profile_widget.h"
 #include "export_paragraph_widget.h"
 #include "export_diagram_widget.h"
 #include "export_odt_text_widget.h"
@@ -1415,6 +1416,8 @@ void MainWindow::chooseExport()
     dialog.setWindowTitle(tr("Экспорт документа"));
     dialog.setMinimumWidth(440);
     auto* layout = new QVBoxLayout(&dialog);
+    auto* profiles = new ExportProfileWidget(m_settings, &dialog);
+    layout->addWidget(profiles);
     auto* tabs = new QTabWidget(&dialog);
     tabs->setObjectName(QStringLiteral("exportTabs"));
     auto* basic = new QWidget(tabs);
@@ -1558,6 +1561,35 @@ void MainWindow::chooseExport()
     odtTextInput->changed = updateOptions;
     htmlTextInput->changed = updateOptions;
     epubTextInput->changed = updateOptions;
+    profiles->capture = [=] {
+        ExportProfile profile;
+        profile.format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
+        auto& options = profile.options;
+        options.pdfFont = fontInput->text().trimmed();
+        options.pdfMonoFont = monoFontInput->text().trimmed();
+        options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
+        options.page = pageInput->options();
+        options.paragraph = paragraphInput->options();
+        options.diagrams = diagramInput->storedOptions();
+        options.odtText = odtTextInput->options();
+        options.htmlText = htmlTextInput->options();
+        options.epubText = epubTextInput->options();
+        return profile;
+    };
+    profiles->apply = [=](const ExportProfile& profile) {
+        const auto& options = profile.options;
+        fontInput->setText(options.pdfFont);
+        monoFontInput->setText(options.pdfMonoFont);
+        sizeInput->setCurrentIndex(sizeInput->findData(static_cast<int>(options.pdfText.size)));
+        pageInput->setOptions(options.page);
+        paragraphInput->setOptions(options.paragraph);
+        diagramInput->setOptions(options.diagrams);
+        odtTextInput->setOptions(options.odtText);
+        htmlTextInput->setOptions(options.htmlText);
+        epubTextInput->setOptions(options.epubText);
+        formatInput->setCurrentIndex(formatInput->findData(static_cast<int>(profile.format)));
+        updateOptions();
+    };
     updateOptions();
     if (dialog.exec() != QDialog::Accepted) {
         return;

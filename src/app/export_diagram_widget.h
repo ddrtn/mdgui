@@ -11,6 +11,8 @@ class ExportDiagramWidget : public QWidget {
 public:
     explicit ExportDiagramWidget(QSettings& settings, QWidget* parent = nullptr);
     DiagramOptions options() const;
+    DiagramOptions storedOptions() const;
+    void setOptions(const DiagramOptions& options);
     void setPaginationSupported(bool supported);
     void reset();
     void save(QSettings& settings) const;
