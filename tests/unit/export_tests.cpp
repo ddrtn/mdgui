@@ -1331,7 +1331,9 @@ void ExportTests::realEbookFragments()
         if (present) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
         else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
     });
-    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    const QString rendererPath = qEnvironmentVariable("MDGUI_EXPORT_TEST_RENDERER",
+                                                       QStringLiteral(MDGUI_FAKE_MERMAID));
+    qputenv("MDGUI_MERMAID_RENDERER", rendererPath.toUtf8());
     QTemporaryDir dir;
     QTemporaryDir expected;
     const QString target = dir.filePath(QStringLiteral("Книга ' с пробелами #%."))
@@ -1355,7 +1357,7 @@ void ExportTests::realEbookFragments()
     DiagramOptions preparation = options.diagrams;
     preparation.overflow = paginate ? DiagramOptions::OverflowPolicy::Paginate
                                    : DiagramOptions::OverflowPolicy::Warn;
-    ExportPreparation worker(source, expected.path(), false, QStringLiteral(MDGUI_FAKE_MERMAID), preparation, true);
+    ExportPreparation worker(source, expected.path(), false, rendererPath, preparation, true);
     QSignalSpy prepared(&worker, &QThread::finished);
     worker.start();
     QVERIFY(awaitResult(prepared));
@@ -1399,6 +1401,10 @@ void ExportTests::realEbookFragments()
             } else if (name.startsWith(QStringLiteral("EPUB/text/")) && name.endsWith(QStringLiteral(".xhtml"))) {
                 const QByteArray xml = zipEntry(target, name.toUtf8().constData());
                 QVERIFY(xml.contains(".mdgui-diagram img"));
+                QVERIFY(xml.contains("object-fit: contain"));
+                QVERIFY(xml.contains("max-height: max(4em, calc(100vh - 12em))"));
+                QVERIFY(xml.contains(".mdgui-diagram p"));
+                QVERIFY(!xml.contains("!important"));
                 content += xml.mid(xml.indexOf("<body"), xml.indexOf("</body>") - xml.indexOf("<body") + 7);
             }
         }

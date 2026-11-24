@@ -14,3 +14,23 @@
     text-align: center;
     margin: 0.5em 0;
 }
+/* Leave room for a wrapped caption in a paginated reader. Contain preserves
+   the painted image's proportions when the HTML width remains specified.
+   Older readers retain the reference-size fallback and its scaling warning. */
+@supports (object-fit: contain) and (max-height: max(1px, 1vh)) {
+    .mdgui-diagram {
+        margin: 0.5em 0;
+    }
+    .mdgui-diagram p {
+        margin: 0;
+    }
+    .mdgui-diagram-caption {
+        margin: 0.35em 0;
+        break-inside: avoid;
+        page-break-inside: avoid;
+    }
+    .mdgui-diagram img {
+        max-height: max(4em, calc(100vh - 12em));
+        object-fit: contain;
+    }
+}

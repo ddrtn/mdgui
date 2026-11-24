@@ -69,3 +69,19 @@ images and their captions still split across pages; the smaller viewport exposed
 additional failures. Acceptance remains open. See the commands, exact findings
 and scope in [reader acceptance](READER_ACCEPTANCE.md). This was renderer testing,
 not an interactive GUI/device check; FB2 was not checked in a reader.
+
+## Viewport fitting in capable EPUB readers
+
+Generated figures use a feature-queried stylesheet: `object-fit: contain` and
+`max-height: max(4em, calc(100vh - 12em))` leave room for wrapped captions while
+preserving the painted image's proportions. Compact paragraph/caption margins
+are confined to the same `@supports` block. Readers without these features retain
+the former stylesheet and its scaling warning. The lower bound prevents a zero
+image height with unusually large reader fonts. Resource bytes, reference widths,
+reading order, ordinary blocks and Pandoc's stylesheet remain unchanged.
+
+Calibre 9.19.0 was checked in paged mode at 640×960 and 360×640, including a
+20pt reader override: nine GUI audits and native image enlargement passed.
+Small previews may still require magnification; this does not guarantee 16px
+labels on every viewport. MuPDF retains its known limitation and unchanged word
+geometry. Commands and exact scope: [reader acceptance](READER_ACCEPTANCE.md).

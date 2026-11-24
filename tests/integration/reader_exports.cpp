@@ -18,8 +18,10 @@
 int main(int argc, char** argv)
 {
     QApplication app(argc, argv);
-    if (app.arguments().size() != 3) {
-        std::fputs("Usage: mdgui_reader_exports SOURCE.md NEW_OUTPUT_DIRECTORY\n", stderr);
+    const bool epubOnly = app.arguments().size() == 4
+        && app.arguments()[3] == QStringLiteral("--epub-only");
+    if (app.arguments().size() != 3 && !epubOnly) {
+        std::fputs("Usage: mdgui_reader_exports SOURCE.md NEW_OUTPUT_DIRECTORY [--epub-only]\n", stderr);
         return 2;
     }
     const QString sourcePath = QFileInfo(app.arguments()[1]).absoluteFilePath();
@@ -35,8 +37,11 @@ int main(int argc, char** argv)
     }
     QJsonArray results;
     bool success = true;
+    const QList<ExportService::Format> formats = epubOnly
+        ? QList<ExportService::Format>{ExportService::Format::Epub}
+        : QList<ExportService::Format>{ExportService::Format::Odt, ExportService::Format::Epub};
     for (const bool styled : {false, true}) {
-        for (const auto format : {ExportService::Format::Odt, ExportService::Format::Epub}) {
+        for (const auto format : formats) {
             ExportOptions options;
             options.title = QStringLiteral("Reader layout acceptance");
             options.author = QStringLiteral("MDGUI test fixture");
@@ -79,7 +84,7 @@ int main(int argc, char** argv)
                 {"message", message}, {"warnings", QJsonArray::fromStringList(service.warnings())}});
             QSaveFile report(QDir(directory).filePath(QStringLiteral("exports.json")));
             const auto json = QJsonDocument(QJsonObject{{"sourceSha256", QString::fromLatin1(hash)},
-                {"exports", results}, {"complete", results.size() == 4},
+                {"exports", results}, {"complete", results.size() == 2 * formats.size()},
                 {"success", success}}).toJson();
             if (!report.open(QIODevice::WriteOnly) || report.write(json) != json.size()
                 || !report.commit()) { return 3; }
