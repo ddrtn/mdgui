@@ -595,10 +595,14 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_figures = 0;
     if (format == Format::Pdf || format == Format::Odt) {
         const QSizeF area = options.page.contentSizeMm();
+        // Pandoc's default ODT footer consumes 0.4in + 0.2in (15.24mm)
+        // inside the page area. Reserve 16mm for it in addition to the caption.
+        // The crop planner retains readable detail fragments when needed.
+        const double reserve = format == Format::Odt ? 36.0 : 20.0;
         diagrams.maximumWidthMm = diagrams.maximumWidthMm == 0 ? area.width()
             : qMin(diagrams.maximumWidthMm, area.width());
-        diagrams.maximumHeightMm = diagrams.maximumHeightMm == 0 ? area.height() - 20
-            : qMin(diagrams.maximumHeightMm, area.height() - 20);
+        diagrams.maximumHeightMm = diagrams.maximumHeightMm == 0 ? area.height() - reserve
+            : qMin(diagrams.maximumHeightMm, area.height() - reserve);
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable);

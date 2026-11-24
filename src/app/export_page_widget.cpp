@@ -102,8 +102,8 @@ void ExportPageWidget::updateArea()
     QString error;
     const QSizeF area = page.contentSizeMm();
     m_area->setText(page.isValid(&error)
-        ? tr("Область текста: %1 × %2 мм. PDF/XeLaTeX и ODT резервируют под подпись "
-             "20 мм по высоте рисунка. HTML применяет страницу только при печати; "
+        ? tr("Область текста: %1 × %2 мм. PDF/XeLaTeX резервирует под подпись "
+             "20 мм, ODT — 36 мм под подпись и нижний колонтитул. HTML применяет страницу только при печати; "
              "диалог печати может переопределить её.")
               .arg(area.width(), 0, 'f', 1).arg(area.height(), 0, 'f', 1)
         : error);

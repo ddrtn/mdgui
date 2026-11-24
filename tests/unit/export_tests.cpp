@@ -213,6 +213,8 @@ private slots:
     void odtFailureCases();
     void realOdtFragments_data();
     void realOdtFragments();
+    void odtInlineCaption_data();
+    void odtInlineCaption();
     void realEbookFragments_data();
     void realEbookFragments();
     void ebookFailurePreservesTarget_data();
@@ -1147,6 +1149,52 @@ void ExportTests::odtFailureCases()
     QCOMPARE(readBytes(path), original);
 }
 
+void ExportTests::odtInlineCaption_data()
+{
+    QTest::addColumn<int>("mutation");
+    for (int i = 0; i < 8; ++i) { QTest::newRow(qPrintable(QString::number(i))) << i; }
+}
+
+void ExportTests::odtInlineCaption()
+{
+    QFETCH(int, mutation);
+    QTemporaryDir dir;
+    QByteArray content = odtContent;
+    content.replace("<office:document-content ", "<office:document-content xmlns:draw=\"urn:oasis:names:tc:opendocument:xmlns:drawing:1.0\" ");
+    const QByteArray caption = "<text:span text:style-name=\"MDGUIDiagramCaptionText\">Caption &amp; Cyrillic</text:span>";
+    QByteArray figure = "<text:p text:style-name=\"MDGUIDiagramImage\"><draw:frame/>"
+        "<text:line-break/>" + caption + "</text:p>";
+    QByteArray styles = odtStyles;
+    if (mutation == 1) { figure.replace(caption, caption + caption); }
+    if (mutation == 2) { figure.replace("<text:line-break/>", ""); }
+    if (mutation == 3) { figure.replace("<draw:frame/>", ""); }
+    if (mutation == 4) { figure = "<text:p>" + caption + "</text:p>"; }
+    if (mutation == 5) { figure.replace(caption, "<text:span>" + caption + "</text:span>"); }
+    if (mutation >= 6) {
+        QByteArray definition = "<style:style style:name=\"MDGUIDiagramCaptionText\" style:family=\"";
+        definition += mutation == 6 ? "paragraph\"/>" : "text\"/>";
+        if (mutation == 7) { definition += definition; }
+        styles.replace("</office:styles>", definition + "</office:styles>");
+    }
+    content.replace("<text:p>Original body</text:p>", figure);
+    const QString path = dir.filePath("figure.odt");
+    QVERIFY(createOdt(path, styles, content));
+    const auto before = readBytes(path);
+    const auto error = OdtStyles::apply(path, {}, 1, [] { return false; });
+    if (mutation != 0) {
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(readBytes(path), before);
+        return;
+    }
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(zipEntry(path, "content.xml"), content);
+    QCOMPARE(zipEntry(path, "Pictures/test.bin"), QByteArray("Untouched resource bytes"));
+    const auto once = zipEntry(path, "styles.xml");
+    QVERIFY(OdtStyles::apply(path, {}, 1, [] { return false; }).isEmpty());
+    QCOMPARE(zipEntry(path, "styles.xml"), once);
+    QVERIFY(once.contains("MDGUIDiagramCaptionText"));
+}
+
 void ExportTests::realOdtFragments_data()
 {
     QTest::addColumn<bool>("paginate");
@@ -1165,7 +1213,9 @@ void ExportTests::realOdtFragments()
         if (rendererPresent) { qputenv("MDGUI_MERMAID_RENDERER", renderer); }
         else { qunsetenv("MDGUI_MERMAID_RENDERER"); }
     });
-    qputenv("MDGUI_MERMAID_RENDERER", QByteArray(MDGUI_FAKE_MERMAID));
+    const auto localRenderer = qgetenv("MDGUI_EXPORT_TEST_RENDERER");
+    qputenv("MDGUI_MERMAID_RENDERER", localRenderer.isEmpty()
+        ? QByteArray(MDGUI_FAKE_MERMAID) : localRenderer);
     QTemporaryDir dir;
     const QString target = dir.filePath(QStringLiteral("Схемы ' с пробелами #%.odt"));
     const QString sourcePath = dir.filePath(QStringLiteral("source.md"));
@@ -1201,15 +1251,28 @@ void ExportTests::realOdtFragments()
     for (int index = 0; index < paragraphs.size(); ++index) {
         const auto paragraph = paragraphs.at(index).toElement();
         const QString name = paragraph.attributeNS(textNs, QStringLiteral("style-name"));
-        if (name == QStringLiteral("MDGUIDiagramCaption")) { ++captions; }
         if (name != QStringLiteral("MDGUIDiagramImage")) { continue; }
         ++figures;
+        const auto spans = paragraph.elementsByTagNameNS(textNs, QStringLiteral("span"));
+        int inlineCaptions = 0;
+        for (int span = 0; span < spans.size(); ++span) {
+            if (spans.at(span).toElement().attributeNS(textNs, QStringLiteral("style-name"))
+                == QStringLiteral("MDGUIDiagramCaptionText")) { ++inlineCaptions; }
+        }
+        QCOMPARE(inlineCaptions, 1);
+        captions += inlineCaptions;
+        QCOMPARE(paragraph.elementsByTagNameNS(textNs, QStringLiteral("line-break")).size(), 1);
         const auto frame = paragraph.elementsByTagNameNS(drawNs, QStringLiteral("frame")).at(0).toElement();
         QString width = frame.attributeNS(svgNs, QStringLiteral("width"));
         QVERIFY(width.endsWith(QStringLiteral("pt")));
         width.chop(2);
         const double widthPt = width.toDouble();
         QVERIFY(widthPt > 0 && widthPt / 72 * 25.4 <= 160.1);
+        QString height = frame.attributeNS(svgNs, QStringLiteral("height"));
+        QVERIFY(height.endsWith(QStringLiteral("pt")));
+        height.chop(2);
+        // A4/25mm, caption + footer reserve; allow one raster pixel at 150 DPI.
+        QVERIFY(height.toDouble() / 72 * 25.4 <= 211.2);
         const auto image = frame.elementsByTagNameNS(drawNs, QStringLiteral("image")).at(0).toElement();
         const QByteArray nameBytes = image.attributeNS(xlinkNs, QStringLiteral("href")).toUtf8();
         const auto raster = QImage::fromData(zipEntry(target, nameBytes.constData()));
@@ -1227,8 +1290,7 @@ void ExportTests::realOdtFragments()
             ++boundStyles;
             const auto paragraph = style.elementsByTagNameNS(styleNs, QStringLiteral("paragraph-properties")).at(0).toElement();
             QCOMPARE(paragraph.attributeNS(foNs, QStringLiteral("keep-together")), QStringLiteral("always"));
-            QCOMPARE(paragraph.attributeNS(foNs, QStringLiteral("keep-with-next")),
-                     name.endsWith(QStringLiteral("Image")) ? QStringLiteral("always") : QStringLiteral("auto"));
+            QCOMPARE(paragraph.attributeNS(foNs, QStringLiteral("keep-with-next")), QStringLiteral("auto"));
         }
     }
     QCOMPARE(boundStyles, 2);

@@ -62,10 +62,14 @@ local function keepFigures(blocks)
                 goto continue
             end
             if FORMAT == 'odt' then
-                result:insert(pandoc.Div({image}, pandoc.Attr('', {},
+                -- A keep-with-next chain can be broken by Writer when a heading
+                -- precedes a tall figure. One unsplittable paragraph keeps the
+                -- image and its caption together even in that case.
+                local content = pandoc.List{inline, pandoc.LineBreak(),
+                    pandoc.Span(caption.content, pandoc.Attr('', {},
+                        {['custom-style'] = 'MDGUIDiagramCaptionText'}))}
+                result:insert(pandoc.Div({pandoc.Para(content)}, pandoc.Attr('', {},
                     {['custom-style'] = 'MDGUIDiagramImage'})))
-                result:insert(pandoc.Div({caption}, pandoc.Attr('', {},
-                    {['custom-style'] = 'MDGUIDiagramCaption'})))
                 index = index + 2
                 goto continue
             end

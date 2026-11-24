@@ -282,6 +282,8 @@ include(CPack)
 
 if(BUILD_TESTING)
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_reader_exports tests/integration/reader_exports.cpp)
+    target_link_libraries(mdgui_reader_exports PRIVATE mdgui_core)
     add_executable(mdgui_document_tabs_tests tests/unit/document_tabs_tests.cpp)
     target_link_libraries(mdgui_document_tabs_tests PRIVATE mdgui_core Qt6::Test)
     add_test(NAME mdgui_document_tabs_tests COMMAND mdgui_document_tabs_tests)

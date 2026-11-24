@@ -46,13 +46,16 @@ bool readEntry(zip_t* archive, const char* name, qsizetype limit, QByteArray* by
 
 bool validateXml(const QByteArray& bytes, int figures,
                  const std::function<bool()>& cancelled, int* bodyParagraphs = nullptr,
-                 int* textSpans = nullptr)
+                 int* textSpans = nullptr, int* inlineCaptions = nullptr)
 {
     QXmlStreamReader xml(bytes);
     int depth = 0;
     int tokens = 0;
     int images = 0;
     int captions = 0;
+    int inlineCount = 0;
+    int paragraphCaptions = 0;
+    int paragraphBreaks = 0;
     bool imageParagraph = false;
     bool captionParagraph = false;
     int paragraphDepth = 0;
@@ -88,7 +91,22 @@ bool validateXml(const QByteArray& bytes, int figures,
                 captionParagraph = style == QStringLiteral("MDGUIDiagramCaption");
                 paragraphDepth = depth;
                 paragraphFrames = 0;
+                paragraphCaptions = 0;
+                paragraphBreaks = 0;
                 captions += style == QStringLiteral("MDGUIDiagramCaption") ? 1 : 0;
+            }
+            if (imageParagraph && xml.namespaceUri() == Text
+                && xml.name() == QStringLiteral("line-break") && depth == paragraphDepth + 1) {
+                ++paragraphBreaks;
+            }
+            if (xml.namespaceUri() == Text && xml.name() == QStringLiteral("span")
+                && xml.attributes().value(Text, QStringLiteral("style-name"))
+                    == QStringLiteral("MDGUIDiagramCaptionText")) {
+                if (!imageParagraph || depth != paragraphDepth + 1 || paragraphFrames != 1
+                    || paragraphBreaks != 1
+                    || ++paragraphCaptions != 1) { return false; }
+                ++captions;
+                ++inlineCount;
             }
             if (xml.namespaceUri() == Text && xml.name() == QStringLiteral("span")
                 && xml.attributes().value(Text, QStringLiteral("style-name")) == QStringLiteral("MDGUIBodyText")) {
@@ -113,6 +131,7 @@ bool validateXml(const QByteArray& bytes, int figures,
     }
     if (bodyParagraphs) { *bodyParagraphs = ordinary; }
     if (textSpans) { *textSpans = fonts; }
+    if (inlineCaptions) { *inlineCaptions = inlineCount; }
     return !xml.hasError() && (figures < 0 || (images == figures && captions == figures));
 }
 
@@ -180,13 +199,14 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         names.insert(QByteArray(name));
     }
     QByteArray mime, styles, content;
-    int bodyParagraphs = 0, fontSpans = 0;
+    int bodyParagraphs = 0, fontSpans = 0, inlineCaptions = 0;
     if (!readEntry(archive, "mimetype", 128, &mime)
         || mime != QByteArrayLiteral("application/vnd.oasis.opendocument.text")
         || !readEntry(archive, "styles.xml", maximumStyles, &styles)
         || !readEntry(archive, "content.xml", maximumContent, &content)
         || !validateXml(styles, -1, cancelled)
-        || !validateXml(content, figures, cancelled, &bodyParagraphs, &fontSpans)
+        || !validateXml(content, figures, cancelled, &bodyParagraphs, &fontSpans, &inlineCaptions)
+        || (inlineCaptions != 0 && inlineCaptions != figures)
         || (!paragraph.enabled && bodyParagraphs != 0)
         || (!text.enabled && fontSpans != 0)
         || (text.enabled && expectedTextSpans >= 0 && fontSpans != expectedTextSpans)
@@ -243,6 +263,30 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
                 containers.at(0).appendChild(element);
             }
         }
+        // The caption remains an ordinary escaped AST span inside the figure
+        // paragraph; the postprocessor still only rewrites styles.xml.
+        if (inlineCaptions > 0) {
+            const auto existing = document.elementsByTagNameNS(Style, QStringLiteral("style"));
+            QDomElement captionText;
+            for (int index = 0; index < existing.size(); ++index) {
+                auto element = existing.at(index).toElement();
+                if (element.attributeNS(Style, QStringLiteral("name"))
+                    != QStringLiteral("MDGUIDiagramCaptionText")) { continue; }
+                if (!captionText.isNull() || element.parentNode() != containers.at(0)
+                    || element.attributeNS(Style, QStringLiteral("family")) != QStringLiteral("text")) {
+                    return unsupported();
+                }
+                captionText = element;
+            }
+            if (captionText.isNull()) {
+                captionText = document.createElementNS(Style, QStringLiteral("style:style"));
+                captionText.setAttributeNS(Style, QStringLiteral("style:name"), QStringLiteral("MDGUIDiagramCaptionText"));
+                captionText.setAttributeNS(Style, QStringLiteral("style:family"), QStringLiteral("text"));
+                containers.at(0).appendChild(captionText);
+            }
+            properties(document, captionText, QStringLiteral("text-properties"))
+                .setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));
+        }
     }
     int imageStyles = 0, captionStyles = 0;
     const auto namedStyles = document.elementsByTagNameNS(Style, QStringLiteral("style"));
@@ -262,10 +306,11 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
         auto diagramParagraph = properties(document, style, QStringLiteral("paragraph-properties"));
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:keep-together"), QStringLiteral("always"));
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:keep-with-next"),
-                                 image ? QStringLiteral("always") : QStringLiteral("auto"));
+            image && inlineCaptions == 0 ? QStringLiteral("always") : QStringLiteral("auto"));
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:text-align"), QStringLiteral("center"));
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-top"), image ? "0mm" : "1mm");
-        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"), image ? "0mm" : "2mm");
+        diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:margin-bottom"),
+            image && inlineCaptions == 0 ? "0mm" : "2mm");
         diagramParagraph.setAttributeNS(Fo, QStringLiteral("fo:line-height"), QStringLiteral("100%"));
         auto diagramText = properties(document, style, QStringLiteral("text-properties"));
         diagramText.setAttributeNS(Fo, QStringLiteral("fo:font-size"), QStringLiteral("8pt"));

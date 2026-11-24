@@ -59,3 +59,13 @@ The GUI preserves settings when switching formats, disables paper controls for
 EPUB and does not check indentation against the stored print page. Exports with
 an enabled profile explicitly warn that readers may override paragraph styling.
 CSS/content checks do not establish visual interoperability with actual readers.
+
+## Reader acceptance on 2026-11-24
+
+Actual EPUB rendering was checked with MuPDF 1.28.2 at 480×720 and 270×480
+points, including reader style overrides. Paragraph size/indent/emphasis applied,
+but the reader substituted Charis SIL for the unembedded DejaVu family. Tall
+images and their captions still split across pages; the smaller viewport exposed
+additional failures. Acceptance remains open. See the commands, exact findings
+and scope in [reader acceptance](READER_ACCEPTANCE.md). This was renderer testing,
+not an interactive GUI/device check; FB2 was not checked in a reader.
