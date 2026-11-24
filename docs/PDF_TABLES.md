@@ -19,25 +19,80 @@ Pandoc; no user text is inserted into raw TeX. Unicode sequences remain intact.
 The caption and code outside cells are not transformed; headings, cell contents,
 emphasis, links, row order and alignment retain their normal writer behaviour.
 
-The filter accepts at most 16 KiB per cell Code node and 16,384 generated break
+## Long text and Cyrillic headers
+
+FT-NORM-TABLE-01 exposed another case: even a fixed-width column lets a long,
+unbreakable Cyrillic identifier overlap the following column. Ordinary cell
+Str nodes now have an original branch and a breakable branch. A fixed TeX macro
+measures the original in the actual cell width and current font, including
+bold/italic. If it fits, Pandoc's original output is used, retaining normal
+kerning, ligatures and hyphenation. Otherwise the alternative provides invisible
+break opportunities, without printing a hyphen or changing the font/page size.
+Lowercase-to-uppercase transitions in basic Latin/Russian have lower penalties
+than other internal positions, favouring the parts of a compound identifier.
+
+New boundaries are limited to adjacent Latin letters, ASCII digits and Cyrillic
+bases U+0400–0481/U+048A–052F. Combining marks are excluded. UTF-8 is decoded
+before splitting; combining/emoji/ZWJ/RI/conjunct sequences are kept together.
+This is a conservative set of break opportunities, not a Unicode line-break engine.
+Both alternatives still contain ordinary Str nodes escaped by Pandoc; source
+characters are never interpolated into raw TeX. The helper header is inserted once.
+
+The cell walk excludes image alternatives, notes and nested tables. Captions,
+link destinations, math and text outside tables remain untouched. It uses
+[Pandoc's top-down traversal](https://pandoc.org/lua-filters.html#topdown-traversal),
+available since Pandoc 2.17. Explicit positive widths remain author-controlled.
+
+The filter accepts at most 16 KiB per cell Code/Str node and 16,384 generated break
 markers per document. Exceeding a limit fails the export without publishing over
 an existing result. The source Markdown, page size and font size are not changed.
 The filter is not used by Typst, HTML, ODT, EPUB or FB2.
 
 This is a targeted fix for ordinary GFM text tables, not a general table-layout
 engine. Extremely narrow pages, many columns, oversized cell images, long
-unbreakable non-ASCII strings and more complex nested tables still require
+unbreakable sequences outside the supported bases and more complex nested tables require
 separate cases. PDF extraction/copying may include whitespace at visual line
 breaks; the original Markdown remains authoritative.
 
 ## Verification
 
 `mdgui_table_tests` compares the complete pre/post-filter AST after undoing only
-width assignment and Code splitting. It covers quoted tables, explicit widths,
+width assignment, Code splitting and the fixed word helper. Both word branches
+must reproduce the original text. It covers quoted tables, explicit widths,
 Unicode, literal TeX-like code, formatting and links. Real PDF checks cover A4 and
 A5/12 pt with the paragraph profile, cell text and word coordinates within page
 margins (allowing up to 4 pt for microtype's optical punctuation protrusion).
 Additional cases verify format scoping and atomic failure at the limit.
+Nine-column A4 regressions reconstruct every header and check each word against
+its own column, with/without paragraph styling. Breaks are checked independently
+with Qt's grapheme boundary finder, including combining Cyrillic/Latin, emoji,
+flags, Hangul and mixed scripts. The independent fixture is `pdf-table-headers.md`.
 Use `MDGUI_TABLE_ARTIFACTS` with a new existing directory to retain the test PDFs.
-The full current lecture must also be exported and its four tables inspected;
-these minimal regressions do not establish readiness of all `FOR_TESTS` documents.
+Minimal regressions do not establish readiness of all `FOR_TESTS` documents
+or of every export format. Full-document acceptance is recorded separately below.
+
+For a test binary built on another host, override compiled test paths with
+`MDGUI_TABLE_FIXTURES`, `MDGUI_TABLE_FILTER_PATH`, `MDGUI_TABLE_INSPECTOR_PATH`
+and `MDGUI_TABLE_CONVERTER`; these variables affect the test executable only.
+
+## Verified on 2026-11-24
+
+The focused table suite passed all 19 checks locally (Qt 6.11.2, Pandoc 3.11,
+XeLaTeX). Seven format-scoping checks and seven launch checks passed on the
+build host (Qt 6.8.2); nothing failed or skipped. Only the required Linux targets
+were built, with one job. Previous broad-suite results belong to earlier changes.
+
+The complete `FOR_TESTS/4/05-функциональные-зависимости-и-нормализация.md`
+was exported through the current ExportService with mmdr: 23 portrait A4 pages
+with defaults, 29 with paragraph styling (8 mm first-line indent, 1.5 line spacing).
+Both exports succeeded without warnings. Pages 1–2/14 and 17–18 respectively
+were visually inspected, including table continuations. All 18 headers across
+the two versions of the problematic nine-column table were reconstructed from
+PDF text and checked against their own column bounds; none overflowed.
+The original file retained SHA-256
+`1b4e7b6b1f5d593ee17695a0d66b3de11c8786f0f0eedc7b4d8580a5f14cbf0d`.
+
+PDFs, bounding boxes, the column audit and screenshots are external artifacts
+under `../mdgui-build/next06-tables/results/`, not versioned fixtures.
+No full-corpus run, ODT/EPUB reader acceptance, Windows or AppImage rebuild was
+performed for this change; the remaining NEXT-06 tasks remain open.
