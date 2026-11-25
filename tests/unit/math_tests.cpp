@@ -37,6 +37,11 @@
 #include <locale>
 
 namespace {
+QString fixturePath(const QString& name)
+{
+    return QDir(qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR)))
+        .filePath(name);
+}
 QByteArray read(const QString& path)
 {
     QFile file(path);
@@ -44,19 +49,19 @@ QByteArray read(const QString& path)
 }
 QString fixture()
 {
-    return QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-socks.md"));
+    return QString::fromUtf8(read(fixturePath(QStringLiteral("math-socks.md"))));
 }
 QString dependenciesSource()
 {
     const QString sample = qEnvironmentVariable("MDGUI_NORMALIZATION_SAMPLE");
     return QString::fromUtf8(read(sample.isEmpty()
-        ? QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-dependencies.md" : sample));
+        ? fixturePath(QStringLiteral("math-dependencies.md")) : sample));
 }
 QString relationalSource()
 {
     const QString sample = qEnvironmentVariable("MDGUI_RELATIONAL_SAMPLE");
     return QString::fromUtf8(read(sample.isEmpty()
-        ? QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-relational.md" : sample));
+        ? fixturePath(QStringLiteral("math-relational.md")) : sample));
 }
 int mathImages(QTextDocument* document)
 {
@@ -517,7 +522,7 @@ void MathTests::overline()
 
 void MathTests::microtexDocument()
 {
-    const auto source = QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-microtex.md"));
+    const auto source = QString::fromUtf8(read(fixturePath(QStringLiteral("math-microtex.md"))));
     const auto formulas = MarkdownMath::parse(source);
     QCOMPARE(formulas.size(), 8);
     for (const auto& formula : formulas) {
@@ -554,7 +559,7 @@ void MathTests::microtexDocument()
 void MathTests::microtexPreparation()
 {
     QTemporaryDir directory;
-    const auto source = QString::fromUtf8(read(QStringLiteral(MDGUI_FIXTURE_DIR) + "/math-microtex.md"));
+    const auto source = QString::fromUtf8(read(fixturePath(QStringLiteral("math-microtex.md"))));
     ExportPreparation worker(source, directory.path(), false, {}, {});
     QSignalSpy finished(&worker, &QThread::finished);
     worker.start();

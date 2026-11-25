@@ -169,13 +169,19 @@ QString validateSource(const QString& source, QString& normalized)
     if (!envStack.isEmpty()) { return QStringLiteral("не закрыто окружение: %1").arg(envStack.last()); }
     return {};
 }
-} // namespace
+struct FormulaOutput {
+    QImage image;
+    QSizeF size;
+    QString error;
+    qreal descent = 0;
+    QPicture picture{};
+};
 
-MathResult MathRenderer::render(const QString& source, bool display, qreal fontPixels,
-                                const QColor& color, qreal pixelRatio, qreal maximumWidth,
-                                const std::function<bool()>& cancelled)
+FormulaOutput renderFormula(const QString& source, bool display, qreal fontPixels,
+                            const QColor& color, qreal pixelRatio, qreal maximumWidth,
+                            const std::function<bool()>& cancelled, bool vector)
 {
-    const auto failure = [](const QString& error) -> MathResult {
+    const auto failure = [](const QString& error) -> FormulaOutput {
         return {{}, {}, QStringLiteral("Формула: ") + error};
     };
     if (source.size() > MarkdownMath::MaximumLength || source.trimmed().isEmpty()) {
@@ -224,20 +230,30 @@ MathResult MathRenderer::render(const QString& source, bool display, qreal fontP
             || size.width() * size.height() * pixelRatio * pixelRatio > 4 * 1024 * 1024) {
             return failure(QStringLiteral("превышен лимит размеров изображения."));
         }
-        QImage image(qCeil(size.width() * pixelRatio), qCeil(size.height() * pixelRatio),
-                     QImage::Format_ARGB32_Premultiplied);
-        if (image.isNull()) { return failure(QStringLiteral("не удалось выделить память.")); }
-        image.fill(Qt::transparent);
-        QPainter painter(&image);
+        QImage image;
+        QPicture picture;
+        QPainter painter;
+        if (vector) {
+            if (!painter.begin(&picture)) { return failure(QStringLiteral("не удалось начать запись.")); }
+        } else {
+            image = QImage(qCeil(size.width() * pixelRatio), qCeil(size.height() * pixelRatio),
+                           QImage::Format_ARGB32_Premultiplied);
+            if (image.isNull()) { return failure(QStringLiteral("не удалось выделить память.")); }
+            image.fill(Qt::transparent);
+            if (!painter.begin(&image)) { return failure(QStringLiteral("не удалось начать рисование.")); }
+        }
         painter.setRenderHint(QPainter::Antialiasing);
         painter.setRenderHint(QPainter::TextAntialiasing);
         painter.scale(pixelRatio * scale, pixelRatio * scale);
         painter.translate(2, 2);
         tex::Graphics2D_qt graphics(&painter);
         rendered->draw(graphics, 0, 0);
-        painter.end();
+        if (!painter.end()) { return failure(QStringLiteral("не удалось завершить рисование.")); }
         if (cancelled && cancelled()) { return failure(QStringLiteral("отменено")); }
-        return {image, size, {}, descent * scale};
+        if (vector && picture.size() > 8 * 1024 * 1024) {
+            return failure(QStringLiteral("превышен лимит векторной записи."));
+        }
+        return {image, size, {}, descent * scale, picture};
     } catch (const std::exception& error) {
         QString message = QString::fromUtf8(error.what()).left(512);
         if (message.contains(QStringLiteral("Unknown symbol or command"))) {
@@ -255,4 +271,22 @@ MathResult MathRenderer::render(const QString& source, bool display, qreal fontP
         }
         return failure(message);
     }
+}
+} // namespace
+
+MathResult MathRenderer::render(const QString& source, bool display, qreal fontPixels,
+                               const QColor& color, qreal pixelRatio, qreal maximumWidth,
+                               const std::function<bool()>& cancelled)
+{
+    auto result = renderFormula(source, display, fontPixels, color, pixelRatio, maximumWidth,
+                                cancelled, false);
+    return {std::move(result.image), result.size, std::move(result.error), result.descent};
+}
+
+MathVectorResult MathRenderer::renderVector(const QString& source, bool display, qreal fontPixels,
+                                         const QColor& color, qreal maximumWidth,
+                                         const std::function<bool()>& cancelled)
+{
+    auto result = renderFormula(source, display, fontPixels, color, 1, maximumWidth, cancelled, true);
+    return {std::move(result.picture), result.size, std::move(result.error), result.descent};
 }
