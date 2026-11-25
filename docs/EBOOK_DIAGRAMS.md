@@ -85,3 +85,20 @@ Calibre 9.19.0 was checked in paged mode at 640×960 and 360×640, including a
 Small previews may still require magnification; this does not guarantee 16px
 labels on every viewport. MuPDF retains its known limitation and unchanged word
 geometry. Commands and exact scope: [reader acceptance](READER_ACCEPTANCE.md).
+
+## Native FB2 reader check on 2026-11-25
+
+The optional generator accepts `--fb2-only`; the reader audit accepts FB2 XML
+directly. MuPDF's own FB2 handler was checked at two page sizes, with document
+styles disabled and with a 20pt reader override. All 14 text markers and 11 PNGs
+survived; the PNGs are byte-identical to the control EPUB. Three tall images split
+across pages in every case. At the smaller size captions also split, and the
+large-font override clipped two words. All affected reports remain failures.
+
+The audit now rejects raster placements taller than the page, accounting for
+rounded PPI. A caption beside the last image fragment cannot conceal that error.
+Repeated PDF image objects are reported separately: legitimate image reuse alone
+is not rejected. A repeat of the EPUB audit also detected two split tall PNGs;
+its production output was not changed. MuPDF 1.28.2 does not implement the keep
+rules needed here; the versioned source references and exact measurements are
+in the acceptance notes. Other FB2 readers, image zoom and devices remain open.

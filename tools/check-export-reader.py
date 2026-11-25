@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render one exported ODT/EPUB in an external reader; retain review artifacts.
+"""Render one exported ODT/EPUB/FB2 in an external reader; retain review artifacts.
 
 Only a fresh output directory is accepted. No packages are installed, settings
 changed or source files rewritten. A successful audit still needs visual review.
@@ -25,18 +25,54 @@ def compact(text):
 def captions(source):
     """Exact generated captions, independent of the reader's line wrapping."""
     result = []
-    with zipfile.ZipFile(source) as archive:
-        paths = ["content.xml"] if source.suffix.lower() == ".odt" else [
-            name for name in archive.namelist() if name.endswith(".xhtml")
-        ]
-        for path in paths:
-            for node in ET.fromstring(archive.read(path)).iter():
-                if node.tag.rsplit("}", 1)[-1] != "p":
-                    continue
-                text = "".join(node.itertext()).strip()
-                if text.startswith("Диаграмма Mermaid "):
-                    result.append(text)
+    if source.suffix.lower() == ".fb2":
+        roots = [ET.parse(source).getroot()]
+    else:
+        with zipfile.ZipFile(source) as archive:
+            paths = ["content.xml"] if source.suffix.lower() == ".odt" else [
+                name for name in archive.namelist() if name.endswith(".xhtml")
+            ]
+            roots = [ET.fromstring(archive.read(path)) for path in paths]
+    for root in roots:
+        for node in root.iter():
+            if node.tag.rsplit("}", 1)[-1] != "p":
+                continue
+            text = "".join(node.itertext()).strip()
+            if text.startswith("Диаграмма Mermaid "):
+                result.append(text)
     return result
+
+
+def image_layout(listing, pages):
+    """Audit placed raster sizes, not only the page holding their captions.
+
+    Poppler rounds PPI to integers. Use the upper rounding boundary to avoid
+    flagging an image that could actually fit. Reused PDF objects alone are not
+    failures: a document may intentionally repeat an ordinary image.
+    """
+    images, oversized = [], []
+    object_pages = {}
+    for line in listing.splitlines():
+        fields = line.split()
+        if len(fields) < 16 or not fields[0].isdigit() or fields[2] != "image":
+            continue  # Skip the header and alpha/colour masks.
+        page = int(fields[0])
+        width, height = int(fields[3]), int(fields[4])
+        x_ppi, y_ppi = int(fields[12]), int(fields[13])
+        if not 1 <= page <= len(pages) or min(width, height, x_ppi, y_ppi) <= 0:
+            raise ValueError("invalid image placement metrics")
+        info = {"page": page, "width": width, "height": height,
+                "xPpi": x_ppi, "yPpi": y_ppi}
+        images.append(info)
+        page_height = float(pages[page - 1].attrib["height"])
+        if height * 72 / (y_ppi + 0.5) > page_height + 1:
+            oversized.append(info)
+        if fields[10].isdigit() and fields[11].isdigit():
+            object_id = f"{fields[10]} {fields[11]}"
+            object_pages.setdefault(object_id, set()).add(page)
+    repeated = [{"objectId": key, "pages": sorted(value)}
+                for key, value in object_pages.items() if len(value) > 1]
+    return images, oversized, repeated
 
 
 def main():
@@ -45,16 +81,16 @@ def main():
     parser.add_argument("output", type=Path, help="new output directory")
     parser.add_argument("--libreoffice", default="libreoffice")
     parser.add_argument("--mutool", default="mutool")
-    parser.add_argument("--width", type=int, default=480, help="EPUB page width in points")
-    parser.add_argument("--height", type=int, default=720, help="EPUB page height in points")
+    parser.add_argument("--width", type=int, default=480, help="EPUB/FB2 page width in points")
+    parser.add_argument("--height", type=int, default=720, help="EPUB/FB2 page height in points")
     parser.add_argument("--ignore-document-styles", action="store_true")
     parser.add_argument("--stylesheet", type=Path)
     parser.add_argument("--expect", action="append", default=[], help="required text marker")
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
     suffix = source.suffix.lower()
-    if suffix not in (".odt", ".epub") or args.width < 100 or args.height < 100:
-        parser.error("ODT/EPUB required; EPUB dimensions must be at least 100 pt")
+    if suffix not in (".odt", ".epub", ".fb2") or args.width < 100 or args.height < 100:
+        parser.error("ODT/EPUB/FB2 required; EPUB/FB2 dimensions must be at least 100 pt")
     if args.output.is_symlink() or args.output.exists():
         parser.error("output directory must not exist")
     args.output.mkdir()
@@ -109,15 +145,8 @@ def main():
         fonts = run(["pdffonts", str(pdf)])
         (output / "images.txt").write_text(images, encoding="utf-8")
         (output / "fonts.txt").write_text(fonts, encoding="utf-8")
-        image_pages = Counter()
-        image_info = []
-        for line in images.splitlines():
-            fields = line.split()
-            if len(fields) >= 16 and fields[0].isdigit() and fields[2] == "image":
-                page = int(fields[0])
-                image_pages[page] += 1
-                image_info.append({"page": page, "width": int(fields[3]), "height": int(fields[4]),
-                                   "xPpi": int(fields[12]), "yPpi": int(fields[13])})
+        image_info, oversized, repeated = image_layout(images, pages)
+        image_pages = Counter(info["page"] for info in image_info)
         caption_counts = Counter(found[0] for found in caption_pages if len(found) == 1)
         unbound = [i + 1 for i, found in enumerate(caption_pages)
                    if len(found) != 1 or image_pages[found[0]] < caption_counts[found[0]]]
@@ -132,8 +161,9 @@ def main():
         report.update(pages=len(pages), pageSizes=[dict(p.attrib) for p in pages],
                       expectedCaptions=len(expected), captionPages=caption_pages,
                       unboundCaptions=unbound, images=image_info, missingMarkers=missing,
+                      oversizedImages=oversized, repeatedImagePages=repeated,
                       overflowingWords=overflow)
-        report["success"] = bool(pages) and not (missing or unbound or overflow)
+        report["success"] = bool(pages) and not (missing or unbound or overflow or oversized)
         if hashlib.sha256(source.read_bytes()).hexdigest() != report["sourceSha256"]:
             raise RuntimeError("input changed during reader verification")
     except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired,

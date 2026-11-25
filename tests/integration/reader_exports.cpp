@@ -20,8 +20,11 @@ int main(int argc, char** argv)
     QApplication app(argc, argv);
     const bool epubOnly = app.arguments().size() == 4
         && app.arguments()[3] == QStringLiteral("--epub-only");
-    if (app.arguments().size() != 3 && !epubOnly) {
-        std::fputs("Usage: mdgui_reader_exports SOURCE.md NEW_OUTPUT_DIRECTORY [--epub-only]\n", stderr);
+    const bool fb2Only = app.arguments().size() == 4
+        && app.arguments()[3] == QStringLiteral("--fb2-only");
+    if (app.arguments().size() != 3 && !epubOnly && !fb2Only) {
+        std::fputs("Usage: mdgui_reader_exports SOURCE.md NEW_OUTPUT_DIRECTORY "
+                   "[--epub-only|--fb2-only]\n", stderr);
         return 2;
     }
     const QString sourcePath = QFileInfo(app.arguments()[1]).absoluteFilePath();
@@ -37,10 +40,12 @@ int main(int argc, char** argv)
     }
     QJsonArray results;
     bool success = true;
-    const QList<ExportService::Format> formats = epubOnly
-        ? QList<ExportService::Format>{ExportService::Format::Epub}
-        : QList<ExportService::Format>{ExportService::Format::Odt, ExportService::Format::Epub};
-    for (const bool styled : {false, true}) {
+    QList<ExportService::Format> formats{ExportService::Format::Odt, ExportService::Format::Epub};
+    if (epubOnly) { formats = {ExportService::Format::Epub}; }
+    else if (fb2Only) { formats = {ExportService::Format::Fb2}; }
+    // FB2 deliberately has no paper, paragraph or font profile in ExportService.
+    const QList<bool> profiles = fb2Only ? QList<bool>{false} : QList<bool>{false, true};
+    for (const bool styled : profiles) {
         for (const auto format : formats) {
             ExportOptions options;
             options.title = QStringLiteral("Reader layout acceptance");
@@ -84,7 +89,7 @@ int main(int argc, char** argv)
                 {"message", message}, {"warnings", QJsonArray::fromStringList(service.warnings())}});
             QSaveFile report(QDir(directory).filePath(QStringLiteral("exports.json")));
             const auto json = QJsonDocument(QJsonObject{{"sourceSha256", QString::fromLatin1(hash)},
-                {"exports", results}, {"complete", results.size() == 2 * formats.size()},
+                {"exports", results}, {"complete", results.size() == profiles.size() * formats.size()},
                 {"success", success}}).toJson();
             if (!report.open(QIODevice::WriteOnly) || report.write(json) != json.size()
                 || !report.commit()) { return 3; }
