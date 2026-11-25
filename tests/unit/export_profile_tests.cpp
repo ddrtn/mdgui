@@ -10,6 +10,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -44,6 +45,7 @@ ExportProfile sample()
     o.pdfFont = "DejaVu Sans";
     o.pdfMonoFont = "Liberation Mono";
     o.pdfText.size = PdfTextOptions::Size::Pt12;
+    o.pdfVectorMath = true;
     o.page = {PageOptions::Paper::Custom, true, 220, 310, 12, 14, 16, 18};
     o.paragraph = {true, ParagraphOptions::Alignment::Justify, 7.5, 3, 9, 1.5};
     o.odtText = {true, "Liberation Serif", 13.5};
@@ -61,6 +63,7 @@ void compare(const ExportOptions& actual, const ExportOptions& expected)
     QCOMPARE(actual.pdfFont, expected.pdfFont);
     QCOMPARE(actual.pdfMonoFont, expected.pdfMonoFont);
     QCOMPARE(actual.pdfText, expected.pdfText);
+    QCOMPARE(actual.pdfVectorMath, expected.pdfVectorMath);
     QCOMPARE(actual.page, expected.page);
     QCOMPARE(actual.paragraph, expected.paragraph);
     QCOMPARE(actual.odtText, expected.odtText);
@@ -105,6 +108,7 @@ private slots:
     void corrupt_data();
     void corrupt();
     void capacity();
+    void legacyProfiles();
     void inaccessibleSettings();
     void dialogWorkflow();
 };
@@ -215,7 +219,7 @@ void ExportProfileTests::invalid()
 void ExportProfileTests::corrupt_data()
 {
     QTest::addColumn<int>("mutation");
-    for (int i = 0; i < 8; ++i) { QTest::newRow(qPrintable(QString::number(i))) << i; }
+    for (int i = 0; i < 10; ++i) { QTest::newRow(qPrintable(QString::number(i))) << i; }
 }
 
 void ExportProfileTests::corrupt()
@@ -227,11 +231,13 @@ void ExportProfileTests::corrupt()
     auto object = QJsonDocument::fromJson(settings.value(key).toByteArray()).object();
     auto profiles = object["profiles"].toArray();
     auto p = profiles[0].toObject();
-    if (mutation == 0) { object["version"] = 2; }
+    if (mutation == 0) { object["version"] = 99; }
     if (mutation == 1) { p["format"] = "PDF"; }
     if (mutation == 2) { p["format"] = 0.5; }
     if (mutation == 3) { p.remove("page"); }
     if (mutation == 4) { p["converter"] = "/bin/other"; }
+    if (mutation == 8) { p.remove("pdfVectorMath"); }
+    if (mutation == 9) { p["pdfVectorMath"] = "true"; }
     profiles[0] = p;
     if (mutation == 5) { profiles.append(p); }
     object["profiles"] = profiles;
@@ -246,6 +252,33 @@ void ExportProfileTests::corrupt()
     QVERIFY(!ExportProfiles::rename(settings, sample().name, "New", &error));
     QVERIFY(!ExportProfiles::remove(settings, sample().name, &error));
     QCOMPARE(settings.value(key).toByteArray(), broken);
+}
+
+void ExportProfileTests::legacyProfiles()
+{
+    QTemporaryDir dir;
+    QSettings settings(dir.filePath("settings.ini"), QSettings::IniFormat);
+    QVERIFY(ExportProfiles::save(settings, sample(), false));
+    auto object = QJsonDocument::fromJson(settings.value(key).toByteArray()).object();
+    auto profiles = object["profiles"].toArray();
+    auto profile = profiles[0].toObject();
+    profile.remove("pdfVectorMath");
+    profiles[0] = profile;
+    object["profiles"] = profiles;
+    object["version"] = 1;
+    const auto legacy = QJsonDocument(object).toJson();
+    settings.setValue(key, legacy);
+    QString error;
+    const auto loaded = ExportProfiles::load(settings, &error);
+    QVERIFY2(error.isEmpty(), qPrintable(error));
+    QCOMPARE(loaded.size(), 1);
+    auto expected = sample();
+    expected.options.pdfVectorMath = false;
+    compare(loaded.first().options, expected.options);
+    QCOMPARE(settings.value(key).toByteArray(), legacy); // Reading must not migrate settings.
+    QVERIFY(ExportProfiles::save(settings, loaded.first(), true, &error));
+    QCOMPARE(QJsonDocument::fromJson(settings.value(key).toByteArray()).object()["version"].toInt(), 2);
+    compare(ExportProfiles::load(settings).first().options, expected.options);
 }
 
 void ExportProfileTests::capacity()
@@ -304,13 +337,15 @@ void ExportProfileTests::dialogWorkflow()
         auto* title = dialog->findChild<QLineEdit*>("exportTitle");
         auto* author = dialog->findChild<QLineEdit*>("exportAuthor");
         auto* format = dialog->findChild<QComboBox*>("exportFormat");
-        QVERIFY(names && apply && tabs && title && author && format);
+        auto* vectorMath = dialog->findChild<QCheckBox*>("exportPdfVectorMath");
+        QVERIFY(names && apply && tabs && title && author && format && vectorMath);
         title->setText("Заголовок документа"); author->setText("Автор документа");
         names->setCurrentIndex(names->findData(profile.name));
         apply->click();
         QCOMPARE(title->text(), "Заголовок документа");
         QCOMPARE(author->text(), "Автор документа");
         QCOMPARE(format->currentData().toInt(), static_cast<int>(ExportService::Format::Fb2));
+        QVERIFY(vectorMath->isChecked() && !vectorMath->isEnabled());
         auto* page = static_cast<ExportPageWidget*>(tabs->widget(1));
         auto* paragraph = static_cast<ExportParagraphWidget*>(tabs->widget(2));
         auto* diagrams = static_cast<ExportDiagramWidget*>(tabs->widget(3));
@@ -333,6 +368,7 @@ void ExportProfileTests::dialogWorkflow()
         QCOMPARE(saved.name, "Новый профиль");
         compare(saved.options, profile.options); // Includes disabled page/text and pagination.
         format->setCurrentIndex(2); // HTML disables pagination, but saving must retain its preference.
+        QVERIFY(vectorMath->isChecked() && !vectorMath->isEnabled());
         QCOMPARE(diagrams->options().overflow, DiagramOptions::OverflowPolicy::Warn);
         QCOMPARE(diagrams->storedOptions().overflow, DiagramOptions::OverflowPolicy::Paginate);
         answer(dialog, QMessageBox::Yes); update->trigger();
@@ -356,6 +392,7 @@ void ExportProfileTests::dialogWorkflow()
     QVERIFY(!window.exportService()->isBusy());
     QVERIFY(!settings.contains("export/page/paper"));
     QVERIFY(!settings.contains("export/format"));
+    QVERIFY(!settings.contains("export/pdfVectorMath"));
     QCOMPARE(ExportProfiles::load(settings).size(), 1); // Explicit saves survive Cancel.
 }
 

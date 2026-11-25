@@ -24,6 +24,8 @@ struct ExportOptions {
     QString pdfFont = QStringLiteral("DejaVu Serif");
     QString pdfMonoFont = QStringLiteral("DejaVu Sans Mono");
     bool overwrite = false;
+    // XeLaTeX only. Other PDF engines keep PNG and report a warning.
+    bool pdfVectorMath = false;
     DiagramOptions diagrams;
     PageOptions page;
     ParagraphOptions paragraph;

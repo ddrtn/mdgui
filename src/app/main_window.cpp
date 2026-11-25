@@ -340,7 +340,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
             warning.exec();
         } else if (success && !m_export->warnings().isEmpty()) {
             QMessageBox warning(QMessageBox::Warning, tr("Экспорт с предупреждениями"),
-                tr("Файл создан, но качество диаграмм требует проверки. "
+                tr("Файл создан с замечаниями. "
                    "Откройте подробности перед использованием результата."), QMessageBox::Ok, this);
             warning.setObjectName(QStringLiteral("exportWarnings"));
             warning.setTextFormat(Qt::PlainText);
@@ -1473,6 +1473,11 @@ void MainWindow::chooseExport()
         static_cast<int>(PdfTextOptions::load(m_settings).size)));
     sizeInput->setToolTip(tr("Кегль базового текста PDF/XeLaTeX. Стандартный шаблон "
                             "поддерживает 10, 11 и 12 пт; заголовки и код используют его стили."));
+    auto* vectorMathInput = new QCheckBox(tr("Векторные формулы (XeLaTeX)"), &dialog);
+    vectorMathInput->setObjectName(QStringLiteral("exportPdfVectorMath"));
+    vectorMathInput->setChecked(m_settings.value(QStringLiteral("export/pdfVectorMath"), false).toBool());
+    vectorMathInput->setToolTip(tr("Формулы MicroTeX со встроенными шрифтами, без PNG. "
+        "Для других движков PDF используются PNG. Настройка сохраняется при смене формата."));
     auto* dependencyLabel = new QLabel(&dialog);
     dependencyLabel->setWordWrap(true);
     basicLayout->addRow(tr("Формат:"), formatInput);
@@ -1481,6 +1486,7 @@ void MainWindow::chooseExport()
     basicLayout->addRow(tr("Шрифт PDF:"), fontInput);
     basicLayout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
     basicLayout->addRow(tr("Кегль PDF/XeLaTeX:"), sizeInput);
+    basicLayout->addRow(vectorMathInput);
     layout->addWidget(dependencyLabel);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
                                         | QDialogButtonBox::RestoreDefaults, &dialog);
@@ -1489,13 +1495,14 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
         [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput,
-         htmlTextInput, epubTextInput] {
+         htmlTextInput, epubTextInput, vectorMathInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
             fontInput->setText(QStringLiteral("DejaVu Serif"));
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
             sizeInput->setCurrentIndex(0);
+            vectorMathInput->setChecked(false);
             odtTextInput->setOptions({});
             htmlTextInput->setOptions({});
             epubTextInput->setOptions({});
@@ -1504,7 +1511,7 @@ void MainWindow::chooseExport()
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
                                 paragraphInput, diagramInput, odtTextInput, htmlTextInput, epubTextInput,
-                                textInput, buttons, dependencyLabel] {
+                                textInput, buttons, dependencyLabel, vectorMathInput] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
@@ -1528,6 +1535,8 @@ void MainWindow::chooseExport()
         fontInput->setEnabled(pdf);
         monoFontInput->setEnabled(pdf);
         sizeInput->setEnabled(pdf
+            && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
+        vectorMathInput->setEnabled(pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
         pageInput->setEnabled(pageSupported);
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
@@ -1568,6 +1577,7 @@ void MainWindow::chooseExport()
         options.pdfFont = fontInput->text().trimmed();
         options.pdfMonoFont = monoFontInput->text().trimmed();
         options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
+        options.pdfVectorMath = vectorMathInput->isChecked();
         options.page = pageInput->options();
         options.paragraph = paragraphInput->options();
         options.diagrams = diagramInput->storedOptions();
@@ -1581,6 +1591,7 @@ void MainWindow::chooseExport()
         fontInput->setText(options.pdfFont);
         monoFontInput->setText(options.pdfMonoFont);
         sizeInput->setCurrentIndex(sizeInput->findData(static_cast<int>(options.pdfText.size)));
+        vectorMathInput->setChecked(options.pdfVectorMath);
         pageInput->setOptions(options.page);
         paragraphInput->setOptions(options.paragraph);
         diagramInput->setOptions(options.diagrams);
@@ -1612,6 +1623,7 @@ void MainWindow::chooseExport()
         target += QLatin1Char('.') + suffix;
     }
     ExportOptions options;
+    options.pdfVectorMath = vectorMathInput->isChecked();
     if (format == ExportService::Format::Odt) {
         options.odtText = odtTextInput->options().enabled ? odtTextInput->options() : OdtTextOptions{};
     }
@@ -1663,6 +1675,7 @@ void MainWindow::chooseExport()
     m_settings.setValue(QStringLiteral("export/author"), options.author);
     m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
     m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
+    m_settings.setValue(QStringLiteral("export/pdfVectorMath"), vectorMathInput->isChecked());
     // Preserve the PDF profile when exporting a format which cannot apply it.
     PdfTextOptions{static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt())}.save(m_settings);
     diagramInput->save(m_settings);

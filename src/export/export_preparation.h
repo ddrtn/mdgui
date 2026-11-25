@@ -33,7 +33,8 @@ struct PreparedExport {
 class ExportPreparation : public QThread {
 public:
     ExportPreparation(QString source, QString directory, bool vector,
-                      QString program, DiagramOptions options, bool reflowable = false);
+                      QString program, DiagramOptions options, bool reflowable = false,
+                      bool vectorMath = false);
     PreparedExport result;
 
 protected:
@@ -46,4 +47,5 @@ private:
     QString m_program;
     DiagramOptions m_options;
     bool m_reflowable;
+    bool m_vectorMath;
 };

@@ -605,13 +605,14 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             : qMin(diagrams.maximumHeightMm, area.height() - reserve);
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
-        format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable);
+        format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable,
+        options.pdfVectorMath && latexParagraphs);
     // HTML paragraph and font styling need exact image/caption pairs, even though
     // HTML never splits diagrams into physical-page fragments.
     const bool writeFigureManifest = paginationSupported
         || (format == Format::Html && (options.paragraph.enabled || options.htmlText.enabled));
     connect(m_preparation.get(), &QThread::finished, this, [this, writeFigureManifest,
-                                                         epubParagraphs, epubText] {
+        epubParagraphs, epubText, mathFallback = options.pdfVectorMath && format == Format::Pdf && !latexParagraphs] {
         const auto prepared = m_preparation->result;
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
@@ -637,6 +638,10 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             }
         }
         m_warnings = prepared.warnings;
+        if (mathFallback && !prepared.mathManifest.isEmpty()) {
+            m_warnings.append(tr("Векторные формулы поддерживаются для XeLaTeX; "
+                                 "для выбранного движка использованы PNG."));
+        }
         if (epubParagraphs) {
             m_warnings.append(tr("EPUB: настройки абзацев рекомендательны; читалка может переопределять "
                                  "выравнивание, отступы и интервалы. Формат бумаги не применяется."));
@@ -650,7 +655,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         m_process.start(m_pandoc, m_arguments);
     });
     emit started();
-    emit progress(tr("Подготовка диаграмм…"));
+    emit progress(tr("Подготовка формул и диаграмм…"));
     m_preparation->start();
     if (m_cancelled) {
         m_preparation->requestInterruption();
