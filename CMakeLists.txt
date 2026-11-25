@@ -286,6 +286,8 @@ if(BUILD_TESTING)
     target_link_libraries(mdgui_reader_exports PRIVATE mdgui_core)
     add_executable(mdgui_vector_math tests/integration/vector_math.cpp)
     target_link_libraries(mdgui_vector_math PRIVATE mdgui_core)
+    add_executable(mdgui_mathml_input tests/integration/mathml_input.cpp)
+    target_link_libraries(mdgui_mathml_input PRIVATE mdgui_core)
     add_executable(mdgui_vector_math_tests tests/unit/vector_math_tests.cpp)
     target_link_libraries(mdgui_vector_math_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_vector_math_tests PRIVATE
