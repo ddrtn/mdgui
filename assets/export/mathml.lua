@@ -32,9 +32,10 @@ local function image(inline)
     local native = ok and probe:find('<math[%s>]') ~= nil
     local contents = {}
     if native then
-        contents[#contents+1] = pandoc.Span({equation}, pandoc.Attr('', {'mdgui-math-native'}))
+        contents[#contents+1] = pandoc.Span({equation}, pandoc.Attr('', {'mdgui-math-native'}, {tabindex='0'}))
     end
     local backup_attributes = {}
+    if not native then backup_attributes.tabindex = '0' end
     if f.display and (FORMAT == 'epub' or FORMAT == 'epub3') then
         -- MuPDF measures images against the remaining block height before
         -- deciding on a page break. Reserve their full height in the PNG box.
@@ -55,4 +56,16 @@ local function check(document)
     for url in pairs(expected) do assert(seen[url], 'Lost MDGUI formula') end
     return document
 end
-return {{Image=image}, {Pandoc=check}}
+local function math_table(block)
+    local contains_math = false
+    block:walk({Span=function(span)
+        if span.attributes['data-mdgui-source64'] and span.identifier:match('^mdgui%-formula%-%d+$') then
+            contains_math = true
+        end
+    end})
+    if contains_math then
+        block.classes:insert('mdgui-math-table')
+        return block
+    end
+end
+return {{Image=image}, {Table=math_table, Pandoc=check}}

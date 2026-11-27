@@ -174,6 +174,58 @@ class MathmlTests(unittest.TestCase):
         self.assertEqual({e["reason"] for e in errors}, {"native formula and PNG are both visible",
                          "native formula is clipped vertically", "native formula may show a vertical scrollbar"})
 
+    def scrolling_formula(self):
+        return {"id": "test", "mode": "mathml", "rect": {"x": -300, "y": 0, "width": 600, "height": 40},
+                "mathCount": 1, "annotations": ["x"], "fractions": [], "tables": [], "texts": [],
+                "horizontal": {"moved": True, "edgesReachable": True},
+                "nativeContainer": {"rect": {"x": 0, "y": 0, "width": 300, "height": 40},
+                                    "overflowY": "hidden", "overflowX": "auto"}}
+
+    def test_reader_accepts_scrollable_formula_with_both_ends_reachable(self):
+        data = {"formulas": [self.scrolling_formula()], "viewport": [360, 640], "clientWidth": 360,
+                "documentWidth": 360, "allowScroll": True}
+        self.assertEqual(reader["audit"](data, False, 360), [])
+        data["allowScroll"] = False
+        self.assertTrue(reader["audit"](data, False, 360))
+
+    def test_reader_rejects_hidden_end_or_disabled_scrolling(self):
+        f = self.scrolling_formula()
+        data = {"formulas": [f], "viewport": [360, 640], "allowScroll": True}
+        f["horizontal"]["edgesReachable"] = False
+        self.assertIn("horizontal formula cannot be read to both ends", [e["reason"] for e in reader["audit"](data, False, 360)])
+        f["horizontal"]["edgesReachable"] = True
+        f["nativeContainer"]["overflowX"] = "hidden"
+        self.assertTrue(reader["audit"](data, False, 360))
+
+    def test_reader_rejects_formula_hidden_under_horizontal_scrollbar(self):
+        f = self.scrolling_formula()
+        f["nativeContainer"]["clientHeight"] = 20
+        errors = reader["audit"]({"formulas": [f], "viewport": [360, 640], "allowScroll": True}, False, 360)
+        self.assertEqual([e["reason"] for e in errors], ["native formula is clipped vertically"])
+
+    def test_reader_checks_scrollable_png_without_shrinking_it(self):
+        f = self.scrolling_formula()
+        f.update(mode="png", rendering="png", image={"native": [1875, 125]})
+        data = {"formulas": [f], "viewport": [360, 640], "allowScroll": True}
+        self.assertEqual(reader["audit"](data, False, 360), [])
+        f["nativeContainer"]["clientHeight"] = 20
+        self.assertEqual([e["reason"] for e in reader["audit"](data, False, 360)], ["PNG formula is clipped vertically"])
+
+    def test_reader_rejects_rescaled_png_even_when_it_fits(self):
+        f = {"id": "test", "mode": "png", "rendering": "png",
+             "rect": {"x": 0, "y": 0, "width": 100, "height": 40},
+             "image": {"native": [1875, 125]}, "mathCount": 0}
+        errors = reader["audit"]({"formulas": [f], "viewport": [360, 640], "allowScroll": True}, False, 360)
+        self.assertEqual([e["reason"] for e in errors], ["PNG formula was rescaled"])
+
+    def test_reader_rejects_wide_math_table_and_document(self):
+        data = {"formulas": [], "viewport": [360, 640], "allowScroll": True,
+                "clientWidth": 360, "documentWidth": 700,
+                "tables": [{"rects": [{"width": 700}]}]}
+        errors = reader["audit"](data, False, 360)
+        self.assertEqual({e["reason"] for e in errors},
+                         {"math table overflows the page", "document overflows the viewport"})
+
 
 @unittest.skipUnless(os.environ.get("MDGUI_MATHML_INPUT"), "set MDGUI_MATHML_INPUT for native checks")
 class NativeInputTests(unittest.TestCase):

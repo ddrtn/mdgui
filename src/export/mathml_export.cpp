@@ -216,10 +216,17 @@ QByteArray MathmlExport::css(bool epub)
           ".mdgui-math-png{display:inline;}.mdgui-math-display .mdgui-math-png{display:inline-block;}"
           ".mdgui-math-png img{max-width:100%;height:auto;}"
           ".mdgui-math-display{display:block;text-align:center;margin:.6em 0;}"
-          ".mdgui-math-native math{font-family:'MDGUI Math',math;font-size:16px;}"
-          "@supports (math-style:normal){.mdgui-math[data-mdgui-mode=mathml]>.mdgui-math-native"
+          ".mdgui-math-native math{font-family:'MDGUI Math',math;font-size:16px;"
+          "width:max-content;max-width:none;white-space:nowrap;overflow-wrap:normal;}"
+          "@supports (math-style:normal){"
+          "table.mdgui-math-table{display:table;table-layout:fixed;width:100%;max-width:100%;}"
+          ".mdgui-math-table td,.mdgui-math-table th{overflow-wrap:anywhere;}"
+          ".mdgui-math[data-mdgui-mode=mathml]>.mdgui-math-native"
           "{display:inline-block;max-width:100%;overflow-x:auto;overflow-y:hidden;padding:.15em .1em;box-sizing:border-box;vertical-align:middle;}"
-          ".mdgui-math[data-mdgui-mode=mathml]>.mdgui-math-png{display:none;}}\n";
+          ".mdgui-math[data-mdgui-mode=mathml]>.mdgui-math-png{display:none;}"
+          ".mdgui-math-table .mdgui-math-png{display:inline-block;max-width:100%;"
+          "overflow-x:auto;overflow-y:hidden;}"
+          ".mdgui-math-table .mdgui-math-png img{max-width:none!important;}}\n";
 }
 
 QString MathmlExport::finish(const QString& path, bool epub, const QList<MathmlFormula>& formulas,

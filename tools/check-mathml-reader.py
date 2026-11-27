@@ -22,6 +22,9 @@ GEOMETRY = r"""(() => {
         return {x:r.x,y:r.y,width:r.width,height:r.height}; };
     const selected=document.getElementById(FORMULA_ID);
     if (selected && location.protocol==='file:') selected.scrollIntoView({block:'center'});
+    const allowScroll=ALLOW_SCROLL, captureEnd=CAPTURE_END;
+    const tables=[...document.querySelectorAll('table')].filter(t=>t.querySelector('.mdgui-math'))
+        .map(t=>({rects:[...t.getClientRects()].map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}))}));
     const formulas=[...document.querySelectorAll('.mdgui-math')].map(e => {
         const visible = n => n && n.getBoundingClientRect().width > 0
             && n.getBoundingClientRect().height > 0;
@@ -29,7 +32,30 @@ GEOMETRY = r"""(() => {
         const m=visible(allMath)?allMath:null, j=visible(allJax)?allJax:null;
         const jBox=j && (j.querySelector('mjx-math')||j);
         const img=e.querySelector('img'), i=visible(img)?img:null;
-        const c=e.querySelector('.mdgui-math-native');
+        const n=e.querySelector('.mdgui-math-native'), backup=e.querySelector('.mdgui-math-png');
+        const c=visible(n)?n:visible(backup)?backup:null;
+        let horizontal=null;
+        if (allowScroll && c && (m||jBox||i) && c.scrollWidth>c.clientWidth+1) {
+            c.scrollLeft=0;
+            const bounds = element => {
+                const r=rect(element);
+                for (const child of element.querySelectorAll('*')) {
+                    const b=rect(child);
+                    if (b.width>0 && b.height>0) {
+                        const right=Math.max(r.x+r.width,b.x+b.width);
+                        r.x=Math.min(r.x,b.x); r.width=right-r.x;
+                    }
+                }
+                return r;
+            };
+            const first=bounds(m||jBox||i), box=rect(c);
+            c.scrollLeft=c.scrollWidth-c.clientWidth;
+            const last=bounds(m||jBox||i);
+            horizontal={first,last,moved:c.scrollLeft>1,
+                edgesReachable:first.x>=box.x-1 && first.x<=box.x+box.width
+                    && last.x+last.width<=box.x+box.width+1 && last.x+last.width>=box.x};
+            if (!captureEnd) c.scrollLeft=0;
+        }
         const p=e.closest('p')||e.parentElement, s=getComputedStyle(p);
         return {id:e.id,mode:e.getAttribute('data-mdgui-mode'),rect:rect(m||jBox||i||e),
             availableWidth:p.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),
@@ -40,8 +66,10 @@ GEOMETRY = r"""(() => {
             display:m && getComputedStyle(m).display,
             annotations:[...e.querySelectorAll('annotation')].map(a=>a.textContent),
             image:i && {native:[i.naturalWidth,i.naturalHeight],rect:rect(i)},
-            nativeContainer:c && {rect:rect(c),clientHeight:c.clientHeight,clientWidth:c.clientWidth,
+            horizontal,
+            scrollContainer:c && {rect:rect(c),tabIndex:c.tabIndex,overflowX:getComputedStyle(c).overflowX,clientHeight:c.clientHeight,clientWidth:c.clientWidth,
                 scrollHeight:c.scrollHeight,scrollWidth:c.scrollWidth,overflowY:getComputedStyle(c).overflowY},
+            nativeContainer:m||j?{rect:rect(n),clientHeight:n.clientHeight,overflowY:getComputedStyle(n).overflowY}:null,
             fractions:[...e.querySelectorAll('mfrac,mjx-mfrac')].filter(visible).map(f=>({rect:rect(f),
                 children:[...(f.localName==='mfrac'?f.children:
                     [...f.querySelectorAll('mjx-num,mjx-den')].filter(n=>n.closest('mjx-mfrac')===f))].map(rect)})),
@@ -56,6 +84,7 @@ GEOMETRY = r"""(() => {
                 children:[...t.children].map(rect)}))};
     });
     return {viewport:[innerWidth,innerHeight],clientWidth:document.documentElement.clientWidth,
+        tables,allowScroll,documentWidth:document.documentElement.scrollWidth,
         formulas,fontsReady:document.fonts.status==='loaded',
         embeddedMathFonts:[...document.fonts].filter(f=>f.family.replace(/['\"]/g,'')==='MDGUI Math')
             .map(f=>({family:f.family,status:f.status})),
@@ -72,13 +101,27 @@ def audit(data, paged, pitch):
         failures.append({"reason": "embedded mathematical font has not loaded"})
     if native and not embedded and data.get("availableMathFonts") == []:
         failures.append({"reason": "no mathematical font from the export stack is available"})
+    if data.get("allowScroll"):
+        if not paged and data.get("documentWidth", pitch) > data.get("clientWidth", pitch) + 1:
+            failures.append({"reason": "document overflows the viewport"})
+        for table in data.get("tables", []):
+            if any(r["width"] > pitch + 1 for r in table["rects"]):
+                failures.append({"reason": "math table overflows the page"})
     for formula in data["formulas"]:
         reasons = []
         r = formula["rect"]
+        container = formula.get("scrollContainer") or formula.get("nativeContainer")
+        horizontal = formula.get("horizontal")
+        scrolling = (data.get("allowScroll") and container and horizontal
+                     and horizontal.get("moved") and horizontal.get("edgesReachable")
+                     and container.get("overflowX") in ("auto", "scroll"))
+        visible = container["rect"] if scrolling else r
+        if horizontal and not scrolling:
+            reasons.append("horizontal formula cannot be read to both ends")
         if (min(r["width"], r["height"]) <= 0
-                or r["width"] > min(pitch, formula.get("availableWidth", pitch)) + 1):
+                or visible["width"] > min(pitch, formula.get("availableWidth", pitch)) + 1):
             reasons.append("empty or overwide formula")
-        if not paged and (r["x"] < -1 or r["x"] + r["width"] > data.get("clientWidth", pitch) + 1):
+        if not paged and (visible["x"] < -1 or visible["x"] + visible["width"] > data.get("clientWidth", pitch) + 1):
             reasons.append("formula outside visible width")
         if paged and (r["y"] < -2 or r["y"] + r["height"] > data["viewport"][1] + 2):
             reasons.append("formula split outside page height")
@@ -93,7 +136,7 @@ def audit(data, paged, pitch):
                 # MathML scrollHeight can include unused font/line leading.
                 # Compare the actual math bounds with the clipping box instead.
                 box = container["rect"]
-                if r["y"] < box["y"] - 1 or r["y"] + r["height"] > box["y"] + box["height"] + 1:
+                if r["y"] < box["y"] - 1 or r["y"] + r["height"] > box["y"] + min(box["height"], container.get("clientHeight", box["height"])) + 1:
                     reasons.append("native formula is clipped vertically")
                 if container["overflowY"] not in ("hidden", "clip"):
                     reasons.append("native formula may show a vertical scrollbar")
@@ -119,6 +162,15 @@ def audit(data, paged, pitch):
                         and text["rect"]["width"] < len(text["text"]) * text["fontSize"] * 0.25):
                     reasons.append("Cyrillic text collapsed")
         elif formula["mode"] == "png":
+            if data.get("allowScroll") and formula["image"]:
+                # Normal export PNGs use 300 DPI for a 96-DPI logical size.
+                expected_width = formula["image"]["native"][0] * 96 / 300
+                if abs(r["width"] - expected_width) > 2:
+                    reasons.append("PNG formula was rescaled")
+            if scrolling:
+                box = container["rect"]
+                if r["y"] < box["y"] - 1 or r["y"] + r["height"] > box["y"] + min(box["height"], container.get("clientHeight", box["height"])) + 1:
+                    reasons.append("PNG formula is clipped vertically")
             if not formula["image"] or min(formula["image"]["native"]) <= 0:
                 reasons.append("PNG not loaded")
         else:
@@ -213,6 +265,8 @@ def worker(output):
                     app.sendEvent(receiver, QKeyEvent(kind, Qt.Key.Key_Space,
                                                      Qt.KeyboardModifier.NoModifier, " "))
             script = GEOMETRY.replace("FORMULA_ID", json.dumps(options["formulaId"]))
+            script = script.replace("ALLOW_SCROLL", json.dumps(options.get("allowScroll", False)))
+            script = script.replace("CAPTURE_END", json.dumps(options.get("captureEnd", False)))
             def inspect(frame):
                 frame.runJavaScript(script, QWebEngineScript.ScriptWorldId.ApplicationWorld, geometry)
                 for child in frame.children():
@@ -243,7 +297,11 @@ def main():
     parser.add_argument("--section", default="Кириллица")
     parser.add_argument("--formula-id", default="mdgui-formula-02")
     parser.add_argument("--user-font-size", type=int, default=0, help="EPUB reader override, in points")
+    parser.add_argument("--allow-scroll", action="store_true", help="verify both ends of scrolling formulas")
+    parser.add_argument("--scroll-to-end", action="store_true", help="capture the right end, with --allow-scroll")
     args = parser.parse_args()
+    if args.scroll_to_end and not args.allow_scroll:
+        parser.error("--scroll-to-end requires --allow-scroll")
     source = args.source.resolve(strict=True)
     if (source.suffix not in (".html", ".epub") or min(args.width, args.height) < 200
             or not (args.user_font_size == 0 or 8 <= args.user_font_size <= 64)):
@@ -257,7 +315,7 @@ def main():
     shutil.copy2(source, target)
     request = {"suffix": source.suffix, "sourceSha256": before, "width": args.width,
                "height": args.height, "section": args.section, "formulaId": args.formula_id,
-               "userFontSize": args.user_font_size}
+               "userFontSize": args.user_font_size,"allowScroll":args.allow_scroll,"captureEnd":args.scroll_to_end}
     if source.suffix == ".epub":
         annotations = {}
         with zipfile.ZipFile(source) as archive:
