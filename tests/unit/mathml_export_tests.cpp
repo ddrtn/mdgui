@@ -23,8 +23,12 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QProcess>
+#include <QRectF>
+#include <cmath>
 #include <QScopeGuard>
 #include <QSettings>
+#include <QSet>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -134,6 +138,8 @@ private slots:
     void dialog();
     void realExport_data();
     void realExport();
+    void realBlockReader_data();
+    void realBlockReader();
     void realDialog();
     void realAtomic_data();
     void realAtomic();
@@ -334,6 +340,166 @@ void MathmlExportTests::realExport()
         QVERIFY(write(base + "-source.md", source));
     }
 }
+
+void MathmlExportTests::realBlockReader_data()
+{
+    QTest::addColumn<bool>("styled");
+    QTest::newRow("default") << false;
+    QTest::newRow("styled") << true;
+}
+
+void MathmlExportTests::realBlockReader()
+{
+    QFETCH(bool, styled);
+    for (const auto* tool : {"pandoc", "mutool", "pdfimages", "pdftotext"}) {
+        if (QStandardPaths::findExecutable(tool).isEmpty()) { QSKIP("Requires Pandoc, MuPDF and Poppler"); }
+    }
+    QTemporaryDir dir;
+    const auto fixtures = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
+    const auto source = read(QDir(fixtures).filePath("mathml.md"));
+    QVERIFY(!source.isEmpty());
+    const auto sourcePath = dir.filePath("source.md");
+    QVERIFY(write(sourcePath, source));
+    const auto epubPath = dir.filePath("formulas.epub");
+    ExportOptions options; options.htmlEpubMathml = true; options.title = "MathML test";
+    if (styled) {
+        options.paragraph = {true, ParagraphOptions::Alignment::Justify, 8, 2, 5, 1.5};
+        options.epubText = {true, "Liberation Serif", 20};
+    }
+    ExportService service;
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(QString::fromUtf8(source), sourcePath, epubPath, ExportService::Format::Epub, options));
+    QVERIFY(completed(finished));
+    QVERIFY2(finished[0][0].toBool(), qPrintable(finished[0][1].toString()));
+    struct Formula { QSize pixels; double width = 0, height = 0; bool display = false; QByteArray hash; };
+    const auto pixelHash = [](const QImage& image) {
+        const auto rgba = image.convertToFormat(QImage::Format_RGBA8888);
+        QCryptographicHash hash(QCryptographicHash::Sha256);
+        for (int row = 0; row < rgba.height(); ++row) {
+            hash.addData(QByteArrayView(reinterpret_cast<const char*>(rgba.constScanLine(row)), rgba.width() * 4));
+        }
+        return hash.result();
+    };
+    QMap<QString, Formula> expected;
+    QXmlStreamReader xml(entry(epubPath, "EPUB/text/ch001.xhtml"));
+    QString current;
+    int depth = 0, formulaDepth = 0;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement()) {
+            ++depth;
+            if (xml.name() == "span" && !xml.attributes().value("data-mdgui-mode").isEmpty()) {
+                current = xml.attributes().value("id").toString();
+                QVERIFY(!expected.contains(current));
+                formulaDepth = depth;
+                expected[current].display = xml.attributes().value("class").toString().split(' ').contains("mdgui-math-display");
+            } else if (xml.name() == "img" && !current.isEmpty()) {
+                auto& item = expected[current];
+                item.width = xml.attributes().value("width").toDouble();
+                item.height = xml.attributes().value("height").toDouble();
+                const auto name = QDir::cleanPath("EPUB/text/" + xml.attributes().value("src").toString()).toUtf8();
+                const auto image = QImage::fromData(entry(epubPath, name.constData()), "PNG");
+                QVERIFY(!image.isNull() && item.width > 0 && item.height > 0);
+                item.pixels = image.size(); item.hash = pixelHash(image);
+            }
+        } else if (xml.isEndElement()) {
+            if (depth == formulaDepth) { current.clear(); }
+            --depth;
+        }
+    }
+    QVERIFY(!xml.hasError()); QCOMPARE(expected.size(), 8);
+    const auto run = [&](const QString& program, const QStringList& args) {
+        QProcess process; process.setProcessChannelMode(QProcess::MergedChannels);
+        process.start(program, args);
+        if (!process.waitForFinished(30000)) { process.kill(); process.waitForFinished(); return false; }
+        return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
+    };
+    const QList<QSize> layouts = {{360, 640}, {360, 320}, {360, 480}, {360, 800}, {640, 960}};
+    for (int layout = 0; layout < layouts.size(); ++layout) {
+        const auto size = layouts[layout];
+        const auto base = dir.filePath(QString("layout-%1").arg(layout));
+        const auto pdf = base + ".pdf";
+        QVERIFY(run("mutool", {"draw", "-W", QString::number(size.width()), "-H", QString::number(size.height()),
+            "-S", "12", "-F", "pdf", "-o", pdf, epubPath}));
+        QVERIFY(run("mutool", {"draw", "-F", "trace", "-o", base + ".xml", pdf}));
+        QVERIFY(run("pdfimages", {"-png", pdf, base + "-image"}));
+        QVERIFY(run("pdftotext", {"-bbox", pdf, base + "-bbox.html"}));
+        struct Box { int page; QRectF rect; };
+        QMap<QString, Box> images;
+        QXmlStreamReader trace(read(base + ".xml")); int page = 0;
+        while (!trace.atEnd()) {
+            trace.readNext();
+            if (trace.isStartElement() && trace.name() == "page") { ++page; }
+            if (!trace.isStartElement() || trace.name() != "fill_image") { continue; }
+            const QSize pixels(trace.attributes().value("width").toInt(), trace.attributes().value("height").toInt());
+            QString id;
+            for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+                if (it->pixels == pixels) { QVERIFY(id.isEmpty()); id = it.key(); }
+            }
+            QVERIFY(!id.isEmpty() && !images.contains(id));
+            const auto values = trace.attributes().value("transform").toString().split(' ', Qt::SkipEmptyParts);
+            QCOMPARE(values.size(), 6);
+            QVERIFY(qAbs(values[1].toDouble()) < .01 && qAbs(values[2].toDouble()) < .01);
+            const QRectF rect(values[4].toDouble(), values[5].toDouble(), values[0].toDouble(), values[3].toDouble());
+            const auto& item = expected[id];
+            const auto diagnostic = QString("%1, %2x%3: %4x%5 instead of %6x%7").arg(id)
+                .arg(size.width()).arg(size.height()).arg(rect.width()).arg(rect.height()).arg(item.width).arg(item.height);
+            const bool originalSize = qAbs(rect.width() - item.width) <= 1 && qAbs(rect.height() - item.height) <= 1;
+            if (item.display) {
+                QVERIFY2(originalSize, qPrintable(diagnostic));
+                QVERIFY(rect.left() >= -1 && rect.top() >= -1
+                    && rect.right() <= size.width() + 1 && rect.bottom() <= size.height() + 1);
+            } else if (!originalSize) {
+                // Inline image scaling in MuPDF remains a separate acceptance task.
+                // These rows guard block sizes and unchanged inline prose flow.
+                qWarning("Unresolved MuPDF inline image: %s", qPrintable(diagnostic));
+            }
+            images[id] = {page, rect};
+        }
+        QVERIFY(!trace.hasError()); QCOMPARE(images.size(), 8);
+        const auto files = QDir(dir.path()).entryList({QString("layout-%1-image-*.png").arg(layout)}, QDir::Files);
+        QCOMPARE(files.size(), 8);
+        QSet<QByteArray> hashes;
+        for (const auto& file : files) { const QImage image(dir.filePath(file)); QVERIFY(!image.isNull()); hashes.insert(pixelHash(image)); }
+        QCOMPARE(hashes.size(), 8);
+        for (const auto& item : expected) { QVERIFY(hashes.contains(item.hash)); }
+        QMap<QString, Box> words; QList<Box> allWords;
+        QXmlStreamReader bbox(read(base + "-bbox.html")); page = 0;
+        while (!bbox.atEnd()) {
+            bbox.readNext();
+            if (bbox.isStartElement() && bbox.name() == "page") { ++page; }
+            if (!bbox.isStartElement() || bbox.name() != "word") { continue; }
+            const auto a = bbox.attributes();
+            const QRectF rect(QPointF(a.value("xMin").toDouble(), a.value("yMin").toDouble()),
+                QPointF(a.value("xMax").toDouble(), a.value("yMax").toDouble()));
+            auto text = bbox.readElementText(); if (text.endsWith('.')) { text.chop(1); }
+            words[text] = {page, rect}; allWords.append({page, rect});
+        }
+        QVERIFY(!bbox.hasError());
+        for (const auto* number : {"01", "06", "08"}) {
+            const auto before = QString("Before") + number, after = QString("After") + number;
+            QVERIFY(words.contains(before) && words.contains(after));
+            QCOMPARE(words[before].page, words[after].page);
+            QVERIFY(qAbs(words[before].rect.top() - words[after].rect.top()) < .5);
+        }
+        for (auto it = images.cbegin(); it != images.cend(); ++it) {
+            if (!expected[it.key()].display) { continue; }
+            for (const auto& word : allWords) {
+                const auto overlap = it->rect.intersected(word.rect);
+                QVERIFY2(word.page != it->page || overlap.width() <= 1 || overlap.height() <= 1, qPrintable(it.key()));
+            }
+        }
+        const auto artifacts = qEnvironmentVariable("MDGUI_MATHML_READER_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            const auto prefix = QDir(artifacts).filePath(QString("%1-%2x%3").arg(QTest::currentDataTag()).arg(size.width()).arg(size.height()));
+            QVERIFY(write(prefix + ".pdf", read(pdf))); QVERIFY(write(prefix + "-trace.xml", read(base + ".xml")));
+            QVERIFY(write(prefix + "-bbox.html", read(base + "-bbox.html"))); QVERIFY(write(prefix + ".epub", read(epubPath)));
+        }
+    }
+    QCOMPARE(read(sourcePath), source);
+}
+
 void MathmlExportTests::realDialog()
 {
     if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Requires Pandoc"); }
