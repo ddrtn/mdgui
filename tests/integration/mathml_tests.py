@@ -144,6 +144,36 @@ class MathmlTests(unittest.TestCase):
         self.assertEqual({item["reason"] for item in errors},
                          {"Cyrillic text collapsed", "fraction is not stacked"})
 
+    def test_reader_accepts_loaded_embedded_font_without_system_font(self):
+        formula = {"id": "test", "mode": "mathml", "rendering": "native-mathml",
+                   "rect": {"x": 0, "y": 0, "width": 100, "height": 40}, "mathCount": 1,
+                   "annotations": ["x"], "fractions": [], "tables": [], "texts": []}
+        data = {"formulas": [formula], "viewport": [640, 960], "availableMathFonts": [],
+                "embeddedMathFonts": [{"family": "MDGUI Math", "status": "loaded"}]}
+        self.assertEqual(reader["audit"](data, False, 640), [])
+        data["embeddedMathFonts"][0]["status"] = "error"
+        self.assertEqual(reader["audit"](data, False, 640)[0]["reason"],
+                         "embedded mathematical font has not loaded")
+
+    def test_reader_accepts_visible_png_when_native_mathml_is_hidden(self):
+        formula = {"id": "test", "mode": "mathml", "rendering": "png-fallback",
+                   "rect": {"x": 0, "y": 0, "width": 100, "height": 40}, "mathCount": 1,
+                   "image": {"native": [200, 80]}}
+        data = {"formulas": [formula], "viewport": [640, 960], "availableMathFonts": []}
+        self.assertEqual(reader["audit"](data, False, 640), [])
+        formula["image"]["native"] = [0, 0]
+        self.assertEqual(reader["audit"](data, False, 640)[0]["reason"], "PNG fallback not loaded")
+
+    def test_reader_rejects_duplicate_png_and_vertical_clipping(self):
+        formula = {"id": "test", "mode": "mathml", "rect": {"x": 0, "y": 0, "width": 100, "height": 40},
+                   "mathCount": 1, "annotations": ["x"], "fractions": [], "tables": [], "texts": [],
+                   "image": {"native": [200, 80]},
+                   "nativeContainer": {"rect": {"x": 0, "y": 0, "width": 100, "height": 20}, "scrollHeight": 60,
+                                       "clientHeight": 40, "overflowY": "auto"}}
+        errors = reader["audit"]({"formulas": [formula], "viewport": [640, 960]}, False, 640)
+        self.assertEqual({e["reason"] for e in errors}, {"native formula and PNG are both visible",
+                         "native formula is clipped vertically", "native formula may show a vertical scrollbar"})
+
 
 @unittest.skipUnless(os.environ.get("MDGUI_MATHML_INPUT"), "set MDGUI_MATHML_INPUT for native checks")
 class NativeInputTests(unittest.TestCase):

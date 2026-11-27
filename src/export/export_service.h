@@ -27,6 +27,7 @@ struct ExportOptions {
     // XeLaTeX only. Other PDF engines keep PNG and report a warning.
     bool pdfVectorMath = false;
     bool odtEditableMath = false;
+    bool htmlEpubMathml = false;
     DiagramOptions diagrams;
     PageOptions page;
     ParagraphOptions paragraph;
@@ -74,6 +75,9 @@ private:
     QByteArray m_source;
     std::unique_ptr<ExportPreparation> m_preparation;
     std::unique_ptr<OdtStyleWorker> m_odtStyles;
+    std::unique_ptr<MathmlWorker> m_mathmlWorker;
+    QList<MathmlFormula> m_mathml;
+    bool m_isMathmlEpub = false;
     PageOptions m_page;
     ParagraphOptions m_paragraph;
     OdtTextOptions m_odtText;

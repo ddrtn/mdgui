@@ -47,6 +47,7 @@ ExportProfile sample()
     o.pdfText.size = PdfTextOptions::Size::Pt12;
     o.pdfVectorMath = true;
     o.odtEditableMath = true;
+    o.htmlEpubMathml = true;
     o.page = {PageOptions::Paper::Custom, true, 220, 310, 12, 14, 16, 18};
     o.paragraph = {true, ParagraphOptions::Alignment::Justify, 7.5, 3, 9, 1.5};
     o.odtText = {true, "Liberation Serif", 13.5};
@@ -66,6 +67,7 @@ void compare(const ExportOptions& actual, const ExportOptions& expected)
     QCOMPARE(actual.pdfText, expected.pdfText);
     QCOMPARE(actual.pdfVectorMath, expected.pdfVectorMath);
     QCOMPARE(actual.odtEditableMath, expected.odtEditableMath);
+    QCOMPARE(actual.htmlEpubMathml, expected.htmlEpubMathml);
     QCOMPARE(actual.page, expected.page);
     QCOMPARE(actual.paragraph, expected.paragraph);
     QCOMPARE(actual.odtText, expected.odtText);
@@ -222,7 +224,7 @@ void ExportProfileTests::invalid()
 void ExportProfileTests::corrupt_data()
 {
     QTest::addColumn<int>("mutation");
-    for (int i = 0; i < 12; ++i) { QTest::newRow(qPrintable(QString::number(i))) << i; }
+    for (int i = 0; i < 14; ++i) { QTest::newRow(qPrintable(QString::number(i))) << i; }
 }
 
 void ExportProfileTests::corrupt()
@@ -243,6 +245,8 @@ void ExportProfileTests::corrupt()
     if (mutation == 9) { p["pdfVectorMath"] = "true"; }
     if (mutation == 10) { p.remove("odtEditableMath"); }
     if (mutation == 11) { p["odtEditableMath"] = 1; }
+    if (mutation == 12) { p.remove("htmlEpubMathml"); }
+    if (mutation == 13) { p["htmlEpubMathml"] = "true"; }
     profiles[0] = p;
     if (mutation == 5) { profiles.append(p); }
     object["profiles"] = profiles;
@@ -264,6 +268,7 @@ void ExportProfileTests::legacyProfiles_data()
     QTest::addColumn<int>("version");
     QTest::newRow("v1") << 1;
     QTest::newRow("v2") << 2;
+    QTest::newRow("v3") << 3;
 }
 
 void ExportProfileTests::legacyProfiles()
@@ -276,7 +281,8 @@ void ExportProfileTests::legacyProfiles()
     auto profiles = object["profiles"].toArray();
     auto profile = profiles[0].toObject();
     if (version == 1) { profile.remove("pdfVectorMath"); }
-    profile.remove("odtEditableMath");
+    if (version < 3) { profile.remove("odtEditableMath"); }
+    profile.remove("htmlEpubMathml");
     profiles[0] = profile;
     object["profiles"] = profiles;
     object["version"] = version;
@@ -287,12 +293,13 @@ void ExportProfileTests::legacyProfiles()
     QVERIFY2(error.isEmpty(), qPrintable(error));
     QCOMPARE(loaded.size(), 1);
     auto expected = sample();
-    expected.options.pdfVectorMath = version == 2;
-    expected.options.odtEditableMath = false;
+    expected.options.pdfVectorMath = version >= 2;
+    expected.options.odtEditableMath = version == 3;
+    expected.options.htmlEpubMathml = false;
     compare(loaded.first().options, expected.options);
     QCOMPARE(settings.value(key).toByteArray(), legacy); // Reading must not migrate settings.
     QVERIFY(ExportProfiles::save(settings, loaded.first(), true, &error));
-    QCOMPARE(QJsonDocument::fromJson(settings.value(key).toByteArray()).object()["version"].toInt(), 3);
+    QCOMPARE(QJsonDocument::fromJson(settings.value(key).toByteArray()).object()["version"].toInt(), 4);
     compare(ExportProfiles::load(settings).first().options, expected.options);
 }
 
@@ -354,6 +361,8 @@ void ExportProfileTests::dialogWorkflow()
         auto* format = dialog->findChild<QComboBox*>("exportFormat");
         auto* vectorMath = dialog->findChild<QCheckBox*>("exportPdfVectorMath");
         auto* editableMath = dialog->findChild<QCheckBox*>("exportOdtEditableMath");
+        auto* mathml = dialog->findChild<QCheckBox*>("exportHtmlEpubMathml");
+        QVERIFY(mathml);
         QVERIFY(names && apply && tabs && title && author && format && vectorMath && editableMath);
         title->setText("Заголовок документа"); author->setText("Автор документа");
         names->setCurrentIndex(names->findData(profile.name));
@@ -363,6 +372,7 @@ void ExportProfileTests::dialogWorkflow()
         QCOMPARE(format->currentData().toInt(), static_cast<int>(ExportService::Format::Fb2));
         QVERIFY(vectorMath->isChecked() && !vectorMath->isEnabled());
         QVERIFY(editableMath->isChecked() && !editableMath->isEnabled());
+        QVERIFY(mathml->isChecked());
         auto* page = static_cast<ExportPageWidget*>(tabs->widget(1));
         auto* paragraph = static_cast<ExportParagraphWidget*>(tabs->widget(2));
         auto* diagrams = static_cast<ExportDiagramWidget*>(tabs->widget(3));
@@ -386,6 +396,7 @@ void ExportProfileTests::dialogWorkflow()
         compare(saved.options, profile.options); // Includes disabled page/text and pagination.
         format->setCurrentIndex(2); // HTML disables pagination, but saving must retain its preference.
         QVERIFY(editableMath->isChecked() && !editableMath->isEnabled());
+        QVERIFY(mathml->isChecked());
         QVERIFY(vectorMath->isChecked() && !vectorMath->isEnabled());
         QCOMPARE(diagrams->options().overflow, DiagramOptions::OverflowPolicy::Warn);
         QCOMPARE(diagrams->storedOptions().overflow, DiagramOptions::OverflowPolicy::Paginate);
@@ -412,6 +423,7 @@ void ExportProfileTests::dialogWorkflow()
     QVERIFY(!settings.contains("export/format"));
     QVERIFY(!settings.contains("export/pdfVectorMath"));
     QVERIFY(!settings.contains("export/odtEditableMath"));
+    QVERIFY(!settings.contains("export/htmlEpubMathml"));
     QCOMPARE(ExportProfiles::load(settings).size(), 1); // Explicit saves survive Cancel.
 }
 

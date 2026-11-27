@@ -156,6 +156,11 @@ ExportService::ExportService(QObject* parent, QString pandoc, QString pdfEngine)
 
 ExportService::~ExportService()
 {
+    if (m_mathmlWorker) {
+        m_mathmlWorker->disconnect(this);
+        m_mathmlWorker->requestInterruption();
+        m_mathmlWorker->wait();
+    }
     if (m_odtStyles) {
         m_odtStyles->disconnect(this);
         m_odtStyles->requestInterruption();
@@ -593,6 +598,24 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         m_arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
+    const bool mathml = options.htmlEpubMathml && (format == Format::Html || format == Format::Epub);
+    if (mathml && source.contains(QLatin1Char('$'))) {
+        const auto filterPath = m_temporary->filePath(QStringLiteral("mathml.lua"));
+        QFile resource(QStringLiteral(":/export/mathml.lua"));
+        QSaveFile file(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить MathML."));
+            m_temporary.reset(); return false;
+        }
+        const auto script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать фильтр MathML."));
+            m_temporary.reset(); return false;
+        }
+        m_arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
+    m_mathml.clear();
+    m_isMathmlEpub = format == Format::Epub;
     m_odtMath.clear();
     m_mathSourceSha256 = format == Format::Odt && options.odtEditableMath
         ? QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex() : QByteArray();
@@ -625,6 +648,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable,
         format == Format::Odt && options.odtEditableMath ? ExportPreparation::MathMode::EditableOdt
+            : mathml ? ExportPreparation::MathMode::Mathml
             : options.pdfVectorMath && latexParagraphs ? ExportPreparation::MathMode::VectorPdf
                                                      : ExportPreparation::MathMode::Png);
     // HTML paragraph and font styling need exact image/caption pairs, even though
@@ -639,6 +663,30 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             return;
         }
         m_odtMath = prepared.odtMath;
+        m_mathml = prepared.mathml;
+        if (QFileInfo::exists(m_temporary->filePath(QStringLiteral("mathml.lua")))) {
+            QSaveFile manifest(m_temporary->filePath(QStringLiteral("mathml-math.tsv")));
+            if (!manifest.open(QIODevice::WriteOnly)
+                || manifest.write(prepared.mathmlManifest) != prepared.mathmlManifest.size()
+                || !manifest.commit()) {
+                complete(false, tr("Не удалось записать данные MathML.")); return;
+            }
+        }
+        if (!m_mathml.isEmpty()) {
+            m_arguments.append(QStringLiteral("--mathml"));
+            if (m_isMathmlEpub) {
+                m_arguments.append(QStringLiteral("--epub-subdirectory=EPUB"));
+            } else {
+                const auto path = m_temporary->filePath(QStringLiteral("mathml-font.html"));
+                const auto header = QByteArray("<style id=\"mdgui-math-style\">\n")
+                    + MathmlExport::css(false) + "</style>\n";
+                QSaveFile file(path);
+                if (!file.open(QIODevice::WriteOnly) || file.write(header) != header.size() || !file.commit()) {
+                    complete(false, tr("Не удалось встроить математический шрифт.")); return;
+                }
+                m_arguments.append(QStringLiteral("--include-in-header=") + path);
+            }
+        }
         if (QFileInfo::exists(m_temporary->filePath(QStringLiteral("odt_math.lua")))) {
             QSaveFile manifest(m_temporary->filePath(QStringLiteral("odt-math.tsv")));
             if (!manifest.open(QIODevice::WriteOnly)
@@ -717,6 +765,7 @@ void ExportService::cancel()
     if (m_odtStyles) {
         m_odtStyles->requestInterruption();
     }
+    if (m_mathmlWorker) { m_mathmlWorker->requestInterruption(); }
     // Do not signal a forked child before exec: it may still inherit the parent's
     // handlers. The started callback retries cancellation after startup completes.
     if (m_process.state() != QProcess::Running) {
@@ -825,6 +874,19 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
         if (m_cancelled) {
             m_odtStyles->requestInterruption();
         }
+    } else if (!m_mathml.isEmpty()) {
+        m_mathmlWorker = std::make_unique<MathmlWorker>(m_output, m_isMathmlEpub, m_mathml);
+        connect(m_mathmlWorker.get(), &QThread::finished, this, [this] {
+            if (m_cancelled || !m_mathmlWorker->error.isEmpty()) {
+                complete(false, m_cancelled ? tr("Экспорт отменён.") : m_mathmlWorker->error);
+            } else {
+                m_warnings.append(m_mathmlWorker->warnings);
+                publishResult();
+            }
+        });
+        emit progress(tr("Проверка MathML и встраивание шрифта…"));
+        m_mathmlWorker->start();
+        if (m_cancelled) { m_mathmlWorker->requestInterruption(); }
     } else {
         publishResult();
     }
@@ -849,6 +911,8 @@ void ExportService::complete(bool success, const QString& message)
     m_busy = false;
     m_processGroup = 0;
     m_source.clear();
+    if (m_mathmlWorker) { m_mathmlWorker->wait(); m_mathmlWorker.reset(); }
+    m_mathml.clear();
     if (m_odtStyles) {
         m_odtStyles->wait();
         m_odtStyles.reset();

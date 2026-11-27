@@ -126,6 +126,8 @@ add_library(mdgui_core STATIC
     src/export/export_profiles.h
     src/export/export_preparation.cpp
     src/export/export_preparation.h
+    src/export/mathml_export.cpp
+    src/export/mathml_export.h
     src/export/page_options.cpp
     src/export/page_options.h
     src/export/paragraph_options.cpp
@@ -244,7 +246,10 @@ install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES
     docs/SEARCH.md
     docs/PROJECT_REPLACE.md
     docs/DOCUMENT_TABS.md
+    docs/MATHML.md docs/MATHML_EXPORT.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
+install(FILES assets/fonts/math/LICENSE.txt assets/fonts/math/NOTICE.md
+    DESTINATION ${CMAKE_INSTALL_DOCDIR}/assets/fonts/math)
 set(MDGUI_MERMAID_EXECUTABLE "" CACHE FILEPATH
     "Optional trusted mmdr binary to include in the local installation/package")
 if(MDGUI_MERMAID_EXECUTABLE)
@@ -485,6 +490,19 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_pdf_math_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_executable(mdgui_mathml_export_tests tests/unit/mathml_export_tests.cpp)
+    target_link_libraries(mdgui_mathml_export_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_mathml_export_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_mathml_export_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_test(NAME mdgui_mathml_export_tests COMMAND mdgui_mathml_export_tests)
+    add_test(NAME mdgui_mathml_export_hidpi_tests COMMAND mdgui_mathml_export_tests dialog)
+    set_tests_properties(mdgui_mathml_export_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_mathml_export_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_odt_math_tests tests/unit/odt_math_tests.cpp)
     target_link_libraries(mdgui_odt_math_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_odt_math_tests PRIVATE

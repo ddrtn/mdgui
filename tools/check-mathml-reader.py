@@ -23,38 +23,54 @@ GEOMETRY = r"""(() => {
     const selected=document.getElementById(FORMULA_ID);
     if (selected && location.protocol==='file:') selected.scrollIntoView({block:'center'});
     const formulas=[...document.querySelectorAll('.mdgui-math')].map(e => {
-        const m=e.querySelector('math'), j=e.querySelector('mjx-container'), i=e.querySelector('img');
+        const visible = n => n && n.getBoundingClientRect().width > 0
+            && n.getBoundingClientRect().height > 0;
+        const allMath=e.querySelector('math'), allJax=e.querySelector('mjx-container');
+        const m=visible(allMath)?allMath:null, j=visible(allJax)?allJax:null;
+        const jBox=j && (j.querySelector('mjx-math')||j);
+        const img=e.querySelector('img'), i=visible(img)?img:null;
+        const c=e.querySelector('.mdgui-math-native');
         const p=e.closest('p')||e.parentElement, s=getComputedStyle(p);
-        return {id:e.id,mode:e.getAttribute('data-mdgui-mode'),rect:rect(m||j||i||e),
+        return {id:e.id,mode:e.getAttribute('data-mdgui-mode'),rect:rect(m||jBox||i||e),
             availableWidth:p.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),
             mathJaxCount:e.querySelectorAll('mjx-container').length,
-            rendering:m?'native-mathml':j?'reader-mathjax':i?'png':'unknown',
+            rendering:m?'native-mathml':j?'reader-mathjax':i?
+                (e.getAttribute('data-mdgui-mode')==='mathml'?'png-fallback':'png'):'unknown',
             mathCount:e.querySelectorAll('math').length,svgCount:e.querySelectorAll('svg').length,
             display:m && getComputedStyle(m).display,
             annotations:[...e.querySelectorAll('annotation')].map(a=>a.textContent),
             image:i && {native:[i.naturalWidth,i.naturalHeight],rect:rect(i)},
-            fractions:[...e.querySelectorAll('mfrac,mjx-mfrac')].map(f=>({rect:rect(f),
+            nativeContainer:c && {rect:rect(c),clientHeight:c.clientHeight,clientWidth:c.clientWidth,
+                scrollHeight:c.scrollHeight,scrollWidth:c.scrollWidth,overflowY:getComputedStyle(c).overflowY},
+            fractions:[...e.querySelectorAll('mfrac,mjx-mfrac')].filter(visible).map(f=>({rect:rect(f),
                 children:[...(f.localName==='mfrac'?f.children:
                     [...f.querySelectorAll('mjx-num,mjx-den')].filter(n=>n.closest('mjx-mfrac')===f))].map(rect)})),
-            roots:[...e.querySelectorAll('mroot,msqrt')].map(r=>({rect:rect(r),
+            roots:[...e.querySelectorAll('mroot,msqrt')].filter(visible).map(r=>({rect:rect(r),
                 base:r.firstElementChild && rect(r.firstElementChild)})),
-            tables:[...e.querySelectorAll('mtable,mjx-mtable')].map(t=>({rect:rect(t),
+            tables:[...e.querySelectorAll('mtable,mjx-mtable')].filter(visible).map(t=>({rect:rect(t),
                 rows:[...t.querySelectorAll('mtr,mjx-mtr')].map(rect)})),
-            texts:[...e.querySelectorAll('mtext,mjx-mtext')].map(t=>({text:t.textContent,
+            texts:[...e.querySelectorAll('mtext,mjx-mtext')].filter(visible).map(t=>({text:t.textContent,
                 rect:rect(t),font:getComputedStyle(t).fontFamily,
                 fontSize:parseFloat(getComputedStyle(t).fontSize)})),
-            scripts:[...e.querySelectorAll('msub,msubsup')].map(t=>({rect:rect(t),
+            scripts:[...e.querySelectorAll('msub,msubsup')].filter(visible).map(t=>({rect:rect(t),
                 children:[...t.children].map(rect)}))};
     });
     return {viewport:[innerWidth,innerHeight],clientWidth:document.documentElement.clientWidth,
         formulas,fontsReady:document.fonts.status==='loaded',
+        embeddedMathFonts:[...document.fonts].filter(f=>f.family.replace(/['\"]/g,'')==='MDGUI Math')
+            .map(f=>({family:f.family,status:f.status})),
         url:location.href,mathDisplay:CSS.supports('display','math')};
 })()"""
 
 
 def audit(data, paged, pitch):
     failures = []
-    if data.get("availableMathFonts") == [] and any(f["mathCount"] for f in data["formulas"]):
+    native = any(f.get("rendering", "native-mathml") == "native-mathml" and f["mathCount"]
+                 for f in data["formulas"])
+    embedded = data.get("embeddedMathFonts", [])
+    if native and embedded and not any(f["status"] == "loaded" for f in embedded):
+        failures.append({"reason": "embedded mathematical font has not loaded"})
+    if native and not embedded and data.get("availableMathFonts") == []:
         failures.append({"reason": "no mathematical font from the export stack is available"})
     for formula in data["formulas"]:
         reasons = []
@@ -66,7 +82,21 @@ def audit(data, paged, pitch):
             reasons.append("formula outside visible width")
         if paged and (r["y"] < -2 or r["y"] + r["height"] > data["viewport"][1] + 2):
             reasons.append("formula split outside page height")
-        if formula["mode"] == "mathml":
+        if formula.get("rendering") == "png-fallback":
+            if not formula["image"] or min(formula["image"]["native"]) <= 0:
+                reasons.append("PNG fallback not loaded")
+        elif formula["mode"] == "mathml":
+            if formula.get("image"):
+                reasons.append("native formula and PNG are both visible")
+            container = formula.get("nativeContainer")
+            if container and container["rect"]["width"] > 0:
+                # MathML scrollHeight can include unused font/line leading.
+                # Compare the actual math bounds with the clipping box instead.
+                box = container["rect"]
+                if r["y"] < box["y"] - 1 or r["y"] + r["height"] > box["y"] + box["height"] + 1:
+                    reasons.append("native formula is clipped vertically")
+                if container["overflowY"] not in ("hidden", "clip"):
+                    reasons.append("native formula may show a vertical scrollbar")
             native = formula["mathCount"] == 1 and len(formula["annotations"]) == 1
             transformed = formula.get("mathJaxCount") == 1 and formula.get("sourceAnnotation") is not None
             if not (native or transformed):
@@ -114,10 +144,13 @@ def worker(output):
     if paged:
         from calibre.gui2.viewer.config import vprefs
         vprefs["old_prefs_migrated"] = True
-        vprefs["session_data"] = {"standalone_misc_settings": {"save_annotations_in_ebook": False,
+        session = {"standalone_misc_settings": {"save_annotations_in_ebook": False,
             "remember_last_read": False, "singleinstance": False},
             "columns_per_screen": {"portrait": 1, "landscape": 1}, "read_mode": "paged",
             "margin_left": 10, "margin_right": 10, "margin_top": 10, "margin_bottom": 10}
+        if options.get("userFontSize"):
+            session["user_stylesheet"] = "* { font-size: %spt !important; }" % options["userFontSize"]
+        vprefs["session_data"] = session
         from calibre.gui2.viewer.ui import EbookViewer
         view = EbookViewer(open_at="toc:" + options["section"])
         web = view.web_view
@@ -209,9 +242,11 @@ def main():
     parser.add_argument("--height", type=int, default=960)
     parser.add_argument("--section", default="Кириллица")
     parser.add_argument("--formula-id", default="mdgui-formula-02")
+    parser.add_argument("--user-font-size", type=int, default=0, help="EPUB reader override, in points")
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
-    if source.suffix not in (".html", ".epub") or min(args.width, args.height) < 200:
+    if (source.suffix not in (".html", ".epub") or min(args.width, args.height) < 200
+            or not (args.user_font_size == 0 or 8 <= args.user_font_size <= 64)):
         parser.error("HTML/EPUB and a viewport of at least 200px are required")
     if args.output.exists() or args.output.is_symlink():
         parser.error("output directory must not exist")
@@ -221,7 +256,8 @@ def main():
     target = output / ("input" + source.suffix)
     shutil.copy2(source, target)
     request = {"suffix": source.suffix, "sourceSha256": before, "width": args.width,
-               "height": args.height, "section": args.section, "formulaId": args.formula_id}
+               "height": args.height, "section": args.section, "formulaId": args.formula_id,
+               "userFontSize": args.user_font_size}
     if source.suffix == ".epub":
         annotations = {}
         with zipfile.ZipFile(source) as archive:

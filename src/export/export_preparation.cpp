@@ -105,10 +105,10 @@ void ExportPreparation::run()
         if (!written || !file.commit()) {
             result.error = QStringLiteral("Формула: не удалось записать изображение."); return;
         }
-        if (m_mathMode == MathMode::EditableOdt) {
+        if (m_mathMode == MathMode::EditableOdt || m_mathMode == MathMode::Mathml) {
             QFile png(path);
             if (!png.open(QIODevice::ReadOnly)) {
-                result.error = QStringLiteral("ODT: не удалось проверить запасную формулу."); return;
+                result.error = QStringLiteral("Не удалось проверить запасную формулу PNG."); return;
             }
             OdtMathFormula item;
             item.marker = markerPrefix + QString::number(mathIndex);
@@ -118,12 +118,21 @@ void ExportPreparation::run()
             item.pngSha256 = QCryptographicHash::hash(png.readAll(), QCryptographicHash::Sha256);
             item.display = expression.display;
             item.widthLimited = rendered.scale < 1 - 1e-6;
-            result.odtMathManifest += (item.pngUrl + QLatin1Char('\t') + item.marker
+            if (m_mathMode == MathMode::EditableOdt) {
+                result.odtMathManifest += (item.pngUrl + QLatin1Char('\t') + item.marker
                 + QLatin1Char('\t') + (item.display ? QLatin1Char('1') : QLatin1Char('0'))
                 + QLatin1Char('\t') + (item.widthLimited ? QLatin1Char('0') : QLatin1Char('1'))
                 + QLatin1Char('\t') + QString::fromLatin1(QUrl::toPercentEncoding(item.tex))
                 + QLatin1Char('\n')).toUtf8();
-            result.odtMath.append(std::move(item));
+                result.odtMath.append(std::move(item));
+            } else {
+                result.mathmlManifest += (item.pngUrl + QLatin1Char('\t') + item.marker
+                    + QLatin1Char('\t') + item.name + QLatin1Char('\t')
+                    + (item.display ? QLatin1Char('1') : QLatin1Char('0')) + QLatin1Char('\t')
+                    + QString::fromLatin1(QUrl::toPercentEncoding(item.tex)) + QLatin1Char('\t')
+                    + QString::fromLatin1(item.tex.toUtf8().toBase64()) + QLatin1Char('\n')).toUtf8();
+                result.mathml.append({item.marker, item.name, item.tex, item.pngSha256, item.display});
+            }
         }
         QString alternative = expression.tex.simplified();
         alternative.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));

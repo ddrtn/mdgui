@@ -1,6 +1,7 @@
 #pragma once
 
 #include "odt_math.h"
+#include "mathml_export.h"
 
 #include <QByteArray>
 #include <QThread>
@@ -31,12 +32,14 @@ struct PreparedExport {
     QByteArray mathManifest;
     QByteArray odtMathManifest;
     QList<OdtMathFormula> odtMath;
+    QByteArray mathmlManifest;
+    QList<MathmlFormula> mathml;
 };
 
 // Owns its renderer and temporary resources; no GUI work is performed here.
 class ExportPreparation : public QThread {
 public:
-    enum class MathMode { Png, VectorPdf, EditableOdt };
+    enum class MathMode { Png, VectorPdf, EditableOdt, Mathml };
     ExportPreparation(QString source, QString directory, bool vector,
                       QString program, DiagramOptions options, bool reflowable = false,
                       MathMode mathMode = MathMode::Png);
