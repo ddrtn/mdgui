@@ -9,6 +9,7 @@ import argparse
 from collections import Counter
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 import runpy
@@ -26,6 +27,21 @@ package = runpy.run_path(str(Path(__file__).with_name("prototype-odt-math.py")))
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def width_issues(objects, available_width, phase):
+    """Page/paragraph width only; table-cell and printer layout need separate acceptance."""
+    if not math.isfinite(available_width) or available_width <= 0:
+        raise ValueError("invalid page text width")
+    issues = []
+    for name, item in objects.items():
+        width = item["width"]
+        available = available_width - max(0, item.get("leftMargin", 0)) - max(0, item.get("rightMargin", 0))
+        if not math.isfinite(width) or width <= 0 or available <= 0:
+            raise ValueError("invalid formula dimensions")
+        if width > available + 20:  # 0.2mm tolerance for unit conversion/rounding.
+            issues.append({"phase": phase, "name": name, "width": width, "availableWidth": available})
+    return issues
 
 
 def worker(output):
@@ -81,9 +97,10 @@ def worker(output):
         doc = desktop.loadComponentFromURL((output / "input.odt").as_uri(), "_blank", 0, props)
         if doc is None:
             raise RuntimeError("Writer did not load the input")
+        raster_count = request.get("rasterFormulas")
         with zipfile.ZipFile(output / "input.odt") as archive:
-            original = package["source_snapshot"](archive)
-        native = {"mdgui-" + item["name"]: item for item in original["formulas"] if item["mode"] == "starmath"}
+            original = package["source_snapshot"](archive) if raster_count is None else None
+        native = {"mdgui-" + item["name"]: item for item in original["formulas"] if item["mode"] == "starmath"} if original else {}
 
         def models(document):
             objects = document.EmbeddedObjects
@@ -106,17 +123,40 @@ def worker(output):
                 result[name] = {"formula": model.Formula, "width": obj.Width, "height": obj.Height,
                     "baseline": model.BaseLine, "implementation": model.ImplementationName,
                     "fontHeight": model.BaseFontHeight, "textMode": model.IsTextMode,
+                    "leftMargin": obj.Anchor.ParaLeftMargin, "rightMargin": obj.Anchor.ParaRightMargin,
                     "anchor": obj.AnchorType.value}
+            return result
+
+        def graphics(document):
+            result = {}
+            expected = {"mdgui-" + item["name"] for item in original["formulas"] if item["mode"] == "png"} if original else None
+            for name in document.GraphicObjects.ElementNames:
+                if expected is not None and name not in expected:
+                    continue
+                obj = document.GraphicObjects.getByName(name)
+                result[name] = {"width": obj.Width, "height": obj.Height,
+                    "leftMargin": obj.Anchor.ParaLeftMargin, "rightMargin": obj.Anchor.ParaRightMargin}
+            if expected is not None and set(result) != expected:
+                raise ValueError("fallback formula identities changed")
+            if raster_count is not None and len(result) != raster_count:
+                raise ValueError("raster formula count changed")
             return result
 
         before = models(doc)
         report["before"] = before
+        report["graphicsBefore"] = graphics(doc)
         body = doc.Text.String
         report["bodySha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
         report["page"] = {"width": doc.StyleFamilies.getByName("PageStyles").getByName("Standard").Width,
                           "height": doc.StyleFamilies.getByName("PageStyles").getByName("Standard").Height}
+        page_style = doc.StyleFamilies.getByName("PageStyles").getByName("Standard")
+        available_width = page_style.Width - page_style.LeftMargin - page_style.RightMargin
+        report["availableWidth"] = available_width
+        report["layoutIssues"] = width_issues({**before, **report["graphicsBefore"]}, available_width, "before")
         paper = request.get("paper", "a4")
         width, height = (14800, 21000) if paper == "a5" else (21000, 29700)
+        if request.get("landscape"):
+            width, height = height, width
         if abs(report["page"]["width"] - width) > 10 or abs(report["page"]["height"] - height) > 10:
             raise ValueError(f"expected {paper.upper()} portrait")
         stage("exporting original rendering to PDF")
@@ -159,6 +199,8 @@ def worker(output):
         stage("reopening saved document")
         reopened = desktop.loadComponentFromURL((output / "roundtrip.odt").as_uri(), "_blank", 0, props)
         after = models(reopened)
+        report["graphicsAfter"] = graphics(reopened)
+        report["layoutIssues"] += width_issues({**after, **report["graphicsAfter"]}, available_width, "after")
         if reopened.Text.String != body:
             raise ValueError("document body changed while editing an embedded formula")
         for name, item in before.items():
@@ -166,7 +208,7 @@ def worker(output):
             if after[name]["formula"] != expected:
                 raise ValueError("edited formula or an untouched formula changed after reopening")
         with zipfile.ZipFile(output / "roundtrip.odt") as archive:
-            if package["source_snapshot"](archive) != original:
+            if original is not None and package["source_snapshot"](archive) != original:
                 raise ValueError("original TeX provenance did not survive resaving")
             if len(package["embedded_formulas"](archive)) != len(native):
                 raise ValueError("editable objects were flattened by resaving")
@@ -178,12 +220,14 @@ def worker(output):
         if pngs_before != pngs_after:
             raise ValueError("fallback PNG changed on resaving")
         report["after"] = after
-        report["originalTexPreserved"] = True
+        report["originalTexPreserved"] = original is not None
         report["pngResourcesPreserved"] = True
         stage("exporting reopened rendering to PDF")
         reopened.storeToURL((output / "after.pdf").as_uri(), (pv("FilterName", "writer_pdf_Export"),))
         reopened.close(True)
-        report.update(success=True, complete=True)
+        report.update(success=not report["layoutIssues"], complete=True)
+        if report["layoutIssues"]:
+            report["error"] = "formula width exceeds the page text area"
         write()
         desktop.terminate()
     except Exception as error:
@@ -203,6 +247,8 @@ def main():
     parser.add_argument("--edit-name", default="mdgui-formula-02")
     parser.add_argument("--font-pt", type=int, choices=(12, 15), default=15)
     parser.add_argument("--paper", choices=("a4", "a5"), default="a4")
+    parser.add_argument("--landscape", action="store_true")
+    parser.add_argument("--raster-formulas", type=int, choices=range(1, 129))
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
     if args.output.exists() or args.output.is_symlink():
@@ -212,7 +258,8 @@ def main():
     before = digest(source)
     shutil.copy2(source, output / "input.odt")
     request = {"libreoffice": args.libreoffice, "editName": args.edit_name,
-               "fontPt": args.font_pt, "paper": args.paper}
+               "fontPt": args.font_pt, "paper": args.paper, "landscape": args.landscape,
+               "rasterFormulas": args.raster_formulas}
     (output / "request.json").write_text(json.dumps(request) + "\n")
     report = {"success": False}
     with (output / "worker.log").open("w") as log:

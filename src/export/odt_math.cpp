@@ -311,6 +311,7 @@ QString OdtMath::apply(const QString& path, const QList<OdtMathFormula>& formula
             return invalid();
         }
         bool editable = false;
+        if (item.widthLimited && !native.isNull()) { return invalid(); }
         if (!native.isNull()) {
             const auto href = child(native, Draw, "object").attributeNS(Xlink, "href");
             if (!QRegularExpression("\\AFormula-[0-9]+/\\z").match(href).hasMatch()
@@ -349,8 +350,11 @@ QString OdtMath::apply(const QString& path, const QList<OdtMathFormula>& formula
             }
         }
         if (!editable) {
-            pendingWarnings.append(QStringLiteral("Формула %1: Pandoc не создал редактируемый объект; "
-                                                  "использован PNG.").arg(index + 1));
+            pendingWarnings.append(item.widthLimited
+                ? QStringLiteral("Формула %1: сохранён уменьшенный PNG для надёжного размещения "
+                                 "на странице.").arg(index + 1)
+                : QStringLiteral("Формула %1: Pandoc не создал редактируемый объект; "
+                                 "использован PNG.").arg(index + 1));
         }
         if (editable) { nativeNames.insert("mdgui-" + item.name); }
         auto chosen = editable ? native : fallback;
@@ -370,8 +374,10 @@ QString OdtMath::apply(const QString& path, const QList<OdtMathFormula>& formula
                 }
             }
         }
-        snapshot.append(QJsonObject{{"name", item.name}, {"tex", item.tex}, {"display", item.display},
-                                    {"mode", editable ? "starmath" : "png"}});
+        QJsonObject provenance{{"name", item.name}, {"tex", item.tex}, {"display", item.display},
+                                {"mode", editable ? "starmath" : "png"}};
+        if (item.widthLimited) { provenance.insert("reason", "page-width"); }
+        snapshot.append(provenance);
     }
     // Delete only unreferenced fallback resources; ordinary images/diagrams are preserved.
     const auto images = content.elementsByTagNameNS(Draw, "image");

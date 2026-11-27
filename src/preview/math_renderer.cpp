@@ -175,6 +175,7 @@ struct FormulaOutput {
     QString error;
     qreal descent = 0;
     QPicture picture{};
+    qreal scale = 1;
 };
 
 FormulaOutput renderFormula(const QString& source, bool display, qreal fontPixels,
@@ -253,7 +254,7 @@ FormulaOutput renderFormula(const QString& source, bool display, qreal fontPixel
         if (vector && picture.size() > 8 * 1024 * 1024) {
             return failure(QStringLiteral("превышен лимит векторной записи."));
         }
-        return {image, size, {}, descent * scale, picture};
+        return {image, size, {}, descent * scale, picture, scale};
     } catch (const std::exception& error) {
         QString message = QString::fromUtf8(error.what()).left(512);
         if (message.contains(QStringLiteral("Unknown symbol or command"))) {
@@ -280,7 +281,7 @@ MathResult MathRenderer::render(const QString& source, bool display, qreal fontP
 {
     auto result = renderFormula(source, display, fontPixels, color, pixelRatio, maximumWidth,
                                 cancelled, false);
-    return {std::move(result.image), result.size, std::move(result.error), result.descent};
+    return {std::move(result.image), result.size, std::move(result.error), result.descent, result.scale};
 }
 
 MathVectorResult MathRenderer::renderVector(const QString& source, bool display, qreal fontPixels,

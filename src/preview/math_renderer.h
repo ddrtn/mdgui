@@ -12,6 +12,8 @@ struct MathResult {
     QSizeF size;
     QString error;
     qreal descent = 0;
+    // Width fitting in logical pixels; independent of raster pixel density.
+    qreal scale = 1;
 };
 
 struct MathVectorResult {

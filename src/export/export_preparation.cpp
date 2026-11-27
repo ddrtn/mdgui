@@ -117,8 +117,10 @@ void ExportPreparation::run()
             item.pngUrl = QUrl::fromLocalFile(path).path(QUrl::FullyEncoded);
             item.pngSha256 = QCryptographicHash::hash(png.readAll(), QCryptographicHash::Sha256);
             item.display = expression.display;
+            item.widthLimited = rendered.scale < 1 - 1e-6;
             result.odtMathManifest += (item.pngUrl + QLatin1Char('\t') + item.marker
                 + QLatin1Char('\t') + (item.display ? QLatin1Char('1') : QLatin1Char('0'))
+                + QLatin1Char('\t') + (item.widthLimited ? QLatin1Char('0') : QLatin1Char('1'))
                 + QLatin1Char('\t') + QString::fromLatin1(QUrl::toPercentEncoding(item.tex))
                 + QLatin1Char('\n')).toUtf8();
             result.odtMath.append(std::move(item));

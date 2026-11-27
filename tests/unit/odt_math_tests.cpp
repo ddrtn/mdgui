@@ -1,5 +1,6 @@
 #include "app/main_window.h"
 #include "document/document_session.h"
+#include "document/markdown_math.h"
 #include "export/export_preparation.h"
 #include "export/export_service.h"
 #include "export/odt_math.h"
@@ -131,29 +132,40 @@ private slots:
     void realAtomic();
     void realPlain_data();
     void realPlain();
+    void realWide_data();
+    void realWide();
+    void oversizedPreservesTarget();
 };
 
 void OdtMathTests::package_data()
 {
     QTest::addColumn<bool>("editable");
     QTest::addColumn<bool>("display");
-    QTest::newRow("inline-native") << true << false;
-    QTest::newRow("display-native") << true << true;
-    QTest::newRow("fallback") << false << false;
+    QTest::addColumn<bool>("limited");
+    QTest::newRow("inline-native") << true << false << false;
+    QTest::newRow("display-native") << true << true << false;
+    QTest::newRow("fallback") << false << false << false;
+    QTest::newRow("width-limited") << false << true << true;
 }
 
 void OdtMathTests::package()
 {
     QFETCH(bool, editable);
     QFETCH(bool, display);
+    QFETCH(bool, limited);
     QTemporaryDir dir;
     const auto path = dir.filePath("test.odt");
     auto entries = fixture();
     entries["content.xml"].replace("</office:text>",
         "<text:p><text:span>Left</text:span> <text:span>Right</text:span></text:p></office:text>");
     if (!editable) { entries["Formula-0/content.xml"].replace("StarMath 5.0", "Unsupported"); }
+    if (limited) {
+        entries["content.xml"].replace("<draw:frame><draw:object xlink:href=\"Formula-0/\"/></draw:frame>", "");
+        entries.remove("Formula-0/content.xml"); entries.remove("Formula-0/settings.xml");
+    }
     QVERIFY(::package(path, entries));
     auto item = formula(); item.display = display;
+    item.widthLimited = limited;
     QStringList warnings;
     const auto error = OdtMath::apply(path, {item}, hash(), &warnings, [] { return false; });
     QVERIFY2(error.isEmpty(), qPrintable(error));
@@ -182,6 +194,7 @@ void OdtMathTests::package()
     }
     QVERIFY(entry(path, "meta.xml").contains("original-export-source"));
     QVERIFY(entry(path, "meta.xml").contains(hash()));
+    QCOMPARE(entry(path, "meta.xml").contains("page-width"), limited);
 }
 
 void OdtMathTests::rejected_data()
@@ -427,6 +440,75 @@ void OdtMathTests::realPlain()
     QVERIFY(!content.contains("draw:object") && !content.contains("draw:image"));
     QVERIFY(service.warnings().isEmpty());
     QVERIFY(!entry(path, "meta.xml").contains("MDGUI.OriginalMath"));
+}
+
+void OdtMathTests::realWide_data()
+{
+    QTest::addColumn<int>("profile");
+    QTest::addColumn<int>("pngs");
+    QTest::newRow("wide-a4") << 0 << 2;
+    QTest::newRow("wide-a5") << 1 << 4;
+    QTest::newRow("wide-landscape") << 2 << 0;
+}
+
+void OdtMathTests::realWide()
+{
+    QFETCH(int, profile);
+    QFETCH(int, pngs);
+    const auto pandoc = QStandardPaths::findExecutable("pandoc");
+    if (pandoc.isEmpty()) { QSKIP("Requires Pandoc"); }
+    const auto root = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
+    const auto source = read(QDir(root).filePath("odt-math-wide.md"));
+    QVERIFY(!source.isEmpty());
+    const auto expressions = MarkdownMath::parse(QString::fromUtf8(source));
+    QCOMPARE(expressions.size(), 6);
+    QTemporaryDir dir;
+    const auto path = dir.filePath("wide.odt");
+    ExportService service(nullptr, pandoc);
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options; options.odtEditableMath = true;
+    options.page.paper = profile == 1 ? PageOptions::Paper::A5 : PageOptions::Paper::A4;
+    options.page.landscape = profile == 2;
+    QVERIFY(service.start(QString::fromUtf8(source), {}, path, ExportService::Format::Odt, options));
+    QVERIFY(completed(finished));
+    QVERIFY2(finished[0][0].toBool(), qPrintable(finished[0][1].toString()));
+    const auto content = entry(path, "content.xml");
+    QCOMPARE(content.count("<draw:object "), 6 - pngs);
+    QCOMPARE(content.count("<draw:image "), pngs);
+    QCOMPARE(service.warnings().size(), pngs);
+    for (const auto& warning : service.warnings()) { QVERIFY(warning.contains("уменьшенный PNG")); }
+    QXmlStreamReader xml(entry(path, "meta.xml"));
+    QJsonObject provenance;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isStartElement() && xml.name() == "user-defined"
+            && xml.attributes().value("urn:oasis:names:tc:opendocument:xmlns:meta:1.0", "name")
+                == "MDGUI.OriginalMath") {
+            provenance = QJsonDocument::fromJson(xml.readElementText().toUtf8()).object();
+        }
+    }
+    QVERIFY(!xml.hasError());
+    const auto formulas = provenance["formulas"].toArray();
+    QCOMPARE(formulas.size(), 6);
+    for (int i = 0; i < 6; ++i) { QCOMPARE(formulas[i].toObject()["tex"].toString(), expressions[i].tex); }
+    QCOMPARE(provenance["sourceSha256"].toString().toLatin1(),
+             QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex());
+}
+
+void OdtMathTests::oversizedPreservesTarget()
+{
+    QTemporaryDir dir;
+    const auto path = dir.filePath("previous.odt");
+    QVERIFY(write(path, "previous"));
+    ExportService service(nullptr, converter());
+    QSignalSpy finished(&service, &ExportService::finished);
+    ExportOptions options; options.odtEditableMath = true; options.overwrite = true;
+    const auto source = "$" + QString("a_1+").repeated(80) + "a_1$";
+    QVERIFY(service.start(source, {}, path, ExportService::Format::Odt, options));
+    QVERIFY(completed(finished));
+    QVERIFY(!finished[0][0].toBool());
+    QVERIFY(finished[0][1].toString().contains("лимит"));
+    QCOMPARE(read(path), "previous");
 }
 
 QTEST_MAIN(OdtMathTests)

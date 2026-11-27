@@ -12,6 +12,7 @@ struct OdtMathFormula {
     QString pngUrl;
     QByteArray pngSha256;
     bool display = false;
+    bool widthLimited = false;
 };
 
 namespace OdtMath {
