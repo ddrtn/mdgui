@@ -1478,6 +1478,11 @@ void MainWindow::chooseExport()
     vectorMathInput->setChecked(m_settings.value(QStringLiteral("export/pdfVectorMath"), false).toBool());
     vectorMathInput->setToolTip(tr("Формулы MicroTeX со встроенными шрифтами, без PNG. "
         "Для других движков PDF используются PNG. Настройка сохраняется при смене формата."));
+    auto* editableMathInput = new QCheckBox(tr("Редактируемые формулы ODT"), &dialog);
+    editableMathInput->setObjectName(QStringLiteral("exportOdtEditableMath"));
+    editableMathInput->setChecked(m_settings.value(QStringLiteral("export/odtEditableMath"), false).toBool());
+    editableMathInput->setToolTip(tr("Объекты LibreOffice Math; неподдержанные формулы сохраняются "
+        "как PNG с предупреждением. Исходный TeX сохраняется в метаданных экспорта."));
     auto* dependencyLabel = new QLabel(&dialog);
     dependencyLabel->setWordWrap(true);
     basicLayout->addRow(tr("Формат:"), formatInput);
@@ -1487,6 +1492,7 @@ void MainWindow::chooseExport()
     basicLayout->addRow(tr("Шрифт кода PDF:"), monoFontInput);
     basicLayout->addRow(tr("Кегль PDF/XeLaTeX:"), sizeInput);
     basicLayout->addRow(vectorMathInput);
+    basicLayout->addRow(editableMathInput);
     layout->addWidget(dependencyLabel);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel
                                         | QDialogButtonBox::RestoreDefaults, &dialog);
@@ -1495,7 +1501,7 @@ void MainWindow::chooseExport()
     buttons->button(QDialogButtonBox::RestoreDefaults)->setText(tr("Сбросить настройки"));
     connect(buttons->button(QDialogButtonBox::RestoreDefaults), &QPushButton::clicked, &dialog,
         [pageInput, paragraphInput, diagramInput, fontInput, monoFontInput, sizeInput, odtTextInput,
-         htmlTextInput, epubTextInput, vectorMathInput] {
+         htmlTextInput, epubTextInput, vectorMathInput, editableMathInput] {
             pageInput->setOptions({});
             paragraphInput->setOptions({});
             diagramInput->reset();
@@ -1503,6 +1509,7 @@ void MainWindow::chooseExport()
             monoFontInput->setText(QStringLiteral("DejaVu Sans Mono"));
             sizeInput->setCurrentIndex(0);
             vectorMathInput->setChecked(false);
+            editableMathInput->setChecked(false);
             odtTextInput->setOptions({});
             htmlTextInput->setOptions({});
             epubTextInput->setOptions({});
@@ -1511,7 +1518,7 @@ void MainWindow::chooseExport()
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     const auto updateOptions = [this, &dialog, formatInput, fontInput, monoFontInput, sizeInput, pageInput,
                                 paragraphInput, diagramInput, odtTextInput, htmlTextInput, epubTextInput,
-                                textInput, buttons, dependencyLabel, vectorMathInput] {
+                                textInput, buttons, dependencyLabel, vectorMathInput, editableMathInput] {
         const auto format = static_cast<ExportService::Format>(formatInput->currentData().toInt());
         const bool pdf = format == ExportService::Format::Pdf;
         const bool available = m_export->isAvailable(format);
@@ -1538,6 +1545,7 @@ void MainWindow::chooseExport()
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
         vectorMathInput->setEnabled(pdf
             && QFileInfo(m_export->pdfEngine()).baseName() == QStringLiteral("xelatex"));
+        editableMathInput->setEnabled(odt);
         pageInput->setEnabled(pageSupported);
         const bool ebook = format == ExportService::Format::Epub || format == ExportService::Format::Fb2;
         diagramInput->setPaginationSupported((pageSupported && !html) || ebook);
@@ -1578,6 +1586,7 @@ void MainWindow::chooseExport()
         options.pdfMonoFont = monoFontInput->text().trimmed();
         options.pdfText.size = static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt());
         options.pdfVectorMath = vectorMathInput->isChecked();
+        options.odtEditableMath = editableMathInput->isChecked();
         options.page = pageInput->options();
         options.paragraph = paragraphInput->options();
         options.diagrams = diagramInput->storedOptions();
@@ -1592,6 +1601,7 @@ void MainWindow::chooseExport()
         monoFontInput->setText(options.pdfMonoFont);
         sizeInput->setCurrentIndex(sizeInput->findData(static_cast<int>(options.pdfText.size)));
         vectorMathInput->setChecked(options.pdfVectorMath);
+        editableMathInput->setChecked(options.odtEditableMath);
         pageInput->setOptions(options.page);
         paragraphInput->setOptions(options.paragraph);
         diagramInput->setOptions(options.diagrams);
@@ -1624,6 +1634,7 @@ void MainWindow::chooseExport()
     }
     ExportOptions options;
     options.pdfVectorMath = vectorMathInput->isChecked();
+    options.odtEditableMath = editableMathInput->isChecked();
     if (format == ExportService::Format::Odt) {
         options.odtText = odtTextInput->options().enabled ? odtTextInput->options() : OdtTextOptions{};
     }
@@ -1676,6 +1687,7 @@ void MainWindow::chooseExport()
     m_settings.setValue(QStringLiteral("export/pdfFont"), options.pdfFont);
     m_settings.setValue(QStringLiteral("export/pdfMonoFont"), options.pdfMonoFont);
     m_settings.setValue(QStringLiteral("export/pdfVectorMath"), vectorMathInput->isChecked());
+    m_settings.setValue(QStringLiteral("export/odtEditableMath"), editableMathInput->isChecked());
     // Preserve the PDF profile when exporting a format which cannot apply it.
     PdfTextOptions{static_cast<PdfTextOptions::Size>(sizeInput->currentData().toInt())}.save(m_settings);
     diagramInput->save(m_settings);

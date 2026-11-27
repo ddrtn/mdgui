@@ -1,5 +1,7 @@
 #pragma once
 
+#include "odt_math.h"
+
 #include <QByteArray>
 #include <QThread>
 #include <QStringList>
@@ -27,14 +29,17 @@ struct PreparedExport {
     QByteArray figureManifest;
     // Generated math URLs, CSS-pixel width/height/descent and display flag; never code.
     QByteArray mathManifest;
+    QByteArray odtMathManifest;
+    QList<OdtMathFormula> odtMath;
 };
 
 // Owns its renderer and temporary resources; no GUI work is performed here.
 class ExportPreparation : public QThread {
 public:
+    enum class MathMode { Png, VectorPdf, EditableOdt };
     ExportPreparation(QString source, QString directory, bool vector,
                       QString program, DiagramOptions options, bool reflowable = false,
-                      bool vectorMath = false);
+                      MathMode mathMode = MathMode::Png);
     PreparedExport result;
 
 protected:
@@ -47,5 +52,5 @@ private:
     QString m_program;
     DiagramOptions m_options;
     bool m_reflowable;
-    bool m_vectorMath;
+    MathMode m_mathMode;
 };

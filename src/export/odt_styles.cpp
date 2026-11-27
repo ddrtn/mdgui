@@ -427,9 +427,11 @@ QString OdtStyles::apply(const QString& path, const PageOptions& page, int figur
 }
 
 OdtStyleWorker::OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph,
-                             OdtTextOptions text, int expectedTextSpans)
+                               OdtTextOptions text, int expectedTextSpans,
+                               QList<OdtMathFormula> math, QByteArray sourceSha256)
     : m_path(std::move(path)), m_page(page), m_paragraph(paragraph), m_text(std::move(text)),
-      m_expectedTextSpans(expectedTextSpans), m_figures(figures)
+      m_expectedTextSpans(expectedTextSpans), m_figures(figures), m_math(std::move(math)),
+      m_sourceSha256(std::move(sourceSha256))
 {
 }
 
@@ -437,4 +439,8 @@ void OdtStyleWorker::run()
 {
     error = OdtStyles::apply(m_path, m_page, m_figures, [this] { return isInterruptionRequested(); },
                              m_paragraph, m_text, m_expectedTextSpans);
+    if (error.isEmpty() && !m_math.isEmpty()) {
+        error = OdtMath::apply(m_path, m_math, m_sourceSha256, &warnings,
+                               [this] { return isInterruptionRequested(); });
+    }
 }

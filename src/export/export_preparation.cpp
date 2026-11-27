@@ -8,22 +8,25 @@
 #include "preview/svg_text.h"
 
 #include <QDir>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QHash>
 #include <QImage>
 #include <QPainter>
 #include <QSaveFile>
 #include <QSvgRenderer>
 #include <QUrl>
+#include <QUuid>
 #include <QtMath>
 #include <cmath>
 #include <algorithm>
 
 ExportPreparation::ExportPreparation(QString source, QString directory, bool vector,
                                      QString program, DiagramOptions options, bool reflowable,
-                                     bool vectorMath)
+                                     MathMode mathMode)
     : m_source(std::move(source)), m_directory(std::move(directory)), m_vector(vector),
       m_program(std::move(program)), m_options(options), m_reflowable(reflowable),
-      m_vectorMath(vectorMath)
+      m_mathMode(mathMode)
 {
     if (m_reflowable) {
         // Virtual 640x960 CSS-pixel reading area, with 80 pixels for a caption.
@@ -51,6 +54,9 @@ void ExportPreparation::run()
         return;
     }
     int mathIndex = 0;
+    const bool vectorMath = m_mathMode == MathMode::VectorPdf;
+    const QString markerPrefix = QStringLiteral("mdgui-math-")
+        + QUuid::createUuid().toString(QUuid::WithoutBraces) + QLatin1Char('-');
     for (const auto& expression : math) {
         if (cancelled()) { return; }
         if (!expression.closed) {
@@ -62,7 +68,7 @@ void ExportPreparation::run()
         const qreal maximumWidth = m_options.maximumWidthMm / 25.4 * 96;
         MathResult rendered;
         MathPdfResult pdf;
-        if (m_vectorMath) {
+        if (vectorMath) {
             pdf = MathPdf::render(expression.tex, expression.display, 16, maximumWidth, cancelled);
             rendered.size = pdf.size;
             rendered.descent = pdf.descent;
@@ -80,10 +86,10 @@ void ExportPreparation::run()
         remainingPixels -= pixels;
         remainingPdfBytes -= pdf.data.size();
         const QString path = QDir(m_directory).filePath(QStringLiteral("math-%1.").arg(++mathIndex)
-            + (m_vectorMath ? QStringLiteral("pdf") : QStringLiteral("png")));
+            + (vectorMath ? QStringLiteral("pdf") : QStringLiteral("png")));
         QSaveFile file(path);
         bool written = file.open(QIODevice::WriteOnly);
-        if (written && m_vectorMath) {
+        if (written && vectorMath) {
             written = file.write(pdf.data) == pdf.data.size();
         } else if (written) {
             QImage image(rendered.image.size(), QImage::Format_RGB32);
@@ -98,6 +104,24 @@ void ExportPreparation::run()
         if (cancelled()) { return; }
         if (!written || !file.commit()) {
             result.error = QStringLiteral("Формула: не удалось записать изображение."); return;
+        }
+        if (m_mathMode == MathMode::EditableOdt) {
+            QFile png(path);
+            if (!png.open(QIODevice::ReadOnly)) {
+                result.error = QStringLiteral("ODT: не удалось проверить запасную формулу."); return;
+            }
+            OdtMathFormula item;
+            item.marker = markerPrefix + QString::number(mathIndex);
+            item.name = QStringLiteral("formula-%1").arg(mathIndex, 2, 10, QLatin1Char('0'));
+            item.tex = expression.tex;
+            item.pngUrl = QUrl::fromLocalFile(path).path(QUrl::FullyEncoded);
+            item.pngSha256 = QCryptographicHash::hash(png.readAll(), QCryptographicHash::Sha256);
+            item.display = expression.display;
+            result.odtMathManifest += (item.pngUrl + QLatin1Char('\t') + item.marker
+                + QLatin1Char('\t') + (item.display ? QLatin1Char('1') : QLatin1Char('0'))
+                + QLatin1Char('\t') + QString::fromLatin1(QUrl::toPercentEncoding(item.tex))
+                + QLatin1Char('\n')).toUtf8();
+            result.odtMath.append(std::move(item));
         }
         QString alternative = expression.tex.simplified();
         alternative.replace(QStringLiteral("\\"), QStringLiteral("\\\\"));

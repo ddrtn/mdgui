@@ -3,6 +3,7 @@
 #include "page_options.h"
 #include "paragraph_options.h"
 #include "odt_text_options.h"
+#include "odt_math.h"
 #include <QThread>
 #include <functional>
 
@@ -17,8 +18,10 @@ QString apply(const QString& path, const PageOptions& page, int figures,
 class OdtStyleWorker : public QThread {
 public:
     OdtStyleWorker(QString path, PageOptions page, int figures, ParagraphOptions paragraph = {},
-                   OdtTextOptions text = {}, int expectedTextSpans = -1);
+                   OdtTextOptions text = {}, int expectedTextSpans = -1,
+                   QList<OdtMathFormula> math = {}, QByteArray sourceSha256 = {});
     QString error;
+    QStringList warnings;
 
 protected:
     void run() override;
@@ -30,4 +33,6 @@ private:
     OdtTextOptions m_text;
     int m_expectedTextSpans;
     int m_figures;
+    QList<OdtMathFormula> m_math;
+    QByteArray m_sourceSha256;
 };

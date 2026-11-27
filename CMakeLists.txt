@@ -146,6 +146,8 @@ add_library(mdgui_core STATIC
     src/export/latex_styles.h
     src/export/odt_styles.cpp
     src/export/odt_styles.h
+    src/export/odt_math.cpp
+    src/export/odt_math.h
     src/export/diagram_pages.cpp
     src/export/diagram_pages.h
     src/preview/markdown_preview.cpp
@@ -481,6 +483,19 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_pdf_math_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_executable(mdgui_odt_math_tests tests/unit/odt_math_tests.cpp)
+    target_link_libraries(mdgui_odt_math_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_odt_math_tests PRIVATE
+        MDGUI_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures"
+        MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_odt_math_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_test(NAME mdgui_odt_math_tests COMMAND mdgui_odt_math_tests)
+    add_test(NAME mdgui_odt_math_hidpi_tests COMMAND mdgui_odt_math_tests dialog)
+    set_tests_properties(mdgui_odt_math_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_odt_math_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_test(NAME mdgui_pdf_math_tests COMMAND mdgui_pdf_math_tests)
     add_test(NAME mdgui_pdf_math_hidpi_tests COMMAND mdgui_pdf_math_tests dialog)
     set_tests_properties(mdgui_pdf_math_tests PROPERTIES

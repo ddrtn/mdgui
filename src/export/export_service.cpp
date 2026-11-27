@@ -578,6 +578,24 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
     m_arguments = arguments;
+    if (format == Format::Odt && options.odtEditableMath && source.contains(QLatin1Char('$'))) {
+        const auto filterPath = m_temporary->filePath(QStringLiteral("odt_math.lua"));
+        QFile resource(QStringLiteral(":/export/odt_math.lua"));
+        QSaveFile file(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить редактируемые формулы ODT."));
+            m_temporary.reset(); return false;
+        }
+        const auto script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать оформление формул ODT."));
+            m_temporary.reset(); return false;
+        }
+        m_arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
+    m_odtMath.clear();
+    m_mathSourceSha256 = format == Format::Odt && options.odtEditableMath
+        ? QCryptographicHash::hash(source.toUtf8(), QCryptographicHash::Sha256).toHex() : QByteArray();
     m_warnings.clear();
     m_log.clear();
     m_processGroup = 0;
@@ -606,7 +624,9 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
         format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable,
-        options.pdfVectorMath && latexParagraphs);
+        format == Format::Odt && options.odtEditableMath ? ExportPreparation::MathMode::EditableOdt
+            : options.pdfVectorMath && latexParagraphs ? ExportPreparation::MathMode::VectorPdf
+                                                     : ExportPreparation::MathMode::Png);
     // HTML paragraph and font styling need exact image/caption pairs, even though
     // HTML never splits diagrams into physical-page fragments.
     const bool writeFigureManifest = paginationSupported
@@ -617,6 +637,15 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         if (m_cancelled || !prepared.error.isEmpty()) {
             complete(false, m_cancelled ? tr("Экспорт отменён.") : prepared.error);
             return;
+        }
+        m_odtMath = prepared.odtMath;
+        if (QFileInfo::exists(m_temporary->filePath(QStringLiteral("odt_math.lua")))) {
+            QSaveFile manifest(m_temporary->filePath(QStringLiteral("odt-math.tsv")));
+            if (!manifest.open(QIODevice::WriteOnly)
+                || manifest.write(prepared.odtMathManifest) != prepared.odtMathManifest.size()
+                || !manifest.commit()) {
+                complete(false, tr("Не удалось записать данные формул ODT.")); return;
+            }
         }
         if (QFileInfo::exists(m_temporary->filePath(QStringLiteral("math_images.lua")))) {
             QSaveFile manifest(m_temporary->filePath(QStringLiteral("math-images.tsv")));
@@ -781,15 +810,17 @@ void ExportService::processFinished(int exitCode, QProcess::ExitStatus status)
             spans = bytes.toInt();
         }
         m_odtStyles = std::make_unique<OdtStyleWorker>(m_output, m_page, m_figures, m_paragraph,
-                                                     m_odtText, spans);
+                                                     m_odtText, spans, m_odtMath, m_mathSourceSha256);
         connect(m_odtStyles.get(), &QThread::finished, this, [this] {
             if (m_cancelled || !m_odtStyles->error.isEmpty()) {
                 complete(false, m_cancelled ? tr("Экспорт отменён.") : m_odtStyles->error);
             } else {
+                m_warnings.append(m_odtStyles->warnings);
                 publishResult();
             }
         });
-        emit progress(tr("Оформление ODT…"));
+        emit progress(m_odtMath.isEmpty() ? tr("Оформление ODT…")
+                                        : tr("Проверка формул и оформление ODT…"));
         m_odtStyles->start();
         if (m_cancelled) {
             m_odtStyles->requestInterruption();
@@ -826,6 +857,8 @@ void ExportService::complete(bool success, const QString& message)
         m_preparation->wait();
         m_preparation.reset();
     }
+    m_odtMath.clear();
+    m_mathSourceSha256.clear();
     m_temporary.reset();
     emit finished(success, message);
 }

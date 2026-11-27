@@ -26,6 +26,7 @@ struct ExportOptions {
     bool overwrite = false;
     // XeLaTeX only. Other PDF engines keep PNG and report a warning.
     bool pdfVectorMath = false;
+    bool odtEditableMath = false;
     DiagramOptions diagrams;
     PageOptions page;
     ParagraphOptions paragraph;
@@ -78,6 +79,8 @@ private:
     OdtTextOptions m_odtText;
     int m_figures = 0;
     bool m_isOdt = false;
+    QList<OdtMathFormula> m_odtMath;
+    QByteArray m_mathSourceSha256;
     QStringList m_arguments;
     QStringList m_warnings;
     QByteArray m_log;

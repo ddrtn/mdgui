@@ -123,7 +123,8 @@ void PdfMathTests::preparation()
     const auto source = QString::fromUtf8(read(fixture()));
     QVERIFY(!source.isEmpty());
     QTemporaryDir dir;
-    ExportPreparation preparation(source, dir.path(), false, {}, {}, false, vector);
+    ExportPreparation preparation(source, dir.path(), false, {}, {}, false,
+        vector ? ExportPreparation::MathMode::VectorPdf : ExportPreparation::MathMode::Png);
     preparation.start();
     QVERIFY(preparation.wait(30000));
     const auto& result = preparation.result;

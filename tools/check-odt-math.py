@@ -95,9 +95,10 @@ def worker(output):
                 model = obj.Model
                 if not model.supportsService("com.sun.star.formula.FormulaProperties") or not model.Formula:
                     raise ValueError("object is not an editable LibreOffice formula")
-                if model.BaseFontHeight != 15 or model.IsTextMode == native[name]["display"]:
+                font_height = request.get("fontPt", 15)
+                if model.BaseFontHeight != font_height or model.IsTextMode == native[name]["display"]:
                     raise ValueError(f"{name}: formula font height {model.BaseFontHeight} or text mode "
-                                     f"{model.IsTextMode} changed; expected 15pt, text={not native[name]['display']}")
+                                     f"{model.IsTextMode} changed; expected {font_height}pt, text={not native[name]['display']}")
                 if min(obj.Width, obj.Height) <= 0:
                     raise ValueError("formula has empty dimensions")
                 if obj.AnchorType != AS_CHARACTER:
@@ -114,8 +115,10 @@ def worker(output):
         report["bodySha256"] = hashlib.sha256(body.encode("utf-8")).hexdigest()
         report["page"] = {"width": doc.StyleFamilies.getByName("PageStyles").getByName("Standard").Width,
                           "height": doc.StyleFamilies.getByName("PageStyles").getByName("Standard").Height}
-        if abs(report["page"]["width"] - 21000) > 10 or abs(report["page"]["height"] - 29700) > 10:
-            raise ValueError("expected A4 portrait")
+        paper = request.get("paper", "a4")
+        width, height = (14800, 21000) if paper == "a5" else (21000, 29700)
+        if abs(report["page"]["width"] - width) > 10 or abs(report["page"]["height"] - height) > 10:
+            raise ValueError(f"expected {paper.upper()} portrait")
         stage("exporting original rendering to PDF")
         doc.storeToURL((output / "before.pdf").as_uri(), (pv("FilterName", "writer_pdf_Export"),))
         ui = manager.createInstanceWithContext("org.libreoffice.uitest.UITest", context) if native else None
@@ -198,6 +201,8 @@ def main():
     parser.add_argument("output", type=Path, help="new output directory")
     parser.add_argument("--libreoffice", default="libreoffice")
     parser.add_argument("--edit-name", default="mdgui-formula-02")
+    parser.add_argument("--font-pt", type=int, choices=(12, 15), default=15)
+    parser.add_argument("--paper", choices=("a4", "a5"), default="a4")
     args = parser.parse_args()
     source = args.source.resolve(strict=True)
     if args.output.exists() or args.output.is_symlink():
@@ -206,7 +211,8 @@ def main():
     output = args.output.resolve()
     before = digest(source)
     shutil.copy2(source, output / "input.odt")
-    request = {"libreoffice": args.libreoffice, "editName": args.edit_name}
+    request = {"libreoffice": args.libreoffice, "editName": args.edit_name,
+               "fontPt": args.font_pt, "paper": args.paper}
     (output / "request.json").write_text(json.dumps(request) + "\n")
     report = {"success": False}
     with (output / "worker.log").open("w") as log:

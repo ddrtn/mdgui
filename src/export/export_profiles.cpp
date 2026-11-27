@@ -51,6 +51,7 @@ QJsonObject encode(const ExportProfile& profile)
         {"pdfFont", o.pdfFont}, {"pdfMonoFont", o.pdfMonoFont},
         {"pdfSize", static_cast<int>(o.pdfText.size)},
         {"pdfVectorMath", o.pdfVectorMath},
+        {"odtEditableMath", o.odtEditableMath},
         {"page", QJsonObject{{"paper", static_cast<int>(p.paper)}, {"landscape", p.landscape},
             {"width", p.widthMm}, {"height", p.heightMm}, {"left", p.leftMm},
             {"right", p.rightMm}, {"top", p.topMm}, {"bottom", p.bottomMm}}},
@@ -93,6 +94,7 @@ ExportProfile decode(const QJsonObject& object)
     o.pdfMonoFont = object["pdfMonoFont"].toString();
     o.pdfText.size = static_cast<PdfTextOptions::Size>(object["pdfSize"].toInt(-1));
     o.pdfVectorMath = object["pdfVectorMath"].toBool();
+    o.odtEditableMath = object["odtEditableMath"].toBool();
     const auto p = object["page"].toObject();
     o.page = {static_cast<PageOptions::Paper>(p["paper"].toInt(-1)), p["landscape"].toBool(),
         p["width"].toDouble(), p["height"].toDouble(), p["left"].toDouble(),
@@ -129,7 +131,7 @@ bool write(QSettings& settings, const QList<ExportProfile>& profiles, QString* e
 {
     QJsonArray list;
     for (const auto& profile : profiles) { list.append(encode(profile)); }
-    const auto data = QJsonDocument(QJsonObject{{"version", 2}, {"profiles", list}}).toJson(QJsonDocument::Compact);
+    const auto data = QJsonDocument(QJsonObject{{"version", 3}, {"profiles", list}}).toJson(QJsonDocument::Compact);
     if (data.size() > maximumBytes) { return fail(error, QStringLiteral("Превышен размер хранилища профилей.")); }
     const auto previous = settings.value(key);
     const bool existed = settings.contains(key);
@@ -161,14 +163,16 @@ QList<ExportProfile> ExportProfiles::load(QSettings& settings, QString* error)
     const auto array = object["profiles"].toArray();
     QList<ExportProfile> result;
     const bool legacy = object["version"].toDouble(-1) == 1;
+    const bool previous = object["version"].toDouble(-1) == 2;
     bool good = document.isObject() && object.keys() == QStringList({"profiles", "version"})
-        && (legacy || object["version"].toDouble(-1) == 2)
+        && (legacy || previous || object["version"].toDouble(-1) == 3)
         && object["profiles"].isArray() && array.size() <= maximumProfiles;
     for (const auto& item : array) {
         const auto profile = decode(item.toObject());
         auto schema = encode(ExportProfile{});
         auto canonical = encode(profile);
         if (legacy) { schema.remove("pdfVectorMath"); canonical.remove("pdfVectorMath"); }
+        if (legacy || previous) { schema.remove("odtEditableMath"); canonical.remove("odtEditableMath"); }
         good &= item.isObject() && sameSchema(item.toObject(), schema)
             && valid(profile) && find(result, profile.name) == result.end()
             && canonical == item.toObject(); // Also rejects fractional enum values.
