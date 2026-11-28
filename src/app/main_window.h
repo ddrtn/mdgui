@@ -100,6 +100,7 @@ private:
     void locateSource(const QString& path, int position, int length, const QByteArray& expectedHash);
     void goToLine();
     void chooseExport();
+    void printDocument(bool preview);
 
     QSettings& m_settings;
     DocumentManager* m_documents;
@@ -137,6 +138,8 @@ private:
     QAction* m_moveUpAction = nullptr;
     QAction* m_moveDownAction = nullptr;
     QAction* m_exportAction = nullptr;
+    QAction* m_printAction = nullptr;
+    QAction* m_printPreviewAction = nullptr;
     QAction* m_closeDocumentAction = nullptr;
     QAction* m_closeWorkspaceAction = nullptr;
     QMenu* m_recentFilesMenu = nullptr;
@@ -152,4 +155,5 @@ private:
     bool m_previewDirty = true;
     bool m_restoringTree = false;
     bool m_closeAfterExport = false;
+    bool m_printing = false;
 };

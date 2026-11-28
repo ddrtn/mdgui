@@ -21,7 +21,7 @@ set(CMAKE_AUTORCC ON)
 # AUTOMOC has its own process pool; keep it serial on the Atom host too.
 set(CMAKE_AUTOGEN_PARALLEL 1)
 
-find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Xml)
+find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Svg Xml PrintSupport)
 if(WIN32)
     # Never accidentally link the Linux pkg-config library into a cross build.
     find_package(libzip 1.6 CONFIG REQUIRED)
@@ -48,6 +48,10 @@ add_library(mdgui_core STATIC
     src/app/action_icons.h
     src/app/interface_theme.cpp
     src/app/interface_theme.h
+    src/app/print_dialog.cpp
+    src/app/print_dialog.h
+    src/printing/print_document.cpp
+    src/printing/print_document.h
     src/app/font_family_picker.cpp
     src/app/font_family_picker.h
     src/app/export_page_widget.cpp
@@ -194,7 +198,7 @@ add_library(mdgui_core STATIC
     src/workspace/link_rewrite.h
 )
 target_include_directories(mdgui_core PUBLIC src)
-target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml
+target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml Qt6::PrintSupport
     ${mdgui_zip_target} PRIVATE mdgui_math_engine)
 set(mdgui_mermaid_name mmdr)
 if(WIN32)
@@ -490,6 +494,17 @@ if(BUILD_TESTING)
         MDGUI_FAKE_CONVERTER="$<TARGET_FILE:mdgui_fake_converter>"
         MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
     add_dependencies(mdgui_pdf_math_tests mdgui_fake_converter mdgui_fake_mermaid)
+    add_executable(mdgui_print_tests tests/unit/print_tests.cpp)
+    target_link_libraries(mdgui_print_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_print_tests PRIVATE
+        MDGUI_FAKE_MERMAID="$<TARGET_FILE:mdgui_fake_mermaid>")
+    add_dependencies(mdgui_print_tests mdgui_fake_mermaid)
+    add_test(NAME mdgui_print_tests COMMAND mdgui_print_tests)
+    add_test(NAME mdgui_print_hidpi_tests COMMAND mdgui_print_tests preview menuCancellation)
+    set_tests_properties(mdgui_print_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 180 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_print_hidpi_tests PROPERTIES
+        ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_mathml_export_tests tests/unit/mathml_export_tests.cpp)
     target_link_libraries(mdgui_mathml_export_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_mathml_export_tests PRIVATE

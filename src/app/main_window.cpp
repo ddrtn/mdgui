@@ -8,6 +8,8 @@
 #include "export_html_text_widget.h"
 #include "export_epub_text_widget.h"
 #include "font_family_picker.h"
+#include "print_dialog.h"
+#include <QScopedValueRollback>
 #include "interface_theme.h"
 #include "recovery_dialog.h"
 #include "save_as_dialog.h"
@@ -309,6 +311,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
             return;
         }
         m_exportAction->setEnabled(false);
+        m_printAction->setEnabled(false); m_printPreviewAction->setEnabled(false);
         // No idle dialog means no deferred QProgressDialog force-show timer.
         m_exportProgress = new QProgressDialog(tr("Экспорт документа…"), tr("Отмена"), 0, 0, this);
         m_exportProgress->setObjectName(QStringLiteral("exportProgress"));
@@ -331,6 +334,7 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
             m_exportProgress = nullptr;
         }
         m_exportAction->setEnabled(true);
+        m_printAction->setEnabled(true); m_printPreviewAction->setEnabled(true);
         if (!success && !m_export->wasCancelled()) {
             QMessageBox warning(QMessageBox::Warning, tr("Ошибка экспорта"),
                 tr("Не удалось завершить экспорт. Подробности приведены в журнале."),
@@ -682,6 +686,19 @@ void MainWindow::createActions()
     connect(m_workspace, &WorkspaceController::treeChanged, this,
         [this] { m_projectSearchAction->setEnabled(!m_workspace->rootPath().isEmpty()); });
     createThemeMenu(viewMenu);
+    auto* quit = fileMenu->actions().last();
+    m_printAction = new QAction(tr("Печать…"), this);
+    m_printAction->setObjectName(QStringLiteral("printAction"));
+    m_printAction->setShortcut(QKeySequence::Print);
+    setActionIcon(m_printAction, QStringLiteral("print"));
+    fileMenu->insertAction(quit, m_printAction);
+    connect(m_printAction, &QAction::triggered, this, [this] { printDocument(false); });
+    m_printPreviewAction = new QAction(tr("Предварительный просмотр печати…"), this);
+    m_printPreviewAction->setObjectName(QStringLiteral("printPreviewAction"));
+    setActionIcon(m_printPreviewAction, QStringLiteral("preview"));
+    fileMenu->insertAction(quit, m_printPreviewAction);
+    connect(m_printPreviewAction, &QAction::triggered, this, [this] { printDocument(true); });
+    fileMenu->insertSeparator(quit);
     createDocumentActions(fileMenu);
     createFormattingActions();
     createImageActions();
@@ -1406,6 +1423,15 @@ bool MainWindow::saveDocument(bool saveAs)
     return true;
 }
 
+void MainWindow::printDocument(bool preview)
+{
+    if (m_printing || m_export->isBusy()) { return; }
+    QScopedValueRollback guard(m_printing, true);
+    m_exportAction->setEnabled(false);
+    showDocumentPrintDialog(m_session->sourceText(), m_session->filePath(), m_settings, preview, this);
+    m_exportAction->setEnabled(true);
+}
+
 void MainWindow::chooseExport()
 {
     if (m_export->isBusy()) {
@@ -1870,6 +1896,7 @@ void MainWindow::persistSettings()
 
 void MainWindow::closeEvent(QCloseEvent* event)
 {
+    if (m_printing) { event->ignore(); return; }
     if (m_export->isBusy()) {
         event->ignore();
         if (QMessageBox::question(this, tr("Экспорт выполняется"),

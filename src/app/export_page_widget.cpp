@@ -102,14 +102,22 @@ void ExportPageWidget::updateArea()
     QString error;
     const QSizeF area = page.contentSizeMm();
     m_area->setText(page.isValid(&error)
-        ? tr("Область текста: %1 × %2 мм. PDF/XeLaTeX резервирует под подпись "
+        ? (m_printing ? tr("Область текста: %1 × %2 мм. Диалог принтера может изменить бумагу и поля. "
+                          "После изменения страницы проверьте размещение в предварительном просмотре.")
+                     : tr("Область текста: %1 × %2 мм. PDF/XeLaTeX резервирует под подпись "
              "20 мм, ODT — 36 мм под подпись и нижний колонтитул. HTML применяет страницу только при печати; "
-             "диалог печати может переопределить её.")
+             "диалог печати может переопределить её."))
               .arg(area.width(), 0, 'f', 1).arg(area.height(), 0, 'f', 1)
         : error);
     if (changed) {
         changed();
     }
+}
+
+void ExportPageWidget::setForPrinting()
+{
+    m_printing = true;
+    updateArea();
 }
 
 void ExportPageWidget::save(QSettings& settings) const

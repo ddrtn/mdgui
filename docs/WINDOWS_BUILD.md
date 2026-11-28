@@ -26,7 +26,7 @@ Linux-сборка `mdgui-build/` не используется для Windows-�
 
 ## Комплект и отдельные каталоги
 
-- Windows Qt: `/opt/qt/6.9.3/mingw_64`, модули Core/Gui/Widgets/Svg/Xml.
+- Windows Qt: `/opt/qt/6.9.3/mingw_64`, модули Core/Gui/Widgets/Svg/Xml/PrintSupport.
 - Компилятор: `x86_64-w64-mingw32-g++-posix`, GCC 16. Системные alternatives не меняются.
 - `mdgui-build-win64/host-qt/`: Linux-инструменты **той же Qt 6.9.3**, с локальной ICU 73.
 - `mdgui-build-win64/deps/`: статические Windows zlib 1.3.2 и libzip 1.12.

@@ -15,6 +15,7 @@ public:
     PageOptions options() const;
     void setOptions(const PageOptions& options);
     void save(QSettings& settings) const;
+    void setForPrinting();
     std::function<void()> changed;
 
 private:
@@ -28,4 +29,5 @@ private:
     QDoubleSpinBox* m_top;
     QDoubleSpinBox* m_bottom;
     QLabel* m_area;
+    bool m_printing = false;
 };

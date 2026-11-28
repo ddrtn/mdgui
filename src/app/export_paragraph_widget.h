@@ -12,7 +12,7 @@ class QLabel;
 
 class ExportParagraphWidget : public QWidget {
 public:
-    enum class Format { Html, Pdf, Odt, Epub };
+    enum class Format { Html, Pdf, Odt, Epub, Print };
     explicit ExportParagraphWidget(QSettings& settings, QWidget* parent = nullptr);
     ParagraphOptions options() const;
     void setOptions(const ParagraphOptions& options);

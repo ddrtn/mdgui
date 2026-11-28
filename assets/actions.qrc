@@ -5,6 +5,7 @@
     <file alias="folder.svg">icons/actions/folder.svg</file>
     <file alias="save.svg">icons/actions/save.svg</file>
     <file alias="save-as.svg">icons/actions/save-as.svg</file>
+    <file alias="print.svg">icons/actions/print.svg</file>
     <file alias="export.svg">icons/actions/export.svg</file>
     <file alias="quit.svg">icons/actions/quit.svg</file>
     <file alias="undo.svg">icons/actions/undo.svg</file>
