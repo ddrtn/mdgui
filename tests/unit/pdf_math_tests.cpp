@@ -83,6 +83,10 @@ private slots:
     void dialog();
     void realExport_data();
     void realExport();
+    void realCells_data();
+    void realCells();
+    void tooNarrow_data();
+    void tooNarrow();
 };
 
 void PdfMathTests::canvas()
@@ -422,6 +426,141 @@ void PdfMathTests::realExport()
     for (qsizetype i = 0; i < before.size(); ++i) { QVERIFY(qAbs(before[i] - after[i]) < 0.1); }
     QCOMPARE(read(sourcePath), source.toUtf8());
     QCOMPARE(read(fixture()), original);
+}
+
+void PdfMathTests::realCells_data()
+{
+    QTest::addColumn<bool>("vector"); QTest::addColumn<bool>("landscape"); QTest::addColumn<bool>("wide");
+    QTest::newRow("png-portrait") << false << false << false;
+    QTest::newRow("vector-portrait") << true << false << false;
+    QTest::newRow("png-landscape") << false << true << false;
+    QTest::newRow("vector-landscape") << true << true << false;
+    QTest::newRow("png-landscape-wide") << false << true << true;
+    QTest::newRow("vector-landscape-wide") << true << true << true;
+}
+
+void PdfMathTests::realCells()
+{
+    QFETCH(bool, vector); QFETCH(bool, landscape); QFETCH(bool, wide);
+    for (const auto* name : {"pandoc", "xelatex", "mutool", "pdftotext", "pdfimages"}) {
+        if (QStandardPaths::findExecutable(name).isEmpty()) { QSKIP("Requires Pandoc, XeLaTeX, MuPDF and Poppler"); }
+    }
+    QTemporaryDir dir;
+    const auto fixtures = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
+    const auto source = read(QDir(fixtures).filePath(wide ? "pdf-math-cells-wide.md" : "pdf-math-cells.md")); QVERIFY(!source.isEmpty());
+    const auto sourcePath = dir.filePath("source.md"); QVERIFY(write(sourcePath, source));
+    ExportOptions options; options.pdfVectorMath = vector; options.page.landscape = landscape;
+    if (landscape) {
+        options.pdfText.size = PdfTextOptions::Size::Pt12;
+        options.paragraph = {true, ParagraphOptions::Alignment::Justify, 8, 2, 5, 1.5};
+    }
+    ExportService service(nullptr, QStandardPaths::findExecutable("pandoc"), QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    const auto target = dir.filePath("result.pdf");
+    QVERIFY(service.start(QString::fromUtf8(source), sourcePath, target, ExportService::Format::Pdf, options));
+    QVERIFY(completed(finished)); QVERIFY2(finished[0][0].toBool(), qPrintable(finished[0][1].toString()));
+    const auto bbox = tool("pdftotext", {"-bbox", target, "-"}); QVERIFY(!bbox.isEmpty());
+    const auto tracePath = dir.filePath("trace.xml");
+    tool("mutool", {"draw", "-F", "trace", "-o", tracePath, target}); QVERIFY(QFileInfo::exists(tracePath));
+    const auto structuredPath = dir.filePath("text.xml");
+    tool("mutool", {"draw", "-F", "stext", "-o", structuredPath, target}); QVERIFY(QFileInfo::exists(structuredPath));
+    const auto artifacts = qEnvironmentVariable("MDGUI_PDF_MATH_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        QVERIFY(QDir().mkpath(artifacts)); const auto base = QDir(artifacts).filePath(QTest::currentDataTag());
+        QVERIFY(write(base + ".pdf", read(target))); QVERIFY(write(base + "-bbox.html", bbox));
+        QVERIFY(write(base + "-trace.xml", read(tracePath))); QVERIFY(write(base + "-text.xml", read(structuredPath)));
+    }
+    QMap<QString, QRectF> words; QXmlStreamReader xml(bbox);
+    while (!xml.atEnd()) {
+        xml.readNext(); if (!xml.isStartElement() || xml.name() != "word") { continue; }
+        const auto a = xml.attributes();
+        const QRectF rect(QPointF(a.value("xMin").toDouble(), a.value("yMin").toDouble()),
+                          QPointF(a.value("xMax").toDouble(), a.value("yMax").toDouble()));
+        words.insert(xml.readElementText(), rect);
+    }
+    QVERIFY(!xml.hasError());
+    for (const auto* text : {"LeftHeader", "MiddleHeader", "RightHeader", "RowA", "RowB", "RowC",
+                             "RightA", "RightB", "RightC", "OutsideBefore", "OutsideAfter", "BodyEnd"}) {
+        QVERIFY2(words.contains(QString::fromLatin1(text)), text);
+    }
+    const double left = words["MiddleHeader"].left() - 1;
+    const double right = words["RightHeader"].left() - 12 + 1;
+    const double top = words["MiddleHeader"].bottom();
+    const double bottom = words["BodyEnd"].top();
+    QVERIFY(right > left);
+    const auto fits = [&](const QRectF& rect) {
+        return rect.left() >= left && rect.right() <= right;
+    };
+    if (!vector) {
+        QXmlStreamReader trace(read(tracePath)); QList<QRectF> images;
+        while (!trace.atEnd()) {
+            trace.readNext(); if (!trace.isStartElement() || trace.name() != "fill_image") { continue; }
+            const auto v = trace.attributes().value("transform").toString().split(' ', Qt::SkipEmptyParts);
+            QCOMPARE(v.size(), 6);
+            images.append(QRectF(v[4].toDouble(), v[5].toDouble(), v[0].toDouble(), v[3].toDouble()).normalized());
+        }
+        QVERIFY(!trace.hasError()); QCOMPARE(images.size(), 4);
+        const auto outside = images.takeFirst();
+        for (const auto& image : images) {
+            QVERIFY2(fits(image), qPrintable(QString("Formula %1..%2 outside cell %3..%4")
+                .arg(image.left()).arg(image.right()).arg(left).arg(right)));
+            QVERIFY(image.top() >= top && image.bottom() <= bottom);
+            for (const auto* text : {"RightA", "RightB", "RightC"}) {
+                QVERIFY(!image.intersects(words[QString::fromLatin1(text)]));
+            }
+        }
+        QVERIFY(qAbs(outside.width() - images.last().width()) < .1);
+        QVERIFY(qAbs(outside.height() - images.last().height()) < .1);
+    } else {
+        QVERIFY(!tool("pdfimages", {"-list", target}).contains(" image "));
+        QXmlStreamReader text(read(structuredPath)); bool math = false; int glyphs = 0;
+        while (!text.atEnd()) {
+            text.readNext(); if (!text.isStartElement()) { continue; }
+            if (text.name() == "font") {
+                const auto name = text.attributes().value("name").toString().toLower();
+                math = name.startsWith("cm") || name.startsWith("wnr");
+            }
+            if (!math || text.name() != "char") { continue; }
+            const auto quad = text.attributes().value("quad").toString().split(' ', Qt::SkipEmptyParts);
+            QCOMPARE(quad.size(), 8);
+            const QRectF rect(QPointF(quad[0].toDouble(), quad[1].toDouble()),
+                              QPointF(quad[6].toDouble(), quad[7].toDouble()));
+            if (rect.center().y() < top || rect.center().y() > bottom) { continue; }
+            ++glyphs;
+            QVERIFY2(fits(rect.normalized()), qPrintable(QString("Vector glyph %1..%2 outside cell %3..%4")
+                .arg(rect.left()).arg(rect.right()).arg(left).arg(right)));
+        }
+        QVERIFY(!text.hasError()); QVERIFY(glyphs >= (wide ? 70 : 50));
+    }
+    QVERIFY(qAbs(words["OutsideBefore"].top() - words["OutsideAfter"].top()) < .1);
+    QCOMPARE(read(sourcePath), source);
+}
+
+void PdfMathTests::tooNarrow_data()
+{
+    QTest::addColumn<bool>("vector");
+    QTest::newRow("png") << false; QTest::newRow("vector") << true;
+}
+void PdfMathTests::tooNarrow()
+{
+    QFETCH(bool, vector);
+    for (const auto* name : {"pandoc", "xelatex"}) {
+        if (QStandardPaths::findExecutable(name).isEmpty()) { QSKIP("Requires Pandoc and XeLaTeX"); }
+    }
+    QTemporaryDir dir;
+    const auto fixtures = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
+    const auto source = read(QDir(fixtures).filePath("pdf-math-cells-wide.md")); QVERIFY(!source.isEmpty());
+    const auto sourcePath = dir.filePath("source.md"); QVERIFY(write(sourcePath, source));
+    const auto target = dir.filePath("previous.pdf"); QVERIFY(write(target, "previous"));
+    ExportOptions options; options.pdfVectorMath = vector; options.overwrite = true;
+    ExportService service(nullptr, QStandardPaths::findExecutable("pandoc"), QStandardPaths::findExecutable("xelatex"));
+    QSignalSpy finished(&service, &ExportService::finished);
+    QVERIFY(service.start(QString::fromUtf8(source), sourcePath, target, ExportService::Format::Pdf, options));
+    QVERIFY(completed(finished)); QVERIFY(!finished[0][0].toBool());
+    const auto message = finished[0][1].toString();
+    QVERIFY2(message.contains(QStringLiteral("формулу")) && message.contains(QStringLiteral("вдвое")), qPrintable(message));
+    QVERIFY(!service.wasCancelled()); QCOMPARE(read(target), QByteArray("previous"));
+    QCOMPARE(read(sourcePath), source);
 }
 
 QTEST_MAIN(PdfMathTests)

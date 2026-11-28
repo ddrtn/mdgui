@@ -27,10 +27,6 @@ local function image(inline)
     inline.attributes.width = string.format('%.3fpx', settings.width)
     inline.attributes.height = string.format('%.3fpx', settings.height)
     if html then inline.attributes.style = 'vertical-align:middle' end
-    if FORMAT == 'latex' and not settings.display then
-        return {pandoc.RawInline('latex', string.format('\\raisebox{-%.3fpt}{', settings.descent * 0.75)),
-            inline, pandoc.RawInline('latex', '}')}
-    end
     return inline
 end
 
@@ -45,8 +41,43 @@ local function paragraph(block)
     end
 end
 
+-- Measure in the actual TeX context (cell, quote or list), not the page width.
+-- Include the baseline correction inside the measured box so it scales together
+-- with the image. Source TeX remains an escaped image alternative, never code.
+local fitted = false
+local fitHeader = [=[% MDGUI math width fitting
+\newsavebox{\MDGUIMathFitBox}
+\newcommand{\MDGUIMathFit}[2]{%
+\sbox{\MDGUIMathFitBox}{\raisebox{-#1pt}{#2}}%
+\ifdim\wd\MDGUIMathFitBox>\linewidth
+\ifdim\linewidth<.5\wd\MDGUIMathFitBox
+\PackageError{mdgui}{MDGUI math area too narrow.}{Increase the column width or move the formula out of the table.}%
+\else
+\resizebox{\linewidth}{!}{\usebox{\MDGUIMathFitBox}}%
+\fi
+\else
+\usebox{\MDGUIMathFitBox}%
+\fi}
+]=]
+local function fit(inline)
+    if FORMAT ~= 'latex' then return nil end
+    local settings = expected[inline.src]
+    if not settings then return nil end
+    fitted = true
+    local descent = settings.display and 0 or settings.descent * 0.75
+    return {pandoc.RawInline('latex', string.format('\\MDGUIMathFit{%.3f}{', descent)),
+        inline, pandoc.RawInline('latex', '}')}
+end
+
 local function check(document)
     for url in pairs(expected) do assert(seen[url], 'An MDGUI math image was lost during parsing') end
+    if fitted then
+        local existing = document.meta['header-includes']
+        local includes = not existing and pandoc.MetaList{}
+            or (pandoc.utils.type(existing) == 'List' and existing or pandoc.MetaList{existing})
+        includes:insert(pandoc.MetaBlocks{pandoc.RawBlock('latex', fitHeader)})
+        document.meta['header-includes'] = includes
+    end
     return document
 end
-return {{Image = image, Para = paragraph}, {Pandoc = check}}
+return {{Image = image, Para = paragraph}, {Image = fit, Pandoc = check}}

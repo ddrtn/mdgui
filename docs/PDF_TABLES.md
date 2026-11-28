@@ -49,10 +49,40 @@ an existing result. The source Markdown, page size and font size are not changed
 The filter is not used by Typst, HTML, ODT, EPUB or FB2.
 
 This is a targeted fix for ordinary GFM text tables, not a general table-layout
-engine. Extremely narrow pages, many columns, oversized cell images, long
+engine. Extremely narrow pages, many columns, oversized ordinary cell images, long
 unbreakable sequences outside the supported bases and more complex nested tables require
 separate cases. PDF extraction/copying may include whitespace at visual line
 breaks; the original Markdown remains authoritative.
+
+## Generated formulas in cells
+
+FT-PDF-MATH-CELL-01 exposed a separate overflow: generated formula images had
+explicit physical dimensions, so Pandoc could place a 408-point formula in a
+143-point cell. Both PNG and vector PDF could overlap the next column; the PNG
+also extended beyond portrait A4.
+
+The shared `math_images.lua` filter now measures each generated formula in the
+actual TeX `\linewidth`. A fixed helper keeps a fitting formula at its original
+size and proportionally reduces a wider one to the available width. Its baseline
+correction is inside the measured box, so depth and height scale together.
+The original image remains an Image node escaped by Pandoc; user TeX is never
+executed. The helper is inserted once in the preamble and affects only LaTeX
+output and generated formulas. Existing display centering and header includes
+are preserved; ordinary cell images use their previous rules.
+
+If fitting requires reducing the prepared formula by more than half, conversion
+fails with an actionable message instead of producing a tiny formula. The old
+PDF is preserved. Use a wider column, landscape paper or move the expression
+outside the table. The limit is relative to the prepared image; earlier renderer
+width fitting can already have reduced it. This is not a guarantee of minimum
+font size or of readability for every printed expression.
+
+`pdf-math-cells.md` covers a moderate expression, a Cyrillic subscript and a short
+formula. `pdf-math-cells-wide.md` contains the long stress expression: it fits
+landscape A4 within the limit and is rejected in portrait A4. Tests inspect
+actual raster placement and vector glyph coordinates against their own column,
+keep neighbouring text, compare short-formula dimensions inside/outside the
+table and check unchanged Markdown. No full-table rasterization is used.
 
 ## Verification
 
@@ -96,3 +126,35 @@ PDFs, bounding boxes, the column audit and screenshots are external artifacts
 under `../mdgui-build/next06-tables/results/`, not versioned fixtures.
 No full-corpus run, ODT/EPUB reader acceptance, Windows or AppImage rebuild was
 performed for this change; the remaining NEXT-06 tasks remain open.
+
+## Formula-cell verification on 2026-11-28
+
+The original stress fixture failed all four PNG/vector portrait/landscape cases.
+After the fix, the PDF math suite passed 28 Qt checks with no failures or skips:
+six successful cell-layout variants, two expected narrow-area rejections and
+the existing rendering, routing, cancellation, conflict and PDF regressions.
+The moderate fixture succeeds in both orientations. The stress fixture succeeds
+in landscape and preserves the old target on rejection in portrait.
+
+`MathTests::realExports` also passed for PDF, HTML, ODT, EPUB and FB2 with
+`math-contexts.md`: 19 formulas in headings, quotes, lists, emphasis and ordinary
+paragraphs. This checks the shared filter outside tables and compares decoded
+PNG pixels with the renderer. Four additional MathML/legacy HTML/EPUB variants
+passed. The source Markdown was preserved.
+
+Four targeted CTest suites passed on Qt 6.8.2; real conversions without Pandoc
+were skipped there and performed locally with Qt 6.11.2, Pandoc 3.11, XeLaTeX,
+MuPDF 1.28.2 and Poppler. No full-repository pass is claimed. Before/after
+screenshots were reviewed. Builds and tests used one job; no releases or
+FOR_TESTS documents were processed.
+
+Artifacts are under `../mdgui-build/next06-pdf-cells/`: `before/` and `before.log`
+show the original 15-term stress expression. `fixed/` is the intermediate result
+before the half-size limit; it is not the final acceptance. Final PDFs, vector
+glyph coordinates and image placement are in `after/`, with results in
+`full.log`, `contexts.log`, `mathml.log` and `server/ctest.log`.
+For a focused repeat, run `mdgui_pdf_math_tests realCells tooNarrow`.
+Set `MDGUI_PDF_MATH_ARTIFACTS` to retain its output. The context regression uses
+`MDGUI_MATH_SAMPLE=.../math-contexts.md` with `mdgui_math_tests realExports:pdf`
+(or the other format data rows). Reader compatibility and minimum print-size
+acceptance remain separate tasks.
