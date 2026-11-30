@@ -599,6 +599,23 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         m_arguments.append(QStringLiteral("--lua-filter=") + filterPath);
     }
     const bool mathml = options.htmlEpubMathml && (format == Format::Html || format == Format::Epub);
+    if (format == Format::Epub && !mathml && source.contains(QLatin1Char('$'))) {
+        const auto filterPath = m_temporary->filePath(QStringLiteral("epub_png_math.lua"));
+        QFile resource(QStringLiteral(":/export/epub_png_math.lua"));
+        QSaveFile file(filterPath);
+        if (!resource.open(QIODevice::ReadOnly) || !file.open(QIODevice::WriteOnly)) {
+            errorText(error, tr("Не удалось подготовить оформление PNG-формул EPUB."));
+            m_temporary.reset();
+            return false;
+        }
+        const auto script = resource.readAll();
+        if (file.write(script) != script.size() || !file.commit()) {
+            errorText(error, tr("Не удалось записать оформление PNG-формул EPUB."));
+            m_temporary.reset();
+            return false;
+        }
+        m_arguments.append(QStringLiteral("--lua-filter=") + filterPath);
+    }
     if (mathml && source.contains(QLatin1Char('$'))) {
         const auto filterPath = m_temporary->filePath(QStringLiteral("mathml.lua"));
         QFile resource(QStringLiteral(":/export/mathml.lua"));

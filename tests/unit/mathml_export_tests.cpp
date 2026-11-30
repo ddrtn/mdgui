@@ -138,6 +138,7 @@ private slots:
     void dialog();
     void realExport_data();
     void realExport();
+    void pngTableContent();
     void realWide_data();
     void realWide();
     void realBlockReader_data();
@@ -343,6 +344,54 @@ void MathmlExportTests::realExport()
     }
 }
 
+void MathmlExportTests::pngTableContent()
+{
+    if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Requires Pandoc"); }
+    QTemporaryDir dir;
+    const auto source = QByteArrayLiteral(
+        "# Heading $x$\n\n| $a$ | Before $b$ and $c$ After |\n| --- | --- |\n"
+        "| ![Ordinary](ordinary.png) | `$not_math$` |\n\n"
+        "| Ordinary | Control |\n| --- | --- |\n| ![Ordinary](ordinary.png) | Text |\n\nBodyEnd $e$\n");
+    const auto image = png();
+    const auto sourcePath = dir.filePath("source.md");
+    QVERIFY(write(sourcePath, source));
+    QVERIFY(write(dir.filePath("ordinary.png"), image));
+    ExportService service;
+    QSignalSpy finished(&service, &ExportService::finished);
+    const auto path = dir.filePath("tables.epub");
+    QVERIFY(service.start(QString::fromUtf8(source), sourcePath, path, ExportService::Format::Epub));
+    QVERIFY(completed(finished));
+    QVERIFY2(finished[0][0].toBool(), qPrintable(finished[0][1].toString()));
+    const auto content = entry(path, "EPUB/text/ch001.xhtml");
+    QXmlStreamReader xml(content);
+    while (!xml.atEnd()) { xml.readNext(); }
+    QVERIFY2(!xml.hasError(), qPrintable(xml.errorString()));
+    QCOMPARE(content.count("<table"), 2);
+    QCOMPARE(content.count("class=\"mdgui-png-math-table\""), 1);
+    QCOMPARE(content.count("class=\"mdgui-png-math-scroll\""), 3);
+    QCOMPARE(content.count("class=\"mdgui-math-image\""), 5);
+    QCOMPARE(content.count("<img "), 7);
+    const auto header = content.mid(content.indexOf("<thead>"),
+        content.indexOf("</thead>") - content.indexOf("<thead>"));
+    QCOMPARE(header.count("class=\"mdgui-png-math-scroll\""), 3);
+    QVERIFY(content.contains("BodyEnd") && content.contains("not_math")
+        && content.contains("Before") && content.contains("After"));
+    QCOMPARE(read(sourcePath), source);
+    QCOMPARE(read(dir.filePath("ordinary.png")), image);
+    int error = 0;
+    auto* archive = zip_open(QFile::encodeName(path).constData(), ZIP_RDONLY, &error);
+    QVERIFY(archive);
+    const auto close = qScopeGuard([&] { zip_discard(archive); });
+    bool foundImage = false;
+    for (zip_int64_t i = 0; i < zip_get_num_entries(archive, 0); ++i) {
+        const auto* name = zip_get_name(archive, static_cast<zip_uint64_t>(i), 0);
+        if (name && QByteArray(name).endsWith(".png") && entry(path, name) == image) {
+            foundImage = true;
+        }
+    }
+    QVERIFY(foundImage);
+}
+
 void MathmlExportTests::realWide_data()
 {
     QTest::addColumn<bool>("book");
@@ -380,7 +429,9 @@ void MathmlExportTests::realWide()
     QCOMPARE(content.count("<img "), 4);
     QCOMPARE(content.count("<table"), 2);
     QCOMPARE(content.count("class=\"mdgui-math-table\""), mathml ? 1 : 0);
-    QCOMPARE(content.count("tabindex=\"0\""), mathml ? 4 : 0);
+    QCOMPARE(content.count("tabindex=\"0\""), mathml ? 4 : book ? 3 : 0);
+    QCOMPARE(content.count("class=\"mdgui-png-math-scroll\""), book && !mathml ? 3 : 0);
+    QCOMPARE(content.count("class=\"mdgui-png-math-table\""), book && !mathml ? 1 : 0);
     QVERIFY(content.contains("BodyEnd") && content.contains("not_math"));
     QCOMPARE(content.count("class=\"mdgui-math-image\""), 4);
     if (tall) {

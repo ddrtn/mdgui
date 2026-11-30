@@ -2,6 +2,7 @@
   <qresource prefix="/export">
     <file alias="math_images.lua">export/math_images.lua</file>
     <file alias="odt_math.lua">export/odt_math.lua</file>
+    <file alias="epub_png_math.lua">export/epub_png_math.lua</file>
     <file alias="mathml.lua">export/mathml.lua</file>
     <file alias="math-font.ttf">fonts/math/DejaVuMathTeXGyre.ttf</file>
     <file alias="math-font-LICENSE.txt">fonts/math/LICENSE.txt</file>

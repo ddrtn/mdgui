@@ -229,6 +229,26 @@ class MathmlTests(unittest.TestCase):
         f["rect"].update(width=650, height=130)
         self.assertIn("PNG fit enlarged or distorted the formula", [e["reason"] for e in reader["audit"](data, True, 1000)])
 
+    def test_reader_requires_focusable_png_table_scroller(self):
+        f = {"id": "test", "mode": "png", "rendering": "png", "inTable": True,
+             "rect": {"x": 0, "y": 0, "width": 100, "height": 20},
+             "image": {"native": [1875, 375]}, "mathCount": 0}
+        data = {"formulas": [f], "viewport": [360, 640], "allowScroll": True,
+                "allowPngFit": True, "requirePngTableScroll": True}
+        self.assertIn("PNG table formula has no focusable scroll container", [e["reason"] for e in reader["audit"](data, False, 360)])
+        f["scrollContainer"] = {"rect": f["rect"], "tabIndex": -1, "overflowX": "auto"}
+        self.assertIn("PNG table formula has no focusable scroll container", [e["reason"] for e in reader["audit"](data, False, 360)])
+        f["scrollContainer"]["tabIndex"] = 0
+        f["image"]["native"] = [313, 63]
+        self.assertEqual(reader["audit"](data, False, 360), [])
+
+    def test_reader_checks_original_png_enlargement(self):
+        self.assertTrue(reader["audit_zoom"]([1200, 80], [1500, 100], [1200, 80], True))
+        self.assertFalse(reader["audit_zoom"]([1200, 80], [600, 40], [1200, 80], True))
+        self.assertFalse(reader["audit_zoom"]([1200, 80], [1500, 100], [1200, 80], False))
+        self.assertFalse(reader["audit_zoom"]([100, 10], [200, 20], [1200, 80], True))
+        self.assertFalse(reader["audit_zoom"]([0, 80], [1500, 100], [0, 80], True))
+
     def test_reader_rejects_wide_math_table_and_document(self):
         data = {"formulas": [], "viewport": [360, 640], "allowScroll": True,
                 "clientWidth": 360, "documentWidth": 700,

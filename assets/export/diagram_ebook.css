@@ -38,6 +38,29 @@
 /* A scrolling block cannot fragment over EPUB pages. Keep legacy readers on
    their existing fallback; modern column engines can paginate ordinary tables. */
 @supports (column-width: 1px) {
+    table.mdgui-png-math-table {
+        table-layout: fixed;
+        width: 100%;
+        max-width: 100%;
+    }
+    .mdgui-png-math-table td, .mdgui-png-math-table th {
+        overflow-wrap: anywhere;
+    }
+    .mdgui-png-math-scroll {
+        display: inline-block;
+        max-width: 100%;
+        overflow-x: auto;
+        overflow-y: hidden;
+        vertical-align: middle;
+    }
+    .mdgui-png-math-scroll:focus-visible {
+        outline: 1px solid currentColor;
+        outline-offset: 1px;
+    }
+    .mdgui-png-math-table .mdgui-png-math-scroll img.mdgui-math-image {
+        width: var(--mdgui-math-width);
+        max-width: none !important;
+    }
     table {
         display: table;
         overflow: visible;
@@ -46,7 +69,7 @@
     img.mdgui-math-image {
         height: auto;
     }
-    table:not(.mdgui-math-table) img.mdgui-math-image {
+    table:not(.mdgui-math-table):not(.mdgui-png-math-table) img.mdgui-math-image {
         width: min(100%, var(--mdgui-math-width));
         max-width: 100%;
     }

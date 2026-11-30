@@ -29,7 +29,7 @@ GEOMETRY = r"""(() => {
     const selected=document.getElementById(FORMULA_ID);
     if (selected && location.protocol==='file:') selected.scrollIntoView({block:'center'});
     const allowScroll=ALLOW_SCROLL, captureEnd=CAPTURE_END;
-    const tables=[...document.querySelectorAll('table')].filter(t=>t.querySelector('.mdgui-math'))
+    const tables=[...document.querySelectorAll('table')].filter(t=>t.querySelector('.mdgui-math,.mdgui-png-math-scroll'))
         .map(t=>({rects:[...t.getClientRects()].map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}))}));
     const rows=[...document.querySelectorAll('tr')].filter(r=>r.cells.length && /^[TO]\d{3}$/.test(r.cells[0].textContent.trim()))
         .map(r=>({label:r.cells[0].textContent.trim(),rects:[...r.getClientRects()]
@@ -42,7 +42,8 @@ GEOMETRY = r"""(() => {
         const jBox=j && (j.querySelector('mjx-math')||j);
         const img=e.matches('img')?e:e.querySelector('img'), i=visible(img)?img:null;
         const n=e.querySelector('.mdgui-math-native'), backup=e.querySelector('.mdgui-math-png');
-        const c=visible(n)?n:visible(backup)?backup:null;
+        const legacy=e.closest('.mdgui-png-math-scroll');
+        const c=visible(n)?n:visible(backup)?backup:visible(legacy)?legacy:null;
         let horizontal=null;
         if (allowScroll && c && (m||jBox||i) && c.scrollWidth>c.clientWidth+1) {
             c.scrollLeft=0;
@@ -74,7 +75,8 @@ GEOMETRY = r"""(() => {
             mathCount:e.querySelectorAll('math').length,svgCount:e.querySelectorAll('svg').length,
             display:m && getComputedStyle(m).display,
             annotations:[...e.querySelectorAll('annotation')].map(a=>a.textContent),
-            image:i && {native:[i.naturalWidth,i.naturalHeight],rect:rect(i)},
+            inTable:!!e.closest('td,th'),
+            image:i && {native:[i.naturalWidth,i.naturalHeight],rect:rect(i),name:i.getAttribute('data-calibre-src')},
             horizontal,
             scrollContainer:c && {rect:rect(c),tabIndex:c.tabIndex,overflowX:getComputedStyle(c).overflowX,clientHeight:c.clientHeight,clientWidth:c.clientWidth,
                 scrollHeight:c.scrollHeight,scrollWidth:c.scrollWidth,overflowY:getComputedStyle(c).overflowY},
@@ -93,7 +95,7 @@ GEOMETRY = r"""(() => {
                 children:[...t.children].map(rect)}))};
     });
     return {viewport:[innerWidth,innerHeight],clientWidth:document.documentElement.clientWidth,
-        tables,rows,allowScroll,allowPngFit:ALLOW_PNG_FIT,expectedRows:EXPECTED_ROWS,documentWidth:document.documentElement.scrollWidth,
+        tables,rows,allowScroll,allowPngFit:ALLOW_PNG_FIT,requirePngTableScroll:REQUIRE_PNG_TABLE_SCROLL,expectedRows:EXPECTED_ROWS,documentWidth:document.documentElement.scrollWidth,
         formulas,fontsReady:document.fonts.status==='loaded',
         embeddedMathFonts:[...document.fonts].filter(f=>f.family.replace(/['\"]/g,'')==='MDGUI Math')
             .map(f=>({family:f.family,status:f.status})),
@@ -128,6 +130,9 @@ def audit(data, paged, pitch):
         reasons = []
         r = formula["rect"]
         container = formula.get("scrollContainer") or formula.get("nativeContainer")
+        if data.get("requirePngTableScroll") and formula["mode"] == "png" and formula.get("inTable"):
+            if not container or container.get("tabIndex", -1) < 0 or container.get("overflowX") not in ("auto", "scroll"):
+                reasons.append("PNG table formula has no focusable scroll container")
         horizontal = formula.get("horizontal")
         scrolling = (data.get("allowScroll") and container and horizontal
                      and horizontal.get("moved") and horizontal.get("edgesReachable")
@@ -201,6 +206,11 @@ def audit(data, paged, pitch):
     return failures
 
 
+def audit_zoom(native, display, expected, visible):
+    return (visible and native == expected and len(native) == 2 and len(display) == 2
+            and min(native) > 0 and all(d > n for d, n in zip(display, native)))
+
+
 def worker(output):
     if os.environ.get("CALIBRE_CONFIG_DIRECTORY") != str(output / "calibre-config"):
         raise RuntimeError("worker requires an isolated configuration")
@@ -244,6 +254,7 @@ def worker(output):
               "request": options, "visualReviewRequired": True}
     finished = False
     ticks = 0
+    settled_box = None
 
     def finish(code):
         nonlocal finished
@@ -254,7 +265,31 @@ def worker(output):
         (output / "reader-report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
         QTimer.singleShot(100, lambda: app.exit(code))
 
+    def zoom_finished():
+        try:
+            selected = next(f for f in report["geometry"]["formulas"] if f["id"] == options["formulaId"])
+            popup = view.image_popup.dialogs[-1]
+            popup.resize(800, 900)
+            popup.fit_image.setChecked(False)
+            popup.reset_zoom()
+            popup.zoom_in()
+            native, display = popup.current_img.size(), popup.label.size()
+            result = {"native": [native.width(), native.height()],
+                      "display": [display.width(), display.height()], "visible": popup.isVisible()}
+            result["success"] = audit_zoom(result["native"], result["display"], selected["image"]["native"], result["visible"])
+            report["zoom"] = result
+            report["success"] &= result["success"]
+            if not result["success"]:
+                report["failures"].append({"reason": "original formula PNG could not be enlarged"})
+            QTimer.singleShot(250, lambda: popup.grab().save(str(output / "image-zoom.png")))
+            QTimer.singleShot(500, lambda: finish(0 if report["success"] else 1))
+        except Exception as error:
+            report["success"] = False
+            report["error"] = str(error)
+            finish(1)
+
     def geometry(data):
+        nonlocal settled_box
         if finished or not data or not data.get("formulas") or ticks < 3 or "geometry" in report:
             return
         if not data.get("fontsReady") or not any(f["id"] == options["formulaId"] for f in data["formulas"]):
@@ -267,15 +302,21 @@ def worker(output):
                 selected = next((r for r in data.get("rows", []) if r["label"] == options["locateRow"]), None)
                 if not selected or not selected["rects"]:
                     return
-                box = selected["rects"][0]
+                box = selected["rects"][-1]
             else:
                 selected = next(f for f in data["formulas"] if f["id"] == options["formulaId"])
                 box = (selected.get("scrollContainer") or {}).get("rect", selected["rect"])
             if box["x"] < -2 or box["x"] + box["width"] > data["viewport"][0] + 2:
+                settled_box = None
                 receiver = web.focusProxy() or web
                 modifiers = Qt.KeyboardModifier.ShiftModifier if box["x"] < -2 else Qt.KeyboardModifier.NoModifier
                 for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
                     app.sendEvent(receiver, QKeyEvent(kind, Qt.Key.Key_Space, modifiers, " "))
+                return
+            # Wait for a second matching sample after Calibre's page animation.
+            signature = tuple(round(box[k], 1) for k in ("x", "y", "width", "height"))
+            if settled_box != signature:
+                settled_box = signature
                 return
         report["geometry"] = data
         data["availableMathFonts"] = report["availableMathFonts"]
@@ -286,8 +327,19 @@ def worker(output):
         report["success"] = not report["failures"]
         def capture():
             view.grab().save(str(output / "viewer.png"))
-            finish(0 if report["success"] else 1)
-        QTimer.singleShot(350, capture)
+            if options.get("zoomImage") and report["success"]:
+                selected = next(f for f in data["formulas"] if f["id"] == options["formulaId"])
+                image = selected.get("image")
+                if not image or not image.get("name"):
+                    report["success"] = False
+                    report["error"] = "selected formula has no original Calibre image resource"
+                    finish(1)
+                    return
+                view.view_image(image["name"])
+                QTimer.singleShot(350, zoom_finished)
+            else:
+                finish(0 if report["success"] else 1)
+        QTimer.singleShot(1000, capture)
 
     def tick():
         nonlocal ticks
@@ -303,6 +355,7 @@ def worker(output):
                                                      Qt.KeyboardModifier.NoModifier, " "))
             script = GEOMETRY.replace("FORMULA_ID", json.dumps(options["formulaId"]))
             script = script.replace("ALLOW_SCROLL", json.dumps(options.get("allowScroll", False)))
+            script = script.replace("REQUIRE_PNG_TABLE_SCROLL", json.dumps(options.get("requirePngTableScroll", False)))
             script = script.replace("ALLOW_PNG_FIT", json.dumps(options.get("allowPngFit", False)))
             script = script.replace("CAPTURE_END", json.dumps(options.get("captureEnd", False)))
             script = script.replace("EXPECTED_ROWS", json.dumps(options.get("tableRows", 0)))
@@ -339,6 +392,8 @@ def main():
     parser.add_argument("--table-rows", type=int, default=0, help="verify marked T/O table row fragments")
     parser.add_argument("--locate-row", default="", help="navigate EPUB to a marked table row, e.g. O040")
     parser.add_argument("--locate-formula", action="store_true", help="navigate EPUB to the requested formula")
+    parser.add_argument("--require-png-table-scroll", action="store_true", help="require focusable containers for PNG table formulas")
+    parser.add_argument("--zoom-image", action="store_true", help="verify enlargement of the original selected EPUB PNG")
     parser.add_argument("--allow-png-fit", action="store_true", help="allow proportional fitting of legacy PNG table formulas")
     parser.add_argument("--allow-scroll", action="store_true", help="verify both ends of scrolling formulas")
     parser.add_argument("--scroll-to-end", action="store_true", help="capture the right end, with --allow-scroll")
@@ -349,6 +404,10 @@ def main():
         parser.error("--locate-row requires a T/O marker, --table-rows and EPUB")
     if args.scroll_to_end and not args.allow_scroll:
         parser.error("--scroll-to-end requires --allow-scroll")
+    if args.require_png_table_scroll and not args.allow_scroll:
+        parser.error("--require-png-table-scroll requires --allow-scroll")
+    if args.zoom_image and args.source.suffix != ".epub":
+        parser.error("--zoom-image requires EPUB")
     source = args.source.resolve(strict=True)
     if (source.suffix not in (".html", ".epub") or min(args.width, args.height) < 200
             or not (args.user_font_size == 0 or 8 <= args.user_font_size <= 64)):
@@ -363,7 +422,7 @@ def main():
     request = {"suffix": source.suffix, "sourceSha256": before, "width": args.width,
                "height": args.height, "section": args.section, "formulaId": args.formula_id,
                "userFontSize": args.user_font_size,"allowScroll":args.allow_scroll,"captureEnd":args.scroll_to_end,
-               "tableRows":args.table_rows,"locateFormula":args.locate_formula,"allowPngFit":args.allow_png_fit,"locateRow":args.locate_row}
+               "tableRows":args.table_rows,"locateFormula":args.locate_formula,"allowPngFit":args.allow_png_fit,"locateRow":args.locate_row,"zoomImage":args.zoom_image,"requirePngTableScroll":args.require_png_table_scroll}
     if source.suffix == ".epub":
         annotations = {}
         with zipfile.ZipFile(source) as archive:
