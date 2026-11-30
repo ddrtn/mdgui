@@ -210,7 +210,7 @@ QByteArray MathmlExport::css(bool epub)
 {
     const auto url = epub ? QByteArray("../fonts/mdgui-math.ttf")
                           : QByteArray("data:font/ttf;base64,") + font().toBase64();
-    return "/*\n" + license() + "\n*/\n@font-face{font-family:'MDGUI Math';src:url('" + url
+    auto css = "/*\n" + license() + "\n*/\n@font-face{font-family:'MDGUI Math';src:url('" + url
         + "') format('truetype');font-weight:normal;font-style:normal;}\n"
           ".mdgui-math{font-size:16px;max-width:100%;}.mdgui-math-native{display:none;}"
           ".mdgui-math-png{display:inline;}.mdgui-math-display .mdgui-math-png{display:inline-block;}"
@@ -227,6 +227,17 @@ QByteArray MathmlExport::css(bool epub)
           ".mdgui-math-table .mdgui-math-png{display:inline-block;max-width:100%;"
           "overflow-x:auto;overflow-y:hidden;}"
           ".mdgui-math-table .mdgui-math-png img{max-width:none!important;}}\n";
+    if (!epub) {
+        // A paper page cannot scroll. Print the prepared PNG at its logical size,
+        // allowing the automatic table layout to share width between columns.
+        css += "@media print{"
+               ".mdgui-math-native{display:none!important;}"
+               ".mdgui-math .mdgui-math-png{display:inline!important;overflow:visible;}"
+               "table.mdgui-math-table{table-layout:auto;}"
+               ".mdgui-math-table td,.mdgui-math-table th{overflow-wrap:normal;word-break:normal;}"
+               "}\n";
+    }
+    return css;
 }
 
 QString MathmlExport::finish(const QString& path, bool epub, const QList<MathmlFormula>& formulas,

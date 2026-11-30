@@ -34,3 +34,20 @@
         object-fit: contain;
     }
 }
+
+/* A scrolling block cannot fragment over EPUB pages. Keep legacy readers on
+   their existing fallback; modern column engines can paginate ordinary tables. */
+@supports (column-width: 1px) {
+    table {
+        display: table;
+        overflow: visible;
+    }
+    /* Calibre may cap width without resetting the HTML height attribute. */
+    img.mdgui-math-image {
+        height: auto;
+    }
+    table:not(.mdgui-math-table) img.mdgui-math-image {
+        width: min(100%, var(--mdgui-math-width));
+        max-width: 100%;
+    }
+}

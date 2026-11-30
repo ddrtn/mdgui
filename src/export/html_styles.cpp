@@ -81,6 +81,11 @@ QByteArray HtmlStyles::printHeader(const PageOptions& page)
         "}\n"
         "/* Remove the template's extra inset and reading-width cap only in print. */\n"
         "html, body { margin: 0; padding: 0; max-width: none; width: auto; }\n"
+        "table { display: table; overflow: visible; break-inside: auto; }\n"
+        "thead { display: table-header-group; }\n"
+        "tr { break-inside: avoid; }\n"
+        "img.mdgui-math-image { width: min(100%, var(--mdgui-math-width)); "
+        "max-width: 100%; height: auto; }\n"
         "</style>\n")
         .arg(size.width(), 0, 'f', 3).arg(size.height(), 0, 'f', 3)
         .arg(page.topMm, 0, 'f', 3).arg(page.rightMm, 0, 'f', 3)

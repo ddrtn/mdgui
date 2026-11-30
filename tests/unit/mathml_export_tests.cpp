@@ -347,18 +347,23 @@ void MathmlExportTests::realWide_data()
 {
     QTest::addColumn<bool>("book");
     QTest::addColumn<bool>("mathml");
-    QTest::newRow("html-wide") << false << true;
-    QTest::newRow("epub-wide") << true << true;
-    QTest::newRow("html-png") << false << false;
-    QTest::newRow("epub-png") << true << false;
+    QTest::addColumn<bool>("tall");
+    QTest::newRow("html-wide") << false << true << false;
+    QTest::newRow("epub-wide") << true << true << false;
+    QTest::newRow("html-png") << false << false << false;
+    QTest::newRow("epub-png") << true << false << false;
+    QTest::newRow("html-tall") << false << true << true;
+    QTest::newRow("epub-tall") << true << true << true;
+    QTest::newRow("html-tall-png") << false << false << true;
+    QTest::newRow("epub-tall-png") << true << false << true;
 }
 
 void MathmlExportTests::realWide()
 {
-    QFETCH(bool, book); QFETCH(bool, mathml);
+    QFETCH(bool, book); QFETCH(bool, mathml); QFETCH(bool, tall);
     if (QStandardPaths::findExecutable("pandoc").isEmpty()) { QSKIP("Requires Pandoc"); }
     const auto fixtures = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
-    const auto source = read(QDir(fixtures).filePath("mathml-wide.md"));
+    const auto source = read(QDir(fixtures).filePath(tall ? "mathml-tall.md" : "mathml-wide.md"));
     QVERIFY(!source.isEmpty());
     QTemporaryDir dir;
     const auto sourcePath = dir.filePath("source.md"); QVERIFY(write(sourcePath, source));
@@ -377,11 +382,19 @@ void MathmlExportTests::realWide()
     QCOMPARE(content.count("class=\"mdgui-math-table\""), mathml ? 1 : 0);
     QCOMPARE(content.count("tabindex=\"0\""), mathml ? 4 : 0);
     QVERIFY(content.contains("BodyEnd") && content.contains("not_math"));
+    QCOMPARE(content.count("class=\"mdgui-math-image\""), 4);
+    if (tall) {
+        for (const auto& group : {QPair{QLatin1Char('T'), 60}, QPair{QLatin1Char('O'), 40}}) {
+            for (int row = 1; row <= group.second; ++row) {
+                QVERIFY(content.contains((QString(group.first) + QString("%1").arg(row, 3, 10, QLatin1Char('0'))).toUtf8()));
+            }
+        }
+    }
     QCOMPARE(read(sourcePath), source);
     const auto artifacts = qEnvironmentVariable("MDGUI_MATHML_ARTIFACTS");
     if (!artifacts.isEmpty()) {
         QVERIFY(QDir().mkpath(artifacts));
-        QVERIFY(write(QDir(artifacts).filePath((mathml ? QString("wide") : QString("wide-png")) + (book ? ".epub" : ".html")), read(path)));
+        QVERIFY(write(QDir(artifacts).filePath((tall ? QString("tall") : QString("wide")) + (mathml ? QString() : QString("-png")) + (book ? ".epub" : ".html")), read(path)));
     }
 }
 

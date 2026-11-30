@@ -27,6 +27,11 @@ local function image(inline)
     inline.attributes.width = string.format('%.3fpx', settings.width)
     inline.attributes.height = string.format('%.3fpx', settings.height)
     if html then inline.attributes.style = 'vertical-align:middle' end
+    if html then
+        inline.classes:insert('mdgui-math-image')
+        inline.attributes.style = inline.attributes.style
+            .. string.format(';--mdgui-math-width:%.3fpx', settings.width)
+    end
     return inline
 end
 

@@ -9,6 +9,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -20,18 +21,26 @@ import zipfile
 GEOMETRY = r"""(() => {
     const rect = e => { const r=e.getBoundingClientRect();
         return {x:r.x,y:r.y,width:r.width,height:r.height}; };
+    let elements=[...document.querySelectorAll('.mdgui-math')];
+    if (!elements.length) {
+        elements=[...document.querySelectorAll('img.mdgui-math-image')];
+        elements.forEach((e,i)=>{e.id='mdgui-formula-'+String(i+1).padStart(2,'0');});
+    }
     const selected=document.getElementById(FORMULA_ID);
     if (selected && location.protocol==='file:') selected.scrollIntoView({block:'center'});
     const allowScroll=ALLOW_SCROLL, captureEnd=CAPTURE_END;
     const tables=[...document.querySelectorAll('table')].filter(t=>t.querySelector('.mdgui-math'))
         .map(t=>({rects:[...t.getClientRects()].map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}))}));
-    const formulas=[...document.querySelectorAll('.mdgui-math')].map(e => {
+    const rows=[...document.querySelectorAll('tr')].filter(r=>r.cells.length && /^[TO]\d{3}$/.test(r.cells[0].textContent.trim()))
+        .map(r=>({label:r.cells[0].textContent.trim(),rects:[...r.getClientRects()]
+            .map(b=>({x:b.x,y:b.y,width:b.width,height:b.height}))}));
+    const formulas=elements.map(e => {
         const visible = n => n && n.getBoundingClientRect().width > 0
             && n.getBoundingClientRect().height > 0;
         const allMath=e.querySelector('math'), allJax=e.querySelector('mjx-container');
         const m=visible(allMath)?allMath:null, j=visible(allJax)?allJax:null;
         const jBox=j && (j.querySelector('mjx-math')||j);
-        const img=e.querySelector('img'), i=visible(img)?img:null;
+        const img=e.matches('img')?e:e.querySelector('img'), i=visible(img)?img:null;
         const n=e.querySelector('.mdgui-math-native'), backup=e.querySelector('.mdgui-math-png');
         const c=visible(n)?n:visible(backup)?backup:null;
         let horizontal=null;
@@ -57,7 +66,7 @@ GEOMETRY = r"""(() => {
             if (!captureEnd) c.scrollLeft=0;
         }
         const p=e.closest('p')||e.parentElement, s=getComputedStyle(p);
-        return {id:e.id,mode:e.getAttribute('data-mdgui-mode'),rect:rect(m||jBox||i||e),
+        return {id:e.id,mode:e.getAttribute('data-mdgui-mode')||'png',rect:rect(m||jBox||i||e),
             availableWidth:p.clientWidth-parseFloat(s.paddingLeft)-parseFloat(s.paddingRight),
             mathJaxCount:e.querySelectorAll('mjx-container').length,
             rendering:m?'native-mathml':j?'reader-mathjax':i?
@@ -84,7 +93,7 @@ GEOMETRY = r"""(() => {
                 children:[...t.children].map(rect)}))};
     });
     return {viewport:[innerWidth,innerHeight],clientWidth:document.documentElement.clientWidth,
-        tables,allowScroll,documentWidth:document.documentElement.scrollWidth,
+        tables,rows,allowScroll,allowPngFit:ALLOW_PNG_FIT,expectedRows:EXPECTED_ROWS,documentWidth:document.documentElement.scrollWidth,
         formulas,fontsReady:document.fonts.status==='loaded',
         embeddedMathFonts:[...document.fonts].filter(f=>f.family.replace(/['\"]/g,'')==='MDGUI Math')
             .map(f=>({family:f.family,status:f.status})),
@@ -107,6 +116,14 @@ def audit(data, paged, pitch):
         for table in data.get("tables", []):
             if any(r["width"] > pitch + 1 for r in table["rects"]):
                 failures.append({"reason": "math table overflows the page"})
+    if data.get("expectedRows"):
+        rows = data.get("rows", [])
+        if len(rows) != data["expectedRows"] or len({r["label"] for r in rows}) != len(rows):
+            failures.append({"reason": "table rows missing or duplicated"})
+        for row in rows:
+            if not row["rects"] or any(r["width"] <= 0 or r["height"] <= 0 or r["width"] > pitch + 1
+                or (paged and (r["y"] < -2 or r["y"] + r["height"] > data["viewport"][1] + 2)) for r in row["rects"]):
+                failures.append({"row": row["label"], "reason": "table row outside page bounds"})
     for formula in data["formulas"]:
         reasons = []
         r = formula["rect"]
@@ -165,7 +182,12 @@ def audit(data, paged, pitch):
             if data.get("allowScroll") and formula["image"]:
                 # Normal export PNGs use 300 DPI for a 96-DPI logical size.
                 expected_width = formula["image"]["native"][0] * 96 / 300
-                if abs(r["width"] - expected_width) > 2:
+                if data.get("allowPngFit") and not container:
+                    expected_height = formula["image"]["native"][1] * 96 / 300
+                    if (r["width"] > expected_width + 2
+                            or abs(r["height"] - expected_height * r["width"] / expected_width) > 2):
+                        reasons.append("PNG fit enlarged or distorted the formula")
+                elif abs(r["width"] - expected_width) > 2:
                     reasons.append("PNG formula was rescaled")
             if scrolling:
                 box = container["rect"]
@@ -240,6 +262,21 @@ def worker(output):
         if any(f["mode"] == "png" and (not f["image"] or min(f["image"]["native"]) <= 0)
                for f in data["formulas"]):
             return
+        if paged and (options.get("locateFormula") or options.get("locateRow")):
+            if options.get("locateRow"):
+                selected = next((r for r in data.get("rows", []) if r["label"] == options["locateRow"]), None)
+                if not selected or not selected["rects"]:
+                    return
+                box = selected["rects"][0]
+            else:
+                selected = next(f for f in data["formulas"] if f["id"] == options["formulaId"])
+                box = (selected.get("scrollContainer") or {}).get("rect", selected["rect"])
+            if box["x"] < -2 or box["x"] + box["width"] > data["viewport"][0] + 2:
+                receiver = web.focusProxy() or web
+                modifiers = Qt.KeyboardModifier.ShiftModifier if box["x"] < -2 else Qt.KeyboardModifier.NoModifier
+                for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
+                    app.sendEvent(receiver, QKeyEvent(kind, Qt.Key.Key_Space, modifiers, " "))
+                return
         report["geometry"] = data
         data["availableMathFonts"] = report["availableMathFonts"]
         for formula in data["formulas"]:
@@ -258,7 +295,7 @@ def worker(output):
             return
         ticks += 1
         try:
-            if paged and ticks == 2:
+            if paged and ticks == 2 and not (options.get("locateFormula") or options.get("locateRow")):
                 web.setFocus()
                 receiver = web.focusProxy() or web
                 for kind in (QEvent.Type.KeyPress, QEvent.Type.KeyRelease):
@@ -266,7 +303,9 @@ def worker(output):
                                                      Qt.KeyboardModifier.NoModifier, " "))
             script = GEOMETRY.replace("FORMULA_ID", json.dumps(options["formulaId"]))
             script = script.replace("ALLOW_SCROLL", json.dumps(options.get("allowScroll", False)))
+            script = script.replace("ALLOW_PNG_FIT", json.dumps(options.get("allowPngFit", False)))
             script = script.replace("CAPTURE_END", json.dumps(options.get("captureEnd", False)))
+            script = script.replace("EXPECTED_ROWS", json.dumps(options.get("tableRows", 0)))
             def inspect(frame):
                 frame.runJavaScript(script, QWebEngineScript.ScriptWorldId.ApplicationWorld, geometry)
                 for child in frame.children():
@@ -297,9 +336,17 @@ def main():
     parser.add_argument("--section", default="Кириллица")
     parser.add_argument("--formula-id", default="mdgui-formula-02")
     parser.add_argument("--user-font-size", type=int, default=0, help="EPUB reader override, in points")
+    parser.add_argument("--table-rows", type=int, default=0, help="verify marked T/O table row fragments")
+    parser.add_argument("--locate-row", default="", help="navigate EPUB to a marked table row, e.g. O040")
+    parser.add_argument("--locate-formula", action="store_true", help="navigate EPUB to the requested formula")
+    parser.add_argument("--allow-png-fit", action="store_true", help="allow proportional fitting of legacy PNG table formulas")
     parser.add_argument("--allow-scroll", action="store_true", help="verify both ends of scrolling formulas")
     parser.add_argument("--scroll-to-end", action="store_true", help="capture the right end, with --allow-scroll")
     args = parser.parse_args()
+    if not 0 <= args.table_rows <= 999:
+        parser.error("--table-rows must be between 0 and 999")
+    if args.locate_row and (not re.fullmatch(r"[TO]\d{3}", args.locate_row) or not args.table_rows or args.source.suffix != ".epub"):
+        parser.error("--locate-row requires a T/O marker, --table-rows and EPUB")
     if args.scroll_to_end and not args.allow_scroll:
         parser.error("--scroll-to-end requires --allow-scroll")
     source = args.source.resolve(strict=True)
@@ -315,7 +362,8 @@ def main():
     shutil.copy2(source, target)
     request = {"suffix": source.suffix, "sourceSha256": before, "width": args.width,
                "height": args.height, "section": args.section, "formulaId": args.formula_id,
-               "userFontSize": args.user_font_size,"allowScroll":args.allow_scroll,"captureEnd":args.scroll_to_end}
+               "userFontSize": args.user_font_size,"allowScroll":args.allow_scroll,"captureEnd":args.scroll_to_end,
+               "tableRows":args.table_rows,"locateFormula":args.locate_formula,"allowPngFit":args.allow_png_fit,"locateRow":args.locate_row}
     if source.suffix == ".epub":
         annotations = {}
         with zipfile.ZipFile(source) as archive:

@@ -218,6 +218,17 @@ class MathmlTests(unittest.TestCase):
         errors = reader["audit"]({"formulas": [f], "viewport": [360, 640], "allowScroll": True}, False, 360)
         self.assertEqual([e["reason"] for e in errors], ["PNG formula was rescaled"])
 
+    def test_reader_accepts_explicit_proportional_legacy_png_fit(self):
+        f = {"id": "test", "mode": "png", "rendering": "png",
+             "rect": {"x": 0, "y": 0, "width": 100, "height": 20},
+             "image": {"native": [1875, 375]}, "mathCount": 0}
+        data = {"formulas": [f], "viewport": [360, 640], "allowScroll": True, "allowPngFit": True}
+        self.assertEqual(reader["audit"](data, False, 360), [])
+        f["rect"]["height"] = 40
+        self.assertEqual(reader["audit"](data, False, 360)[0]["reason"], "PNG fit enlarged or distorted the formula")
+        f["rect"].update(width=650, height=130)
+        self.assertIn("PNG fit enlarged or distorted the formula", [e["reason"] for e in reader["audit"](data, True, 1000)])
+
     def test_reader_rejects_wide_math_table_and_document(self):
         data = {"formulas": [], "viewport": [360, 640], "allowScroll": True,
                 "clientWidth": 360, "documentWidth": 700,
@@ -225,6 +236,20 @@ class MathmlTests(unittest.TestCase):
         errors = reader["audit"](data, False, 360)
         self.assertEqual({e["reason"] for e in errors},
                          {"math table overflows the page", "document overflows the viewport"})
+
+    def test_reader_checks_all_tall_table_row_fragments(self):
+        data = {"formulas": [], "viewport": [360, 640], "expectedRows": 1,
+                "rows": [{"label": "T001", "rects": [{"x": 720, "y": 10, "width": 330, "height": 60}]}]}
+        self.assertEqual(reader["audit"](data, True, 360), [])
+        data["rows"][0]["rects"][0]["height"] = 650
+        self.assertIn("table row outside page bounds", [e["reason"] for e in reader["audit"](data, True, 360)])
+
+    def test_reader_rejects_missing_or_duplicate_table_rows(self):
+        data = {"formulas": [], "viewport": [360, 640], "expectedRows": 2,
+                "rows": [{"label": "T001", "rects": [{"y": 10, "width": 330, "height": 60}]}]}
+        self.assertIn("table rows missing or duplicated", [e["reason"] for e in reader["audit"](data, True, 360)])
+        data["rows"].append(data["rows"][0])
+        self.assertIn("table rows missing or duplicated", [e["reason"] for e in reader["audit"](data, True, 360)])
 
 
 @unittest.skipUnless(os.environ.get("MDGUI_MATHML_INPUT"), "set MDGUI_MATHML_INPUT for native checks")
