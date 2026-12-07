@@ -525,6 +525,38 @@ local clusterHeader = [=[\makeatletter
           { \mdgui_code_style_argument:n }
           { \mdgui_code_style_replay:n {#1} }
       }
+      {
+        \mdgui_code_if_literal:NTF #1
+          { \mdgui_code_style_literal:N #1 }
+          { \mdgui_code_style_replay:n {#1} }
+      }
+  }
+% A literal after a style may continue its last grapheme. Retain the literal's
+% original default style; only the common parent box changes the break boundary.
+\cs_new_protected:Npn \mdgui_code_style_literal:N #1
+  {
+    \tl_set:Nx \l_mdgui_code_style_run_tl
+      { \exp_not:V \l_mdgui_code_style_base_tl \exp_not:n {#1} }
+    \exp_args:NV \text_map_inline:nn \l_mdgui_code_style_run_tl
+      {
+        \tl_set:Nn \l_mdgui_code_style_cluster_tl {##1}
+        \text_map_break:
+      }
+    \int_compare:nNnTF { \tl_count:N \l_mdgui_code_style_cluster_tl }
+        > { \tl_count:N \l_mdgui_code_style_base_tl }
+      {
+        \tl_if_empty:NT \l_mdgui_code_style_joined_tl
+          {
+            \mdgui_code_style_emit_leading:
+            \tl_set_eq:NN \l_mdgui_code_style_joined_tl \l_mdgui_code_style_prefix_tl
+            \tl_put_right:Nx \l_mdgui_code_style_joined_tl
+              { \exp_not:V \l_mdgui_code_style_empty_tl }
+            \tl_clear:N \l_mdgui_code_style_empty_tl
+          }
+        \tl_put_right:Nn \l_mdgui_code_style_joined_tl {#1}
+        \tl_set_eq:NN \l_mdgui_code_style_base_tl \l_mdgui_code_style_cluster_tl
+        \mdgui_code_style_continue:
+      }
       { \mdgui_code_style_replay:n {#1} }
   }
 \cs_new_protected:Npn \mdgui_code_style_argument:n #1

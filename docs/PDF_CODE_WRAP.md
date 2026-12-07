@@ -655,9 +655,10 @@ escape) is retained for segmentation. All original style fragments are siblings
 in one common-parent box, which is measured once and reused for output.
 The width guard therefore checks the sum, not individually fitting pieces.
 
-Lookahead stops at a grapheme boundary, an empty/nonextending argument,
-whitespace, a group, an unwrapped literal or an unknown command. Consumed tokens
+Lookahead stops at a grapheme boundary, a nonextending nonempty argument,
+whitespace, a group, a nonextending literal or an unknown command. Consumed tokens
 are replayed without expansion. A nonextending standard argument can start a new cluster normally.
+Exact empty bridges and literal continuations are bounded extensions in b13/b14.
 After an emitted cluster, the remaining argument starts at a known boundary;
 reclassifying that remainder also preserves a later independent style join.
 The existing resume hook counts emitted clusters, not style fragments.
@@ -673,7 +674,7 @@ coalesced adjacent marks, so these exact three-style boundaries are not claimed
 as their real output. Existing real-lexer regressions remain in the old sets.
 
 Markdown/AST, source glyph checks, ActualText and atomic publication are
-unchanged. Unknown macros, nested groups, empty bridges and untested complex
+unchanged. Unknown macros, nested groups, unvalidated bridges and untested complex
 script contexts are not made transparent. Line boundaries still end scanning;
 preserving a grapheme's wraps does not establish correct font shaping.
 
@@ -764,7 +765,8 @@ actual styled font; the final shared box still checks the total cluster width.
 Without a continuation, the argument is replayed unchanged. Unknown commands,
 aliases, active tokens, spaces, nested groups, nonempty/missing backslash groups,
 C0/C1 controls and regional indicators keep the entire argument opaque.
-Empty style bridges and unwrapped literals after a style remain unsupported.
+Exact empty style bridges are covered by b13. Literal continuations after a
+style are covered by b14 below; neither makes arbitrary macros transparent.
 This extends wrapping, not complex font shaping or PDF-reader compatibility.
 
 `mdgui_code_escaped_prefix_tests` checks real Pandoc Python/JavaScript/Java
@@ -796,6 +798,51 @@ before/after and lecture page 4 were inspected. Artifacts:
 `../mdgui-build/code-escaped-prefix-check/` and
 `../mdgui-build/java-platform-escaped-prefix-tQOrox/`. The next corpus document,
 real readers, Typst and Windows execution were not tested.
+
+### Literal continuations after a style (FT-PDF-CODE-04b14 / REV-07)
+
+A literal character immediately after a validated standard style can extend
+its last grapheme, including across exact empty style bridges. The scanner
+maps only the retained logical cluster plus that character. A continuing
+literal is appended unchanged beside the original styled fragments in the
+same width-checked box. Its default color/font is preserved; no synthetic
+style macro is introduced. Later standard styles can continue that cluster.
+The first token's prefix remains independently wrappable, including composite
+Unicode clusters and the existing exact escapes.
+
+A nonextending character is replayed through fvextra. Groups, active tokens,
+unknown commands and line boundaries remain opaque, without source expansion.
+This does not implement a general unwrapped base followed by a styled mark,
+contextual RI parity, arbitrary TeX parsing, or complex-script shaping.
+Markdown, AST and atomic export publication are unchanged.
+
+The added `mdgui_code_style_chain_tests` fixtures cover seven literal/style
+patterns at five offsets, a disabled-literal negative control, exact color/font
+preservation, opaque-command canaries, group/alias/space stops and total-width
+failure. Disabling only the final width guard exposes coordinate overflow.
+These are trusted TeX contract fixtures injected after GFM parsing, not raw TeX
+accepted from application documents or boundaries claimed for ordinary lexers.
+The chain suite remains serial; its existing timeouts and all content/geometry
+oracles are unchanged.
+
+Verification on 2026-12-07, office / Qt 6.8.2 / Pandoc 3.1.11.1 / XeTeX
+0.999996 (TeX Live 2025/dev/Debian): the old filter retained text but produced
+five interior breaks at the first offset of the minimal literal fixture.
+The final complete chain CTest passed 39 checks in 120.912 s (CTest: 120.92 s).
+Selected escaped-prefix, style-cluster and AST/export checks passed 7, 9 and
+14 checks respectively: 69 final checks, no failures or skips. This includes
+real Python/JavaScript/Java/Bash output, the exact width threshold and +/-1 sp,
+existing-target preservation, unpublished new targets and temporary cleanup.
+The earlier focused 13- and 14-check runs also passed and are not added to 69.
+
+The minimal before/after PDF was inspected visually. The complete bbox of an
+unaffected smoke PDF matched after excluding only CreationDate. This is not a
+visual shaping acceptance or a corpus-wide comparison. Only required Linux
+targets were built, one job, and all runtime checks ran on office. Test tools
+were extracted into a private directory, including private TeX indexes;
+system configuration was unchanged. Artifacts:
+`../mdgui-build/rev07-graphemes-20261207/server/`. The full repository suite,
+FOR_TESTS, readers, Windows and release packages were not run.
 
 ### Font-positioning diagnosis
 
