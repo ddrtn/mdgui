@@ -250,6 +250,7 @@ install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES
     docs/SEARCH.md
     docs/PROJECT_REPLACE.md
     docs/DOCUMENT_TABS.md
+    docs/RUN_DIAGNOSTICS.md
     docs/MATHML.md docs/MATHML_EXPORT.md
     DESTINATION ${CMAKE_INSTALL_DOCDIR}/docs)
 install(FILES assets/fonts/math/LICENSE.txt assets/fonts/math/NOTICE.md
