@@ -1272,6 +1272,9 @@ bool MainWindow::openWorkspace(const QString& path, QString* error)
         if (!openDocument(QDir(m_workspace->rootPath()).filePath(restoredDocument), &documentError)) {
             statusBar()->showMessage(documentError, 10000);
         }
+    } else {
+        // Changing the workspace does not reactivate an already active tab.
+        m_workspace->setActiveDocument(m_session->filePath());
     }
     restoreTreeState();
     return true;

@@ -238,6 +238,7 @@ private slots:
     void externalChangesPreserved();
     void busyAndRestart();
     void interfaceStaysResponsive();
+    void optionsDialog_data();
     void optionsDialog();
     void openingDoesNotShowExportProgress();
     void openingBeforeShowDoesNotShowExportProgress();
@@ -2187,9 +2188,37 @@ void ExportTests::interfaceStaysResponsive()
     QVERIFY2(ticks >= 10, "The event loop must remain active during conversion");
 }
 
+void ExportTests::optionsDialog_data()
+{
+    QTest::addColumn<bool>("dependenciesAvailable");
+    QTest::newRow("available-tools") << true;
+    QTest::newRow("missing-tools") << false;
+}
+
 void ExportTests::optionsDialog()
 {
+    QFETCH(bool, dependenciesAvailable);
     QTemporaryDir dir;
+    const auto programs = dir.filePath(QStringLiteral("programs"));
+    QVERIFY(QDir().mkpath(programs));
+    if (dependenciesAvailable) {
+#ifdef Q_OS_WIN
+        const auto suffix = QStringLiteral(".exe");
+#else
+        const QString suffix;
+#endif
+        for (const auto& name : {QStringLiteral("pandoc"), QStringLiteral("xelatex")}) {
+            QVERIFY(QFile::copy(QStringLiteral(MDGUI_FAKE_CONVERTER),
+                                QDir(programs).filePath(name + suffix)));
+        }
+    }
+    const auto originalPath = qgetenv("PATH");
+    const bool hadPath = qEnvironmentVariableIsSet("PATH");
+    const auto restorePath = qScopeGuard([&] {
+        if (hadPath) { qputenv("PATH", originalPath); }
+        else { qunsetenv("PATH"); }
+    });
+    qputenv("PATH", QFile::encodeName(programs));
     QSettings settings(dir.filePath(QStringLiteral("settings.ini")), QSettings::IniFormat);
     settings.setValue(QStringLiteral("export/pdfMonoFont"), QStringLiteral("DejaVu Sans Mono"));
     MainWindow window(settings);
@@ -2234,7 +2263,7 @@ void ExportTests::optionsDialog()
                 auto* paginate = dialog->findChild<QCheckBox*>(QStringLiteral("exportDiagramPaginate"));
                 inspected &= paginate && paginate->isEnabled() && !page->isEnabled()
                     && !font->isEnabled() && !monoFont->isEnabled();
-                inspected &= buttons->button(QDialogButtonBox::Ok)->isEnabled();
+                inspected &= buttons->button(QDialogButtonBox::Ok)->isEnabled() == dependenciesAvailable;
                 inspected &= paragraph->isEnabled() == (ebook == 3)
                     && alignment->isEnabled() == (ebook == 3) && paragraph->isChecked();
             }
@@ -2276,6 +2305,7 @@ void ExportTests::optionsDialog()
     });
     action->trigger();
     QVERIFY(inspected);
+    QCOMPARE(window.exportService()->isAvailable(ExportService::Format::Html), dependenciesAvailable);
     QVERIFY(!window.exportService()->isBusy());
 }
 

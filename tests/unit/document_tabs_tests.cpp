@@ -75,6 +75,8 @@ private slots:
     void newAndClose();
     void cancelledWindowClose();
     void closeWorkspaceKeepsOutside();
+    void workspaceTracksExistingTab_data();
+    void workspaceTracksExistingTab();
     void independentRecovery();
     void externalInactiveDocument();
     void searchesUseAllBuffers();
@@ -249,6 +251,59 @@ void DocumentTabsTests::closeWorkspaceKeepsOutside()
     QVERIFY(window.closeWorkspace()); QCOMPARE(window.documents()->documents().size(), 1);
     QCOMPARE(window.session(), outside); QCOMPARE(outside->sourceText(), QString("draft outside"));
     QVERIFY(window.workspace()->rootPath().isEmpty());
+}
+
+void DocumentTabsTests::workspaceTracksExistingTab_data()
+{
+    QTest::addColumn<bool>("outside");
+    QTest::addColumn<bool>("savedSelection");
+    QTest::newRow("already-open-project-file") << false << false;
+    QTest::newRow("outside-file") << true << false;
+    QTest::newRow("saved-project-file-wins") << false << true;
+}
+
+void DocumentTabsTests::workspaceTracksExistingTab()
+{
+    QFETCH(bool, outside);
+    QFETCH(bool, savedSelection);
+    QTemporaryDir root;
+    const auto project = root.filePath(QStringLiteral("Проект с пробелами"));
+    QVERIFY(QDir().mkpath(project));
+    const auto a = QDir(project).filePath(QStringLiteral("А.md"));
+    const auto b = QDir(project).filePath(QStringLiteral("Б.md"));
+    const auto external = root.filePath(QStringLiteral("outside.md"));
+    QVERIFY(write(a, "A"));
+    QVERIFY(write(b, "B"));
+    QVERIFY(write(external, "outside"));
+    QSettings settings(root.filePath("settings.ini"), QSettings::IniFormat);
+    if (savedSelection) {
+        MainWindow seed(settings);
+        QVERIFY(seed.openWorkspace(project));
+        QVERIFY(seed.openDocument(b));
+        QVERIFY(seed.workspace()->flush());
+    }
+    const auto initialPath = outside ? external : a;
+    const auto expected = savedSelection ? b : outside ? QString() : a;
+    {
+        MainWindow window(settings);
+        QVERIFY(window.openDocument(initialPath));
+        auto* existing = window.session();
+        window.editor()->insertPlainText("dirty ");
+        const auto before = existing->sourceText();
+        QVERIFY(window.openWorkspace(project));
+        QCOMPARE(window.session()->filePath(), expected.isEmpty() ? initialPath : expected);
+        QCOMPARE(existing->sourceText(), before);
+        QVERIFY(existing->document()->isUndoAvailable());
+        QCOMPARE(window.workspace()->layout().activeDocument,
+                 expected.isEmpty() ? QString() : QFileInfo(expected).fileName());
+        QVERIFY(window.workspace()->flush());
+    }
+    MainWindow restored(settings);
+    QVERIFY(restored.openWorkspace(project));
+    QCOMPARE(restored.session()->filePath(), expected);
+    QCOMPARE(read(a), QByteArray("A"));
+    QCOMPARE(read(b), QByteArray("B"));
+    QCOMPARE(read(external), QByteArray("outside"));
 }
 
 void DocumentTabsTests::independentRecovery()
