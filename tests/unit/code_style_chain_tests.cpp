@@ -1,4 +1,6 @@
 #include <QDir>
+#include <QFile>
+#include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -44,6 +46,42 @@ QString canonical(const QString& text)
         if (!character.isSpace()) { result += character; }
     }
     return result;
+}
+
+QString rasterDifference(const QString& first, const QString& second)
+{
+    QStringList pages[2];
+    const QStringList paths{first, second};
+    for (int index = 0; index < 2; ++index) {
+        const QString prefix = paths.at(index) + ".paint";
+        const auto painted = run("pdftoppm", {"-r", "100", "-png", paths.at(index), prefix});
+        if (painted.code != 0) {
+            return QStringLiteral("PDF raster command failed (%1): %2")
+                .arg(painted.code).arg(QString::fromUtf8(painted.error));
+        }
+        const QFileInfo info(prefix);
+        const auto names = info.dir().entryList({info.fileName() + "-*.png"}, QDir::Files);
+        for (const auto& name : names) { pages[index].append(info.dir().filePath(name)); }
+    }
+    if (pages[0].isEmpty() || pages[0].size() != pages[1].size()) {
+        return QStringLiteral("Different or missing raster page counts");
+    }
+    for (qsizetype page = 0; page < pages[0].size(); ++page) {
+        QFile a(pages[0].at(page));
+        QFile b(pages[1].at(page));
+        if (!a.open(QIODevice::ReadOnly) || !b.open(QIODevice::ReadOnly)
+            || a.readAll() != b.readAll()) {
+            return QStringLiteral("Raster differs at page %1").arg(page + 1);
+        }
+    }
+    return {};
+}
+
+QString withoutClusterActualText()
+{
+    return QStringLiteral("\\ExplSyntaxOn"
+        "\\cs_set_protected:Npn \\MDGUICodeActualStart #1 {}"
+        "\\cs_set_protected:Npn \\MDGUICodeActualEnd {}\\ExplSyntaxOff");
 }
 
 struct Breaks {
@@ -143,6 +181,11 @@ private slots:
     void literalOpaque_data();
     void literalOpaque();
     void literalFallback();
+    void mixedCopy_data();
+    void mixedCopy();
+    void actualEncoding();
+    void missingActualEncoder();
+    void encodedMetadataStops();
     void literalStops();
     void literalWidth_data();
     void literalWidth();
@@ -312,6 +355,11 @@ void CodeStyleChainTests::literalContinuations_data()
     QTest::newRow("literal-base-mixed-chain")
         << QStringLiteral("x\\CommentTok{̒}̒\\StringTok{̒}")
         << QStringLiteral("x̒̒̒");
+    QTest::newRow("literal-base-mixed-dot")
+        << QStringLiteral("x\\CommentTok{̒}̣\\StringTok{̒}") << QStringLiteral("x̣̒̒");
+    QTest::newRow("styled-base-mixed-dot")
+        << QStringLiteral("\\NormalTok{x}\\CommentTok{̒}̣\\StringTok{̒}")
+        << QStringLiteral("x̣̒̒");
 }
 
 void CodeStyleChainTests::literalBaseNegativeControl()
@@ -382,6 +430,7 @@ void CodeStyleChainTests::literalColors_data()
 
 void CodeStyleChainTests::literalColors()
 {
+    if (QStandardPaths::findExecutable("pdftoppm").isEmpty()) { QSKIP("pdftoppm unavailable"); }
     QFETCH(bool, literalBase);
     QTemporaryDir directory;
     const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
@@ -407,7 +456,17 @@ void CodeStyleChainTests::literalColors()
     const auto result = run("pandoc", arguments(target),
         trustedDocument(source(QStringLiteral("# é")), tex));
     QVERIFY2(result.code == 0, result.error.constData());
-    const auto html = run("pdftohtml", {"-xml", "-stdout", "-i", target});
+    // Replacement text is grouped independently of paint styles. Keep the
+    // original exact XML color/font audit on a metadata-disabled reference,
+    // and require every painted page of the real output to match that audit.
+    const QString reference = target.chopped(4) + "-paint-reference.pdf";
+    QVERIFY(!QFile::exists(reference));
+    const auto control = run("pandoc", arguments(reference),
+        trustedDocument(source(QStringLiteral("# é")), withoutClusterActualText() + tex));
+    QVERIFY2(control.code == 0, control.error.constData());
+    const QString difference = rasterDifference(target, reference);
+    QVERIFY2(difference.isEmpty(), qPrintable(difference));
+    const auto html = run("pdftohtml", {"-xml", "-stdout", "-i", reference});
     QCOMPARE(html.code, 0);
     QHash<QString, QString> colors;
     QHash<QString, QString> textByColor;
@@ -436,6 +495,135 @@ void CodeStyleChainTests::literalColors()
     QVERIFY(fonts.output.contains("DejaVuSansMono-Oblique"));
     QVERIFY(fonts.output.contains("DejaVuSansMono "));
     QVERIFY(!fonts.output.contains("DejaVuSansMono-BoldOblique"));
+}
+
+void CodeStyleChainTests::mixedCopy_data()
+{
+    QTest::addColumn<QString>("base");
+    QTest::newRow("raw-base") << QStringLiteral("x");
+    QTest::newRow("styled-base") << QStringLiteral("\\NormalTok{x}");
+}
+
+void CodeStyleChainTests::mixedCopy()
+{
+    if (QStandardPaths::findExecutable("pdftoppm").isEmpty()) { QSKIP("pdftoppm unavailable"); }
+    QFETCH(QString, base);
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    QString lines;
+    QStringList expected;
+    for (int shift = 0; shift < 5; ++shift) {
+        const QString prefix = QStringLiteral("Copy%1_").arg(shift) + QString(shift, u'A');
+        lines += prefix + (base + QStringLiteral("\\CommentTok{̒}̣\\StringTok{̒}"))
+                                 .repeated(20) + u'\n';
+        expected.append(prefix + QStringLiteral("x̣̒̒").repeated(20));
+    }
+    QStringList targets;
+    for (bool disabled : {true, false}) {
+        const QString target = QDir(root).filePath(QStringLiteral("mixed-copy-%1-%2.pdf")
+            .arg(QTest::currentDataTag(), disabled ? "before" : "after"));
+        QVERIFY(!QFile::exists(target));
+        targets.append(target);
+        const QString scope = QStringLiteral(
+            "\\newcount\\MDGUIActualPrior"
+            "\\MDGUIActualPrior=\\XeTeXgenerateactualtext\\relax"
+            "\\let\\MDGUIActualEnd\\MDGUICodeActualEnd"
+            "\\renewcommand{\\MDGUICodeActualEnd}{\\MDGUIActualEnd"
+            "\\ifnum\\XeTeXgenerateactualtext=1\\relax\\else"
+            "\\PackageError{mdgui-test}{Engine ActualText not restored}{}\\fi}");
+        const QString tex = (disabled ? withoutClusterActualText() : QString()) + scope
+            + block(lines, 100)
+            + QStringLiteral("\\ifnum\\XeTeXgenerateactualtext=\\MDGUIActualPrior\\relax"
+                "\\else\\PackageError{mdgui-test}{ActualText escaped code scope}{}\\fi");
+        const auto result = run("pandoc", arguments(target),
+            trustedDocument(source(QStringLiteral("# é")), tex));
+        QVERIFY2(result.code == 0, result.error.constData());
+        const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+        QCOMPARE(extracted.code, 0);
+        int interior = 0;
+        for (const auto& text : expected) {
+            const auto breaks = inspectBreaks(extracted.output, text);
+            QVERIFY2(breaks.complete, extracted.output.constData());
+            interior += breaks.interior;
+        }
+        if (disabled) { QVERIFY(interior > 0); }
+        else { QCOMPARE(interior, 0); }
+    }
+    const QString difference = rasterDifference(targets[0], targets[1]);
+    QVERIFY2(difference.isEmpty(), qPrintable(difference));
+}
+
+void CodeStyleChainTests::actualEncoding()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("actual-encoding.pdf");
+    QVERIFY(!QFile::exists(target));
+    // Encode without painting glyphs: coverage is independent of test fonts.
+    const QString tex = QStringLiteral(
+        "\\setbox0=\\hbox{\\MDGUICodeActualStart{x̣̒̒𝑥각}\\ExplSyntaxOn"
+        "\\str_if_eq:VnF \\l_mdgui_code_actual_hex_str"
+        "{FEFF0078031203230312D835DC65AC0011A8}"
+        "{\\PackageError{mdgui-test}{Wrong UTF16 cluster replacement}{}}"
+        "\\ExplSyntaxOff\\MDGUICodeActualEnd}");
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+}
+
+void CodeStyleChainTests::missingActualEncoder()
+{
+    QTemporaryDir directory;
+    const QString stub = directory.filePath("encoder-unavailable.lua");
+    QFile file(stub);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    const QByteArray filter = R"lua(function Pandoc(doc)
+doc.meta['header-includes'] = pandoc.MetaBlocks{pandoc.RawBlock('latex',
+[=[\ExplSyntaxOn\cs_undefine:N \str_set_convert:Nnnn\ExplSyntaxOff]=])}
+return doc
+end
+)lua";
+    QCOMPARE(file.write(filter), filter.size());
+    file.close();
+    const QString target = directory.filePath("previous.pdf");
+    QFile previous(target);
+    QVERIFY(previous.open(QIODevice::WriteOnly));
+    QCOMPARE(previous.write("previous PDF"), 12);
+    previous.close();
+    auto options = arguments(target);
+    options.prepend("--lua-filter=" + stub);
+    const auto input = trustedDocument(source(QStringLiteral("# é")), {});
+    const auto result = run("pandoc", options, input);
+    QVERIFY(result.code != 0);
+    QVERIFY2(result.error.contains("MDGUI code ActualText encoder unavailable"),
+             result.error.constData());
+    QVERIFY(previous.open(QIODevice::ReadOnly));
+    QCOMPARE(previous.readAll(), QByteArray("previous PDF"));
+}
+
+void CodeStyleChainTests::encodedMetadataStops()
+{
+    QTemporaryDir directory;
+    const QString root = qEnvironmentVariable("MDGUI_CHAIN_ARTIFACTS", directory.path());
+    const QString target = QDir(root).filePath("encoded-metadata-stops.pdf");
+    QVERIFY(!QFile::exists(target));
+    const QString tex = QStringLiteral(
+        "\\renewcommand{\\MDGUICodeActualStart}[1]"
+        "{\\PackageError{mdgui-test}{Encoded dummy entered replacement text}{}}")
+        // These encoded/raw boundaries emitted zero common boxes before this
+        // change too. Keep their opaque replay and complete original text.
+        + block(QStringLiteral("\\ErrorTok{\\_}̒\\CommentTok{̣}\n"
+            "\\ErrorTok{ABC\\_}̒\\CommentTok{̣}\n"
+            "\\ErrorTok{\\textbackslash{}}̒\\CommentTok{̣}\n"), 0);
+    const auto result = run("pandoc", arguments(target),
+        trustedDocument(source(QStringLiteral("# é")), tex));
+    QVERIFY2(result.code == 0, result.error.constData());
+    const auto extracted = run("pdftotext", {"-raw", "-nopgbrk", target, "-"});
+    QCOMPARE(extracted.code, 0);
+    for (const auto& text : {QStringLiteral("_̣̒"), QStringLiteral("ABC_̣̒"),
+                            QStringLiteral("\\̣̒")}) {
+        QVERIFY2(inspectBreaks(extracted.output, text).complete, extracted.output.constData());
+    }
 }
 
 void CodeStyleChainTests::literalOpaque_data()

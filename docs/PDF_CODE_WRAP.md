@@ -869,14 +869,15 @@ CreationDate. Existing code-point, boundary and extraction oracles are unchanged
 These are trusted TeX contract fixtures, not a claim that ordinary lexers emit
 those boundaries or that application Markdown accepts raw TeX.
 
-One distinct profile is **not accepted** for copying/positioning:
+At the b15 checkpoint, one distinct profile was **not accepted** for copying/positioning:
 `x\CommentTok{̒}̣\StringTok{̒}` with DejaVu Sans Mono. A guard verifies that
 the last style is inside every shared cluster box, but Poppler's raw extraction
 inserts false newlines at overlapping words on the same physical baseline.
 The ordinary mixed-chain regression uses U+0312 for all three marks; this
 U+0312/U+0323/U+0312 profile is retained as a separate REV-08 diagnostic,
 without relaxing that regression's grapheme-boundary oracle. The exact font,
-driver and extractor responsibilities remain to be established.
+driver and extractor responsibilities remain to be established. Its bounded
+extraction fix is described in b16 below; visual positioning remains open.
 
 The trusted diagnostic filter checks the base, both styles and the literal in
 each common box and counts 100 emitted clusters. It reproduces the profile
@@ -918,6 +919,69 @@ Windows and release packages were unchanged. The full repository suite and
 interactive reader copying were not run. Artifacts:
 `../mdgui-build/rev07-literal-base-20261207/server/`, including the trusted
 probe PDFs, source/reference filters and `mixed-probe.json`.
+
+### Mixed-cluster replacement text (FT-PDF-CODE-04b16 / REV-08)
+
+Validated mixed clusters now carry one UTF-16 replacement string for extraction,
+covering their complete logical grapheme. Only clusters containing an unwrapped
+literal base/continuation and standard style fragments use this path. Encoded
+bases with the mapper's dummy character remain excluded, as do arbitrary macros,
+aliases and groups. No source commands enter the encoder and the Markdown/AST
+remain unchanged.
+
+Paired `MDGUICodeActualStart`/`MDGUICodeActualEnd` markers remain inside the
+original width-checked common box. They use LaTeX3's `utf16/hex` conversion with
+a BOM and the backend's `pdf:code` marked-content operators. Inner engine
+ActualText is disabled only inside that one replacement span, then restored.
+Leaving the inner spans enabled did not fix the diagnosed Poppler extraction.
+The paired markers preserve the original sibling styles and introduce no
+additional measurement or font selection. No new production package is needed.
+
+The approach uses the replacement-text and marked-content rules in
+[PDF Association's specification notes](https://pdf-issues.pdfa.org/32000-2-2020/clause14.html)
+and the native specials documented by the
+[dvipdfmx manual](https://mirror.math.princeton.edu/pub/CTAN/systems/doc/dvipdfmx/dvipdfmx.pdf).
+It does not establish PDF/UA conformance or complex-script shaping.
+
+New regressions retain the old extraction failure with only these markers
+disabled and require complete text with zero interior grapheme breaks when
+enabled, for raw and styled bases. UTF-16 checks include a supplementary-plane
+character and the original Hangul LV+T code points without depending on font
+coverage. A missing encoder fails clearly and preserves the previous target.
+Scope checks verify both the code environment and the per-cluster restoration
+of engine ActualText. Encoded/raw boundaries retain their former opaque replay.
+
+Replacement text groups extraction runs independently of paint colors. The
+existing exact per-color text and font assertions now audit a reference with
+only the new markers disabled. Every page of the real annotated PDF must match
+that reference's PNG bytes at 100 DPI; native paint is additionally compared
+below. The color/font assertions, grapheme oracles and geometry limits were
+not relaxed. Other style-only and plain-code paths keep engine ActualText.
+
+Verification on 2026-12-07, office / Qt 6.8.2 / Pandoc 3.1.11.1 / XeTeX
+0.999996: the full chain CTest passed 59 checks in 190.182 s (CTest: 190.19 s).
+Selected escaped-prefix, style-cluster and AST/export sets passed 7, 9 and
+14 checks: **89 final checks, no failures or skips**. Width guards,
+the exact width threshold and +/-1 sp, destination preservation and cleanup
+remain verified. The unaffected smoke bbox matched after removing CreationDate.
+
+The fixed five-offset probe retains all characters: Poppler's 100 mark-first
+lines became zero; MuPDF 1.25.1 retains the full text with zero mark-first lines
+in both versions. All five probe page rasters match byte for byte at 100 DPI.
+All 442 native glyph records also match exactly, including coordinates, font,
+size matrices, colors, glyph IDs, Unicode and advances; only random subset-font
+prefixes are removed. Four additional raw/styled copying and color-reference
+pairs likewise retain exact native paint. The fixed probe's five content
+streams have balanced marked-content operators and 100 complete UTF-16 spans;
+that sanity check is not a general PDF conformance validator.
+
+The driver's precision/configuration and font choice are unchanged. This fixes
+extraction for the tested literal/style class; it does not correct visible mark
+anchors or establish interactive selection in readers. REV-08/09 remain open.
+All builds/tests ran sequentially on office, one job, reusing private TeX tools;
+MuPDF was extracted privately without system installation. The full repository,
+FOR_TESTS, Windows and releases were not run. Artifacts:
+`../mdgui-build/rev08-actualtext-20261207/server/`, including `paint-audit.json`.
 
 ### Font-positioning diagnosis
 

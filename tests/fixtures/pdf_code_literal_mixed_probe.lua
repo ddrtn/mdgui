@@ -2,6 +2,8 @@
 -- Run after latex_code.lua on a GFM input containing a Unicode code block.
 -- A common-box guard distinguishes physical wrapping from PDF extraction's
 -- false newline when overlapping marks move backwards on the same baseline.
+-- Since b16, literal mixed clusters carry one replacement span. Disable its
+-- ActualStart/ActualEnd pair (or use the b15 filter) for the old copy control.
 assert(FORMAT == 'latex', 'The literal positioning probe requires LaTeX')
 
 function Pandoc(document)

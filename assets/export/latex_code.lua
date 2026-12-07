@@ -98,6 +98,23 @@ local clusterHeader = [=[\makeatletter
 \cs_if_exist:NF \text_map_break:
   { \PackageError{mdgui}{MDGUI~code~text~mapper~unavailable}
       {Install~a~recent~LaTeX3~kernel.} \csname @@end\endcsname }
+\cs_if_exist:NF \str_set_convert:Nnnn
+  { \PackageError{mdgui}{MDGUI~code~ActualText~encoder~unavailable}
+      {Install~a~recent~LaTeX3~kernel.} \csname @@end\endcsname }
+% A mixed literal/style cluster can have overlapping extraction boxes even
+% when it is on one physical baseline. Give that one cluster its complete
+% Unicode replacement, without conflicting inner engine-generated spans.
+% Only validated literal data enter the encoder, never original commands.
+\str_new:N \l_mdgui_code_actual_hex_str
+\cs_new_protected:Npn \MDGUICodeActualStart #1
+  {
+    \group_begin:
+    \str_set_convert:Nnnn \l_mdgui_code_actual_hex_str {#1} {} {utf16/hex}
+    \XeTeXgenerateactualtext=0\relax
+    \special{pdf:code~/Span~<<~/ActualText~<\l_mdgui_code_actual_hex_str>~>>~BDC}
+  }
+\cs_new_protected:Npn \MDGUICodeActualEnd
+  { \special{pdf:code~EMC} \group_end: }
 \cs_if_exist:NF \FV@Break@AnyToken
   { \PackageError{mdgui}{MDGUI~code~break~scanner~unavailable}
       {The~fvextra~scanner~is~unavailable.} \csname @@end\endcsname }
@@ -471,6 +488,8 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_style_cluster_tl
 \tl_new:N \l_mdgui_code_style_joined_tl
 \tl_new:N \l_mdgui_code_style_empty_tl
+\bool_new:N \l_mdgui_code_style_actual_bool
+\bool_new:N \l_mdgui_code_style_mixed_bool
 % Retain a literal run before a standard style. The identity macro introduces
 % neither a font change nor a group; only a successful join uses its output.
 % Escaped runs retain their old opaque boundary until separately validated.
@@ -480,6 +499,7 @@ local clusterHeader = [=[\makeatletter
       {
         \tl_set_eq:NN \l_mdgui_code_literal_source_tl \l_mdgui_code_run_tl
         \bool_set_true:N \l_mdgui_code_literal_base_bool
+        \bool_set_true:N \l_mdgui_code_style_mixed_bool
         \tl_clear:N \l_mdgui_code_style_joined_tl
         \tl_clear:N \l_mdgui_code_style_empty_tl
         \tl_set:Nn \l_mdgui_code_style_command_tl {\use:n}
@@ -508,6 +528,7 @@ local clusterHeader = [=[\makeatletter
 \cs_new_protected:Npn \mdgui_code_style_begin:
   {
     \bool_set_false:N \l_mdgui_code_literal_base_bool
+    \bool_set_false:N \l_mdgui_code_style_mixed_bool
     \tl_clear:N \l_mdgui_code_style_joined_tl
     \tl_clear:N \l_mdgui_code_style_empty_tl
     \tl_set_eq:NN \l_mdgui_code_style_prefix_tl \l_mdgui_code_style_command_tl
@@ -554,6 +575,20 @@ local clusterHeader = [=[\makeatletter
       { \exp_not:V \l_mdgui_code_style_command_tl { \exp_not:n {#1} } }
     \mdgui_code_if_base:nTF {#1}
       {
+        % Multi-token nonencoded bases are flat literals, except the exact
+        % textbackslash{} special case. Single escapes/aliases stay opaque to
+        % this Unicode replacement; their mapper's dummy must never be copied.
+        \bool_set_false:N \l_mdgui_code_style_actual_bool
+        \bool_if:NF \l_mdgui_code_style_encoded_bool
+          {
+            \tl_if_single_token:nTF {#1}
+              {
+                \mdgui_code_if_literal:NTF #1
+                  { \bool_set_true:N \l_mdgui_code_style_actual_bool } { }
+              }
+              { \tl_if_eq:nnF {#1} {\textbackslash{}}
+                  { \bool_set_true:N \l_mdgui_code_style_actual_bool } }
+          }
         \peek_N_type:TF { \mdgui_code_style_next:N }
           { \mdgui_code_style_replay:n {} }
       }
@@ -597,6 +632,7 @@ local clusterHeader = [=[\makeatletter
             \tl_clear:N \l_mdgui_code_style_empty_tl
           }
         \tl_put_right:Nn \l_mdgui_code_style_joined_tl {#1}
+        \bool_set_true:N \l_mdgui_code_style_mixed_bool
         \tl_set_eq:NN \l_mdgui_code_style_base_tl \l_mdgui_code_style_cluster_tl
         \mdgui_code_style_continue:
       }
@@ -681,9 +717,22 @@ local clusterHeader = [=[\makeatletter
 \cs_new_protected:Npn \mdgui_code_style_emit_joined:
   {
     \bool_set_false:N \l_mdgui_code_literal_base_bool
-    \tl_set:Nx \l_mdgui_code_style_output_tl
-      { \exp_not:N \MDGUICodeStyledCluster
-          { \exp_not:V \l_mdgui_code_style_joined_tl } }
+    \bool_lazy_and:nnTF
+      { \l_mdgui_code_style_actual_bool } { \l_mdgui_code_style_mixed_bool }
+      {
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          { \exp_not:N \MDGUICodeStyledCluster
+              { \exp_not:N \MDGUICodeActualStart
+                  { \exp_not:V \l_mdgui_code_style_base_tl }
+                \exp_not:V \l_mdgui_code_style_joined_tl
+                \exp_not:N \MDGUICodeActualEnd } }
+      }
+      {
+        \tl_set:Nx \l_mdgui_code_style_output_tl
+          { \exp_not:N \MDGUICodeStyledCluster
+              { \exp_not:V \l_mdgui_code_style_joined_tl } }
+      }
+    \bool_set_false:N \l_mdgui_code_style_mixed_bool
     \exp_args:NV \mdgui_code_append_cluster:n \l_mdgui_code_style_output_tl
     \tl_clear:N \l_mdgui_code_style_joined_tl
   }
