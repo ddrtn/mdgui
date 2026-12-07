@@ -125,6 +125,8 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_run_tl
 \tl_new:N \l_mdgui_code_escape_tl
 \tl_new:N \l_mdgui_code_cluster_tl
+\tl_new:N \l_mdgui_code_literal_source_tl
+\bool_new:N \l_mdgui_code_literal_base_bool
 % Compare token identity, not meaning: even a command let to a character stays
 % opaque. Generate a letter from the first detokenized character only; neither
 % the original command nor an active token is expanded or used as a char code.
@@ -197,7 +199,11 @@ local clusterHeader = [=[\makeatletter
   {
     \mdgui_code_if_literal:NTF #1
       { \tl_put_right:Nn \l_mdgui_code_run_tl {#1} \mdgui_code_collect: }
-      { \mdgui_code_flush: #1 }
+      {
+        \mdgui_code_if_style:NTF #1
+          { \mdgui_code_literal_style:N #1 }
+          { \mdgui_code_flush: #1 }
+      }
   }
 % Pandoc terminates this control word with an empty group. Recognize only that
 % exact form; replay other groups unchanged through fvextra, without expansion.
@@ -465,10 +471,43 @@ local clusterHeader = [=[\makeatletter
 \tl_new:N \l_mdgui_code_style_cluster_tl
 \tl_new:N \l_mdgui_code_style_joined_tl
 \tl_new:N \l_mdgui_code_style_empty_tl
+% Retain a literal run before a standard style. The identity macro introduces
+% neither a font change nor a group; only a successful join uses its output.
+% Escaped runs retain their old opaque boundary until separately validated.
+\cs_new_protected:Npn \mdgui_code_literal_style:N #1
+  {
+    \tl_if_empty:NTF \l_mdgui_code_escape_tl
+      {
+        \tl_set_eq:NN \l_mdgui_code_literal_source_tl \l_mdgui_code_run_tl
+        \bool_set_true:N \l_mdgui_code_literal_base_bool
+        \tl_clear:N \l_mdgui_code_style_joined_tl
+        \tl_clear:N \l_mdgui_code_style_empty_tl
+        \tl_set:Nn \l_mdgui_code_style_command_tl {\use:n}
+        \exp_args:NV \mdgui_code_style_base:n \l_mdgui_code_literal_source_tl #1
+      }
+      { \mdgui_code_flush: #1 }
+  }
+% A failed join must use the original literal mapper, not replay the identity
+% wrapper as an opaque style argument (which would prevent prefix wrapping).
+\cs_new_protected:Npn \mdgui_code_literal_replay:n #1
+  {
+    \bool_set_false:N \l_mdgui_code_literal_base_bool
+    \tl_set:Nx \l_mdgui_code_style_output_tl
+      { \exp_not:V \l_mdgui_code_style_empty_tl \exp_not:n {#1} }
+    \tl_clear:N \l_mdgui_code_style_empty_tl
+    \exp_args:NV \mdgui_code_literal_replay_aux:n \l_mdgui_code_style_output_tl
+  }
+\cs_new_protected:Npn \mdgui_code_literal_replay_aux:n #1
+  {
+    \exp_args:NV \text_map_inline:nn \l_mdgui_code_literal_source_tl
+      { \mdgui_code_cluster:n {##1} }
+    \FV@Break@Scan #1
+  }
 \cs_new_protected:Npn \mdgui_code_style_pair:
   { \mdgui_code_style_begin: }
 \cs_new_protected:Npn \mdgui_code_style_begin:
   {
+    \bool_set_false:N \l_mdgui_code_literal_base_bool
     \tl_clear:N \l_mdgui_code_style_joined_tl
     \tl_clear:N \l_mdgui_code_style_empty_tl
     \tl_set_eq:NN \l_mdgui_code_style_prefix_tl \l_mdgui_code_style_command_tl
@@ -482,20 +521,24 @@ local clusterHeader = [=[\makeatletter
   {
     \tl_if_empty:NTF \l_mdgui_code_style_joined_tl
       {
-        \tl_if_empty:NTF \l_mdgui_code_style_empty_tl
+        \bool_if:NTF \l_mdgui_code_literal_base_bool
+          { \mdgui_code_literal_replay:n {#1} }
           {
-            \tl_set:Nx \l_mdgui_code_style_output_tl
-              { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
-            \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
-          }
-          {
-            % Preserve each empty style, then let fvextra reclassify the next
-            % token: it may be a new base with a later independent continuation.
-            \tl_set:Nx \l_mdgui_code_style_output_tl
-              { \exp_not:V \l_mdgui_code_style_prefix_tl
-                  \exp_not:V \l_mdgui_code_style_empty_tl }
-            \tl_clear:N \l_mdgui_code_style_empty_tl
-            \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl #1
+            \tl_if_empty:NTF \l_mdgui_code_style_empty_tl
+              {
+                \tl_set:Nx \l_mdgui_code_style_output_tl
+                  { \exp_not:V \l_mdgui_code_style_prefix_tl \exp_not:n {#1} }
+                \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl
+              }
+              {
+                % Preserve each empty style, then let fvextra reclassify the next
+                % token: it may be a new base with a later independent continuation.
+                \tl_set:Nx \l_mdgui_code_style_output_tl
+                  { \exp_not:V \l_mdgui_code_style_prefix_tl
+                      \exp_not:V \l_mdgui_code_style_empty_tl }
+                \tl_clear:N \l_mdgui_code_style_empty_tl
+                \exp_args:NV \mdgui_code_style_original:n \l_mdgui_code_style_output_tl #1
+              }
           }
       }
       {
@@ -637,6 +680,7 @@ local clusterHeader = [=[\makeatletter
   }
 \cs_new_protected:Npn \mdgui_code_style_emit_joined:
   {
+    \bool_set_false:N \l_mdgui_code_literal_base_bool
     \tl_set:Nx \l_mdgui_code_style_output_tl
       { \exp_not:N \MDGUICodeStyledCluster
           { \exp_not:V \l_mdgui_code_style_joined_tl } }

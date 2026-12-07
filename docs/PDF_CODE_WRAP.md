@@ -812,8 +812,8 @@ Unicode clusters and the existing exact escapes.
 
 A nonextending character is replayed through fvextra. Groups, active tokens,
 unknown commands and line boundaries remain opaque, without source expansion.
-This does not implement a general unwrapped base followed by a styled mark,
-contextual RI parity, arbitrary TeX parsing, or complex-script shaping.
+The bounded unwrapped-base path is extended separately in b15 below. This does
+not implement contextual RI parity, arbitrary TeX parsing, or complex shaping.
 Markdown, AST and atomic export publication are unchanged.
 
 The added `mdgui_code_style_chain_tests` fixtures cover seven literal/style
@@ -843,6 +843,81 @@ were extracted into a private directory, including private TeX indexes;
 system configuration was unchanged. Artifacts:
 `../mdgui-build/rev07-graphemes-20261207/server/`. The full repository suite,
 FOR_TESTS, readers, Windows and release packages were not run.
+
+### Literal bases before a style (FT-PDF-CODE-04b15 / REV-07)
+
+A validated literal run may retain its complete last grapheme when the next
+standard style starts with a continuation. The existing base validator and
+style-chain collector are reused, including exact empty bridges and later
+literal/style continuations. An identity macro preserves the original default
+font and color without introducing a group. The prefix remains wrappable in
+its original form; only the last cluster enters the shared width-checked box.
+
+If no join is found, the original literal mapper emits the saved run and
+replays pending empty styles and unread tokens without expansion. It never
+replays the identity wrapper as an opaque argument: that would prevent prefix
+wrapping. Completed joins reset the literal-base state before normal style
+reentry. Escaped initial runs keep their previous boundary. Groups, spaces,
+active/unknown commands, and bases containing contextual RI remain opaque.
+Markdown, AST, glyphs and atomic publication are unchanged.
+
+Tests add seven literal-base patterns at five offsets, a disabled-entry
+negative control, both directions of colors/fonts and opaque-command canaries,
+width failure and its overflow control. A nonjoining long-prefix fixture
+compares the complete PDF bbox with the entry disabled, excluding only
+CreationDate. Existing code-point, boundary and extraction oracles are unchanged.
+These are trusted TeX contract fixtures, not a claim that ordinary lexers emit
+those boundaries or that application Markdown accepts raw TeX.
+
+One distinct profile is **not accepted** for copying/positioning:
+`x\CommentTok{̒}̣\StringTok{̒}` with DejaVu Sans Mono. A guard verifies that
+the last style is inside every shared cluster box, but Poppler's raw extraction
+inserts false newlines at overlapping words on the same physical baseline.
+The ordinary mixed-chain regression uses U+0312 for all three marks; this
+U+0312/U+0323/U+0312 profile is retained as a separate REV-08 diagnostic,
+without relaxing that regression's grapheme-boundary oracle. The exact font,
+driver and extractor responsibilities remain to be established.
+
+The trusted diagnostic filter checks the base, both styles and the literal in
+each common box and counts 100 emitted clusters. It reproduces the profile
+after the normal header
+filter; it is never used by application exports. From the repository directory:
+
+```sh
+printf '~~~python\n# é\n~~~\n' | pandoc --from=gfm --standalone \
+  --pdf-engine=xelatex --pdf-engine-opt=-halt-on-error \
+  --variable='mainfont:DejaVu Serif' --variable='monofont:DejaVu Sans Mono' \
+  --variable='geometry:paperwidth=70mm,paperheight=140mm,margin=25mm' \
+  --lua-filter=assets/export/latex_code.lua \
+  --lua-filter=tests/fixtures/pdf_code_literal_mixed_probe.lua \
+  --output=../mdgui-build/literal-positioning.pdf
+```
+
+Verification on 2026-12-07, office / Qt 6.8.2, Pandoc 3.1.11.1 and XeTeX
+0.999996: before b15, the minimal literal-base positive fixture retained text
+but had five interior breaks at the first offset. The final chain CTest passed
+52 checks in 152.853 s (CTest: 152.86 s); selected escaped-prefix, style-cluster
+and AST/export sets passed 7, 9 and 14 checks. These 82 final checks had no
+failures/skips. Both exact-width and +/-1 sp checks, destination preservation
+and temporary cleanup passed. The complete unaffected smoke bbox and the
+nonjoining literal-prefix control matched their references after removing
+only CreationDate. The minimal literal-base before/after PDF was inspected.
+
+The exploratory mixed-dot fixture failed its raw-line extraction oracle:
+20 apparent interior breaks at the first offset. It is not counted as accepted
+copying. The diagnostic records 100 raw lines starting with marks and 100
+overlapping words on the same baseline across all five offsets. Its complete
+bbox matches an equivalent `\NormalTok{x}` base with the previous b14 filter
+(`f5d1963`), excluding only CreationDate; the issue is also present on that
+previous styled-base path. It remains REV-08, without attributing it solely
+to the font or changing the production grapheme oracle.
+
+Only required Linux targets and tests ran, sequentially on office; existing
+privately extracted tools were reused. System configuration, FOR_TESTS,
+Windows and release packages were unchanged. The full repository suite and
+interactive reader copying were not run. Artifacts:
+`../mdgui-build/rev07-literal-base-20261207/server/`, including the trusted
+probe PDFs, source/reference filters and `mixed-probe.json`.
 
 ### Font-positioning diagnosis
 
