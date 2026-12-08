@@ -1405,7 +1405,15 @@ void ExportTests::realEbookFragments()
                 QVERIFY(xml.contains("object-fit: contain"));
                 QVERIFY(xml.contains("max-height: max(4em, calc(100vh - 12em))"));
                 QVERIFY(xml.contains(".mdgui-diagram p"));
-                QVERIFY(!xml.contains("!important"));
+                // PNG table rules share this header and override reader width.
+                // The diagram rules must still allow reader/user overrides.
+                const QRegularExpression diagramRules(
+                    QStringLiteral("\\.mdgui-diagram(?:-caption)?\\b[^{}]*\\{([^{}]*)\\}"));
+                auto rules = diagramRules.globalMatch(QString::fromUtf8(xml));
+                QVERIFY(rules.hasNext());
+                while (rules.hasNext()) {
+                    QVERIFY(!rules.next().captured(1).contains(QStringLiteral("!important")));
+                }
                 content += xml.mid(xml.indexOf("<body"), xml.indexOf("</body>") - xml.indexOf("<body") + 7);
             }
         }

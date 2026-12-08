@@ -302,8 +302,15 @@ void ThemeTests::liveChrome()
         QVERIFY(action);
         menu->popup(window.mapToGlobal(QPoint(200, 120)));
         QTest::qWait(20);
-        QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
-                         menu->actionGeometry(action).center());
+        if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+            // Some offscreen versions do not deliver popup pointer events.
+            // Exercise QMenu activation without requiring a native mouse grab.
+            menu->setActiveAction(action);
+            QTest::keyClick(menu, Qt::Key_Return);
+        } else {
+            QTest::mouseClick(menu, Qt::LeftButton, Qt::NoModifier,
+                             menu->actionGeometry(action).center());
+        }
         QCoreApplication::processEvents();
         QVERIFY(action->isChecked());
         const auto palette = QApplication::palette();
