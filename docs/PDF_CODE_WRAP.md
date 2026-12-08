@@ -999,6 +999,15 @@ also records specific DejaVu Sans Mono mark-class/anchor defects. It does not
 establish the exact cause for every mark in the installed fonts. Correct
 positioning remains open; preserving a grapheme boundary does not prove it.
 
+The 2026-12-08 continuation, FT-PDF-CODE-04b17, adds a reproducible standalone
+font matrix and explicit selection guidance in the existing PDF code-font picker.
+See [code-font diagnostics](CODE_FONT_SHAPING.md). It measured 32 Latin/Cyrillic
+profiles, including color/font boundaries, and inspected real Pandoc output.
+Liberation Mono retained the base advance in the tested cases; DejaVu Sans Mono
+had extra advance in several shapes/mark combinations even without this filter.
+This is an explicit family choice, not a font/Unicode substitution or coordinate
+patch. Matching advance alone does not establish correct mixed-style anchors.
+
 ### Regression checks
 
 `mdgui_code_wrap_tests` compares complete ASTs and existing metadata, format

@@ -1,0 +1,37 @@
+% Independent font diagnostic: no Pandoc, application filter or source document.
+\documentclass{article}
+\usepackage{fontspec,xcolor}
+\pagestyle{empty}
+\XeTeXgenerateactualtext=1\relax
+\tracinglostchars=2\relax
+\newfontfamily\ProbeFace{MDGUI_FONT_FAMILY}
+\newwrite\ProbeOut
+\immediate\openout\ProbeOut=\jobname.metrics
+\newcount\ProbeId
+\newsavebox\ProbeBase
+\newsavebox\ProbeWhole
+\newsavebox\ProbeColor
+\newsavebox\ProbeMixedBase
+\newsavebox\ProbeMixed
+\newcommand{\Probe}[2]{%
+  \typeout{MDGUI-BEGIN:\number\ProbeId}%
+  \sbox\ProbeBase{#1}%
+  \sbox\ProbeWhole{#1#2}%
+  \sbox\ProbeColor{#1\textcolor{blue}{#2}}%
+  \sbox\ProbeMixedBase{\upshape#1}%
+  \sbox\ProbeMixed{{\upshape#1}\textcolor{blue}{\itshape#2}}%
+  \immediate\write\ProbeOut{\number\ProbeId|\number\wd\ProbeBase|\number\wd\ProbeWhole|\number\wd\ProbeColor|\number\wd\ProbeMixedBase|\number\wd\ProbeMixed|\fontname\font}%
+  \noindent{\normalfont Case \number\ProbeId:
+    whole / color boundary / upright base with italic marks}\par
+  \noindent\usebox\ProbeWhole\quad\usebox\ProbeColor\quad\usebox\ProbeMixed\par
+  \typeout{MDGUI-END:\number\ProbeId}%
+  \global\advance\ProbeId by1\relax}
+\newcommand{\ProbeScript}{%
+  \Probe{x}{̣́}\Probe{x}{̣̒}\Probe{я}{̣́}\Probe{я}{̣̒}}
+\begin{document}
+{\ProbeFace\fontsize{10}{14}\selectfont\upshape\mdseries\ProbeScript}
+{\ProbeFace\fontsize{10}{14}\selectfont\upshape\bfseries\ProbeScript}
+{\ProbeFace\fontsize{10}{14}\selectfont\itshape\mdseries\ProbeScript}
+{\ProbeFace\fontsize{10}{14}\selectfont\itshape\bfseries\ProbeScript}
+\immediate\closeout\ProbeOut
+\end{document}

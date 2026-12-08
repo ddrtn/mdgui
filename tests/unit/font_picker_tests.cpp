@@ -208,7 +208,7 @@ void FontPickerTests::exportDialog()
         auto* code = dialog->findChild<FontFamilyPicker*>("exportPdfMonoFontPicker");
         QVERIFY(pdf && code);
         QVERIFY(choose(pdf, general, true, false, artifact("font-family-dialog.png")));
-        QVERIFY(choose(code, mono, true, true));
+        QVERIFY(choose(code, mono, true, true, artifact("font-code-dialog.png")));
         QCOMPARE(size->currentData().toInt(), 12);
         if (!artifactDir.isEmpty()) { QVERIFY(dialog->grab().save(artifact("font-pdf-options.png"))); }
         for (const int format : {1, 2, 3}) {

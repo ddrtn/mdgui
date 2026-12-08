@@ -1492,6 +1492,9 @@ void MainWindow::chooseExport()
     auto* monoFontInput = new FontFamilyPicker(QStringLiteral("exportPdfMonoFont"), &dialog, true);
     monoFontInput->setText(m_settings.value(QStringLiteral("export/pdfMonoFont"),
                                           QStringLiteral("DejaVu Sans Mono")).toString());
+    monoFontInput->setSelectionNote(tr(
+        "При искажении диакритики в коде попробуйте Liberation Mono, если он установлен. "
+        "Результат зависит от начертания; проверьте готовый PDF."));
     auto* sizeInput = new QComboBox(&dialog);
     sizeInput->setObjectName(QStringLiteral("exportPdfSize"));
     sizeInput->addItem(tr("По умолчанию"), 0);
