@@ -25,6 +25,7 @@
 #include <QPushButton>
 #include <QProcess>
 #include <QRectF>
+#include <QRegularExpression>
 #include <cmath>
 #include <QScopeGuard>
 #include <QSettings>
@@ -459,8 +460,32 @@ void MathmlExportTests::realBlockReader_data()
 void MathmlExportTests::realBlockReader()
 {
     QFETCH(bool, styled);
+    const bool requireInlineSize = qEnvironmentVariable("MDGUI_MATHML_REQUIRE_INLINE_SIZE") == "1";
+    QList<QSize> layouts = {{360, 640}, {360, 320}, {360, 480}, {360, 800}, {640, 960}};
+    const auto selectedLayout = qEnvironmentVariable("MDGUI_MATHML_READER_LAYOUT");
+    if (!selectedLayout.isEmpty()) {
+        const auto match = QRegularExpression("\\A([0-9]{3,5})x([0-9]{3,5})\\z").match(selectedLayout);
+        QVERIFY2(match.hasMatch(), "MDGUI_MATHML_READER_LAYOUT must be WIDTHxHEIGHT (100..10000)");
+        const QSize size(match.captured(1).toInt(), match.captured(2).toInt());
+        QVERIFY(size.width() >= 100 && size.width() <= 10000 && size.height() >= 100 && size.height() <= 10000);
+        layouts = {size};
+    }
     for (const auto* tool : {"pandoc", "mutool", "pdfimages", "pdftotext"}) {
-        if (QStandardPaths::findExecutable(tool).isEmpty()) { QSKIP("Requires Pandoc, MuPDF and Poppler"); }
+        if (QStandardPaths::findExecutable(tool).isEmpty()) {
+            if (requireInlineSize) { QFAIL("Strict reader acceptance requires Pandoc, MuPDF and Poppler"); }
+            QSKIP("Requires Pandoc, MuPDF and Poppler");
+        }
+    }
+    QMap<QString, QString> versions;
+    for (const auto* tool : {"mutool", "pandoc"}) {
+        QProcess version;
+        version.setProcessChannelMode(QProcess::MergedChannels);
+        version.start(tool, {QString::fromLatin1(tool) == "pandoc" ? "--version" : "-v"});
+        QVERIFY(version.waitForFinished(30000));
+        QCOMPARE(version.exitStatus(), QProcess::NormalExit);
+        QCOMPARE(version.exitCode(), 0);
+        versions[tool] = QString::fromUtf8(version.readAll()).trimmed();
+        QVERIFY(!versions[tool].isEmpty());
     }
     QTemporaryDir dir;
     const auto fixtures = qEnvironmentVariable("MDGUI_MATH_FIXTURE_DIR", QStringLiteral(MDGUI_FIXTURE_DIR));
@@ -522,7 +547,7 @@ void MathmlExportTests::realBlockReader()
         if (!process.waitForFinished(30000)) { process.kill(); process.waitForFinished(); return false; }
         return process.exitStatus() == QProcess::NormalExit && process.exitCode() == 0;
     };
-    const QList<QSize> layouts = {{360, 640}, {360, 320}, {360, 480}, {360, 800}, {640, 960}};
+    QStringList inlineFailures;
     for (int layout = 0; layout < layouts.size(); ++layout) {
         const auto size = layouts[layout];
         const auto base = dir.filePath(QString("layout-%1").arg(layout));
@@ -534,6 +559,7 @@ void MathmlExportTests::realBlockReader()
         QVERIFY(run("pdftotext", {"-bbox", pdf, base + "-bbox.html"}));
         struct Box { int page; QRectF rect; };
         QMap<QString, Box> images;
+        QJsonArray geometry;
         QXmlStreamReader trace(read(base + ".xml")); int page = 0;
         while (!trace.atEnd()) {
             trace.readNext();
@@ -553,15 +579,21 @@ void MathmlExportTests::realBlockReader()
             const auto diagnostic = QString("%1, %2x%3: %4x%5 instead of %6x%7").arg(id)
                 .arg(size.width()).arg(size.height()).arg(rect.width()).arg(rect.height()).arg(item.width).arg(item.height);
             const bool originalSize = qAbs(rect.width() - item.width) <= 1 && qAbs(rect.height() - item.height) <= 1;
+            geometry.append(QJsonObject{{"id", id}, {"display", item.display}, {"page", page},
+                {"pixels", QJsonArray{pixels.width(), pixels.height()}},
+                {"expectedSize", QJsonArray{item.width, item.height}},
+                {"rect", QJsonArray{rect.x(), rect.y(), rect.width(), rect.height()}},
+                {"originalSize", originalSize}});
             if (item.display) {
                 QVERIFY2(originalSize, qPrintable(diagnostic));
-                QVERIFY(rect.left() >= -1 && rect.top() >= -1
-                    && rect.right() <= size.width() + 1 && rect.bottom() <= size.height() + 1);
             } else if (!originalSize) {
-                // Inline image scaling in MuPDF remains a separate acceptance task.
-                // These rows guard block sizes and unchanged inline prose flow.
+                // Collect every layout before strict acceptance fails so that the
+                // complete evidence, including later pages, can be retained.
+                inlineFailures.append(diagnostic);
                 qWarning("Unresolved MuPDF inline image: %s", qPrintable(diagnostic));
             }
+            QVERIFY(rect.left() >= -1 && rect.top() >= -1
+                && rect.right() <= size.width() + 1 && rect.bottom() <= size.height() + 1);
             images[id] = {page, rect};
         }
         QVERIFY(!trace.hasError()); QCOMPARE(images.size(), 8);
@@ -584,6 +616,16 @@ void MathmlExportTests::realBlockReader()
             words[text] = {page, rect}; allWords.append({page, rect});
         }
         QVERIFY(!bbox.hasError());
+        QJsonObject markers;
+        for (const auto* number : {"01", "02", "06", "08"}) {
+            for (const auto* side : {"Before", "After"}) {
+                const auto name = QString::fromLatin1(side) + number;
+                QVERIFY(words.contains(name));
+                const auto& word = words[name];
+                markers[name] = QJsonObject{{"page", word.page},
+                    {"rect", QJsonArray{word.rect.x(), word.rect.y(), word.rect.width(), word.rect.height()}}};
+            }
+        }
         for (const auto* number : {"01", "06", "08"}) {
             const auto before = QString("Before") + number, after = QString("After") + number;
             QVERIFY(words.contains(before) && words.contains(after));
@@ -591,7 +633,6 @@ void MathmlExportTests::realBlockReader()
             QVERIFY(qAbs(words[before].rect.top() - words[after].rect.top()) < .5);
         }
         for (auto it = images.cbegin(); it != images.cend(); ++it) {
-            if (!expected[it.key()].display) { continue; }
             for (const auto& word : allWords) {
                 const auto overlap = it->rect.intersected(word.rect);
                 QVERIFY2(word.page != it->page || overlap.width() <= 1 || overlap.height() <= 1, qPrintable(it.key()));
@@ -603,9 +644,17 @@ void MathmlExportTests::realBlockReader()
             const auto prefix = QDir(artifacts).filePath(QString("%1-%2x%3").arg(QTest::currentDataTag()).arg(size.width()).arg(size.height()));
             QVERIFY(write(prefix + ".pdf", read(pdf))); QVERIFY(write(prefix + "-trace.xml", read(base + ".xml")));
             QVERIFY(write(prefix + "-bbox.html", read(base + "-bbox.html"))); QVERIFY(write(prefix + ".epub", read(epubPath)));
+            const QJsonObject report{{"profile", QString::fromLatin1(QTest::currentDataTag())},
+                {"reader", versions["mutool"]}, {"pandoc", versions["pandoc"]},
+                {"sourceSha256", QString::fromLatin1(QCryptographicHash::hash(source, QCryptographicHash::Sha256).toHex())},
+                {"viewport", QJsonArray{size.width(), size.height()}},
+                {"formulas", geometry}, {"textMarkers", markers}, {"pngPixelsPreserved", true},
+                {"inlineSizeRequired", requireInlineSize}};
+            QVERIFY(write(prefix + "-geometry.json", QJsonDocument(report).toJson()));
         }
     }
     QCOMPARE(read(sourcePath), source);
+    QVERIFY2(!requireInlineSize || inlineFailures.isEmpty(), qPrintable(inlineFailures.join('\n')));
 }
 
 void MathmlExportTests::realDialog()

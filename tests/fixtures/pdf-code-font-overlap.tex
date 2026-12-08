@@ -1,0 +1,14 @@
+% REV-08: whole grapheme on the left, styles on the right, unchanged Unicode.
+\documentclass{article}
+\usepackage{fontspec,xcolor}
+\setmonofont[Scale=1]{Liberation Mono}
+\pagestyle{empty}
+\XeTeXgenerateactualtext=1\relax
+\tracinglostchars=2\relax
+\begin{document}
+Whole first, then split fonts/colors:\par
+{\ttfamily x̣̒̒\quad x\textcolor{blue}{\itshape ̒}̣\textcolor{red}{̒}}\par
+{\ttfamily x̣́́\quad x\textcolor{blue}{\itshape ́}̣\textcolor{red}{́}}\par
+{\ttfamily ẍ̣́\quad x\textcolor{blue}{\itshape ̈}́\textcolor{red}{̣}}\par
+{\ttfamily я̣̒̒\quad я\textcolor{blue}{\itshape ̒}̣\textcolor{red}{̒}}\par
+\end{document}
