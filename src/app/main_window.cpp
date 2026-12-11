@@ -1,4 +1,5 @@
 #include "main_window.h"
+#include "mdgui_build_id.h"
 #include "action_icons.h"
 #include "export_page_widget.h"
 #include "export_profile_widget.h"
@@ -723,11 +724,12 @@ void MainWindow::showAbout()
            "<p>Markdown-редактор на Qt Widgets без веб-движка.</p>"
            "<p>Редактирование и превью, рабочие каталоги с ручным порядком документов, "
            "экспорт в PDF, ODT, HTML, EPUB и FB2 через внешние инструменты.</p>"
-           "<p>Версия Qt: %2</p>"
+           "<p>Версия Qt: %2</p><p>Сборка: <code>%3</code></p>"
            "<p><a href=\"https://gitflic.ru/project/egbobryshev/mdgui\">"
            "Репозиторий проекта</a></p>")
             .arg(QCoreApplication::applicationVersion().toHtmlEscaped(),
-                 QString::fromLatin1(qVersion()).toHtmlEscaped()), QMessageBox::Ok, this);
+                 QString::fromLatin1(qVersion()).toHtmlEscaped(),
+                 QStringLiteral(MDGUI_BUILD_ID).toHtmlEscaped()), QMessageBox::Ok, this);
     dialog->setObjectName(QStringLiteral("aboutDialog"));
     dialog->setTextFormat(Qt::RichText);
     dialog->setAttribute(Qt::WA_DeleteOnClose);

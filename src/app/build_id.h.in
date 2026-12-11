@@ -1,0 +1,4 @@
+#pragma once
+
+// Generated at build time together with the installed BUILD-ID.txt.
+#define MDGUI_BUILD_ID "@MDGUI_BUILD_ID@"

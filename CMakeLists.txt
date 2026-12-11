@@ -8,6 +8,14 @@ project(mdgui VERSION ${mdgui_version} LANGUAGES CXX)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS VERSION)
 configure_file(src/app/version.h.in generated/mdgui_version.h @ONLY)
 configure_file(VERSION release-version.txt COPYONLY)
+set(MDGUI_SOURCE_ID "" CACHE STRING "Optional source identity for externally prepared source archives")
+set(mdgui_identity_command "${CMAKE_COMMAND}" "-DSOURCE_DIR=${CMAKE_CURRENT_SOURCE_DIR}"
+    "-DOUTPUT_DIR=${CMAKE_CURRENT_BINARY_DIR}" "-DSOURCE_ID=${MDGUI_SOURCE_ID}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/BuildIdentity.cmake")
+execute_process(COMMAND ${mdgui_identity_command} COMMAND_ERROR_IS_FATAL ANY)
+add_custom_target(mdgui_build_identity COMMAND ${mdgui_identity_command}
+    BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/generated/mdgui_build_id.h"
+        "${CMAKE_CURRENT_BINARY_DIR}/BUILD-ID.txt" VERBATIM)
 
 if(CMAKE_SOURCE_DIR STREQUAL CMAKE_BINARY_DIR)
     message(FATAL_ERROR "Use an external build directory: cmake -S . -B ../mdgui-build")
@@ -198,6 +206,8 @@ add_library(mdgui_core STATIC
     src/workspace/link_rewrite.h
 )
 target_include_directories(mdgui_core PUBLIC src)
+target_include_directories(mdgui_core PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
+add_dependencies(mdgui_core mdgui_build_identity)
 target_link_libraries(mdgui_core PUBLIC Qt6::Core Qt6::Gui Qt6::Widgets Qt6::Svg Qt6::Xml Qt6::PrintSupport
     ${mdgui_zip_target} PRIVATE mdgui_math_engine)
 set(mdgui_mermaid_name mmdr)
@@ -238,6 +248,7 @@ file(READ "${CMAKE_CURRENT_SOURCE_DIR}/README.md" mdgui_installed_readme)
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md"
     CONTENT "${mdgui_installed_readme}")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/installed-docs/README.md" DEVELOPMENT_PLAN.md VERSION CHANGELOG.md
+    "${CMAKE_CURRENT_BINARY_DIR}/BUILD-ID.txt"
     DESTINATION ${CMAKE_INSTALL_DOCDIR})
 install(FILES docs/PREVIEW_PIPELINE.md docs/RELEASE_CHECKLIST.md docs/ODT_STYLES.md docs/EBOOK_DIAGRAMS.md
     docs/WINDOWS_BUILD.md docs/APPIMAGE_BUILD.md docs/MATH.md docs/MICROTEX.md docs/RELEASING.md
@@ -296,6 +307,12 @@ set(CPACK_DEBIAN_PACKAGE_SUGGESTS "pandoc, texlive-xetex, fonts-dejavu-core")
 include(CPack)
 
 if(BUILD_TESTING)
+    find_package(Python3 QUIET COMPONENTS Interpreter)
+    if(Python3_Interpreter_FOUND)
+        add_test(NAME mdgui_build_identity_tests COMMAND "${Python3_EXECUTABLE}" -B
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration/build_identity_tests.py")
+        set_tests_properties(mdgui_build_identity_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+    endif()
     find_package(Qt6 REQUIRED COMPONENTS Test)
     add_executable(mdgui_reader_exports tests/integration/reader_exports.cpp)
     target_link_libraries(mdgui_reader_exports PRIVATE mdgui_core)
@@ -474,6 +491,7 @@ if(BUILD_TESTING)
     target_link_libraries(mdgui_launch_tests PRIVATE Qt6::Core Qt6::Test)
     target_compile_definitions(mdgui_launch_tests PRIVATE
         MDGUI_BINARY="$<TARGET_FILE:mdgui>"
+        MDGUI_BUILD_ID_FILE="${CMAKE_CURRENT_BINARY_DIR}/BUILD-ID.txt"
         MDGUI_ASSET_DIR="${CMAKE_CURRENT_SOURCE_DIR}/assets")
     add_dependencies(mdgui_launch_tests mdgui)
     add_test(NAME mdgui_launch_tests COMMAND mdgui_launch_tests)

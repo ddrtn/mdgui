@@ -3,6 +3,7 @@
 #include "document/document_statistics.h"
 #include "editor/markdown_editor.h"
 #include "mdgui_version.h"
+#include "mdgui_build_id.h"
 
 #include <QAction>
 #include <QApplication>
@@ -161,6 +162,7 @@ void DocumentInfoTests::about()
     QCOMPARE(dialog->textFormat(), Qt::RichText);
     QVERIFY(dialog->text().contains(QStringLiteral("Версия приложения:")));
     QVERIFY(dialog->text().contains(version.toHtmlEscaped()));
+    QVERIFY(dialog->text().contains(QStringLiteral(MDGUI_BUILD_ID)));
     QVERIFY(!dialog->text().contains(version));
     QVERIFY(dialog->text().contains(QString::fromLatin1(qVersion())));
     QVERIFY(dialog->text().contains("https://gitflic.ru/project/egbobryshev/mdgui"));

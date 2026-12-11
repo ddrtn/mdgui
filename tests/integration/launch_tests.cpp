@@ -1,4 +1,5 @@
 #include "mdgui_version.h"
+#include "mdgui_build_id.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -52,6 +53,16 @@ void LaunchTests::helpAndVersion()
     QVERIFY(process.waitForFinished(10000));
     QCOMPARE(process.exitCode(), 0);
     QCOMPARE(process.readAllStandardOutput().trimmed(), QByteArray("mdgui " MDGUI_VERSION));
+    auto headless = isolatedEnvironment(directory.path());
+    headless.insert(QStringLiteral("QT_QPA_PLATFORM"), QStringLiteral("mdgui-invalid-platform"));
+    process.setProcessEnvironment(headless);
+    process.start(binary(), {QStringLiteral("--build-id")});
+    QVERIFY(process.waitForFinished(10000));
+    QCOMPARE(process.exitCode(), 0);
+    QCOMPARE(process.readAllStandardOutput().trimmed(), QByteArray(MDGUI_BUILD_ID));
+    QFile metadata(QStringLiteral(MDGUI_BUILD_ID_FILE));
+    QVERIFY(metadata.open(QIODevice::ReadOnly));
+    QCOMPARE(metadata.readAll().trimmed(), QByteArray(MDGUI_BUILD_ID));
 }
 
 void LaunchTests::tooManyPathsRejected()

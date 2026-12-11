@@ -1,0 +1,53 @@
+# Invoked both during configuration and before compilation. No timestamps or paths
+# enter the identity, so identical source archives produce identical metadata.
+if(NOT SOURCE_DIR OR NOT OUTPUT_DIR)
+    message(FATAL_ERROR "Build identity requires SOURCE_DIR and OUTPUT_DIR")
+endif()
+if(NOT "${SOURCE_ID}" STREQUAL "")
+    string(LENGTH "${SOURCE_ID}" length)
+    if(length GREATER 128 OR NOT SOURCE_ID MATCHES "^[A-Za-z0-9][A-Za-z0-9._+-]*$")
+        message(FATAL_ERROR "MDGUI_SOURCE_ID must be 1..128 ASCII identifier characters")
+    endif()
+    set(MDGUI_BUILD_ID "${SOURCE_ID}")
+else()
+    find_package(Git QUIET)
+    set(revision "")
+    if(GIT_FOUND)
+        execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --show-toplevel
+            WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE git_root
+            OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+        file(REAL_PATH "${SOURCE_DIR}" source_root)
+        if(git_root STREQUAL source_root)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --verify HEAD
+                WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE revision
+                OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+            execute_process(COMMAND "${GIT_EXECUTABLE}" status --porcelain --untracked-files=normal
+                WORKING_DIRECTORY "${SOURCE_DIR}" OUTPUT_VARIABLE changes ERROR_QUIET)
+        endif()
+    endif()
+    if(revision MATCHES "^[0-9a-f]+$" AND NOT changes)
+        set(MDGUI_BUILD_ID "git-${revision}")
+    else()
+        file(GLOB_RECURSE inputs LIST_DIRECTORIES false RELATIVE "${SOURCE_DIR}"
+            "${SOURCE_DIR}/src/*" "${SOURCE_DIR}/assets/*"
+            "${SOURCE_DIR}/third_party/*" "${SOURCE_DIR}/cmake/*")
+        list(APPEND inputs CMakeLists.txt VERSION)
+        list(FILTER inputs EXCLUDE REGEX "(^|/)\\.git(/|$)")
+        list(SORT inputs)
+        set(manifest "")
+        foreach(input IN LISTS inputs)
+            file(SHA256 "${SOURCE_DIR}/${input}" digest)
+            string(APPEND manifest "${digest} ${input}\n")
+        endforeach()
+        string(SHA256 digest "${manifest}")
+        string(SUBSTRING "${digest}" 0 16 digest)
+        if(revision MATCHES "^[0-9a-f]+$")
+            set(MDGUI_BUILD_ID "git-${revision}-dirty-${digest}")
+        else()
+            set(MDGUI_BUILD_ID "archive-${digest}")
+        endif()
+    endif()
+endif()
+file(MAKE_DIRECTORY "${OUTPUT_DIR}/generated")
+configure_file("${SOURCE_DIR}/src/app/build_id.h.in" "${OUTPUT_DIR}/generated/mdgui_build_id.h" @ONLY)
+configure_file("${SOURCE_DIR}/cmake/build-id.txt.in" "${OUTPUT_DIR}/BUILD-ID.txt" @ONLY)
