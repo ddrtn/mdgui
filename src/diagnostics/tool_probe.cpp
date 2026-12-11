@@ -7,12 +7,13 @@ ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
 {
     m_timer.setSingleShot(true);
     m_timer.setInterval(timeoutMs);
-    m_process.setProcessChannelMode(QProcess::MergedChannels);
+    m_process.setProcessChannelMode(QProcess::SeparateChannels);
     connect(&m_timer, &QTimer::timeout, this, [this] {
         m_stopReason = tr("Превышено время ожидания");
         m_process.kill();
     });
     connect(&m_process, &QProcess::readyReadStandardOutput, this, &ToolProbe::collectOutput);
+    connect(&m_process, &QProcess::readyReadStandardError, this, &ToolProbe::collectOutput);
     connect(&m_process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
         if (error == QProcess::FailedToStart) { finish(false, tr("Не удалось запустить: %1").arg(m_process.errorString())); }
     });
@@ -20,21 +21,27 @@ ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
         if (!m_active) { return; }
         collectOutput();
         const bool normal = exit == QProcess::NormalExit && code == 0;
-        const bool empty = QString::fromUtf8(m_output).trimmed().isEmpty();
+        const auto answer = m_tools.at(m_results.size()).check == ToolCheck::Version ? m_output + m_error : m_output;
+        const bool empty = QString::fromUtf8(answer).trimmed().isEmpty();
         const bool ok = m_stopReason.isEmpty() && normal && !empty;
-        finish(ok, !m_stopReason.isEmpty() ? m_stopReason : ok ? tr("Версия получена")
-            : normal && empty ? tr("Пустой ответ на запрос версии")
-            : tr("Ошибка запроса версии (код %1)").arg(code));
+        finish(ok, !m_stopReason.isEmpty() ? m_stopReason : ok ? tr("Ответ получен")
+            : normal && empty ? tr("Пустой ответ на запрос")
+            : tr("Ошибка запроса (код %1)").arg(code));
     });
 }
 void ToolProbe::collectOutput()
 {
     if (!m_active || !m_stopReason.isEmpty()) { return; }
-    constexpr qsizetype limit = 16 * 1024;
-    m_output += m_process.read(limit + 1 - m_output.size());
-    if (m_output.size() > limit) {
+    const auto limit = qBound(qsizetype(1024), m_tools.at(m_results.size()).outputLimit, qsizetype(128 * 1024));
+    m_process.setReadChannel(QProcess::StandardOutput);
+    m_output += m_process.read(limit + 1 - m_output.size() - m_error.size());
+    m_process.setReadChannel(QProcess::StandardError);
+    m_error += m_process.read(limit + 1 - m_output.size() - m_error.size());
+    m_process.setReadChannel(QProcess::StandardOutput);
+    if (m_output.size() + m_error.size() > limit) {
         m_output.truncate(limit);
-        m_stopReason = tr("Ответ превысил 16 КиБ");
+        if (m_error.size() > limit - m_output.size()) { m_error.truncate(limit - m_output.size()); }
+        m_stopReason = tr("Ответ превысил %1 КиБ").arg(limit / 1024);
         m_process.kill();
     }
 }
@@ -57,18 +64,29 @@ void ToolProbe::next()
 {
     if (m_results.size() == m_tools.size()) { emit completed(); return; }
     const auto tool = m_tools.at(m_results.size());
-    m_output.clear(); m_stopReason.clear(); m_active = true;
+    m_output.clear(); m_error.clear(); m_stopReason.clear(); m_active = true;
     if (tool.program.isEmpty()) { finish(false, tr("Не найден")); return; }
     const QFileInfo file(tool.program);
     if (!file.isFile() || !file.isExecutable()) { finish(false, tr("Файл отсутствует или не исполняемый")); return; }
+    if (tool.check == ToolCheck::Latex && !m_directory.isValid()) {
+        finish(false, tr("Не удалось создать временный каталог проверки")); return;
+    }
+    m_process.setWorkingDirectory(tool.check == ToolCheck::Latex ? m_directory.path() : QString());
     m_process.start(tool.program, tool.arguments);
-    if (m_active) { m_timer.start(); }
+    if (m_active && m_process.state() != QProcess::NotRunning) {
+        if (!tool.input.isEmpty()) { m_process.write(tool.input); }
+        m_process.closeWriteChannel();
+        m_timer.start();
+    }
 }
 void ToolProbe::finish(bool success, const QString& status)
 {
     if (!m_active) { return; }
     m_active = false; m_timer.stop();
-    m_results.append({m_tools.at(m_results.size()), status, QString::fromUtf8(m_output).trimmed(), success});
+    const auto tool = m_tools.at(m_results.size());
+    const bool version = tool.check == ToolCheck::Version;
+    const auto output = QString::fromUtf8(m_output + (version ? QByteArray("\n") + m_error : QByteArray())).trimmed();
+    m_results.append({tool, status, output, success, version ? QString() : QString::fromUtf8(m_error).trimmed()});
     emit updated();
     QTimer::singleShot(0, this, &ToolProbe::next);
 }

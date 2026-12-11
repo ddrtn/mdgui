@@ -11,6 +11,7 @@
 int main(int argc, char* argv[])
 {
     QCoreApplication app(argc, argv);
+    if (app.arguments().contains("--version")) { std::puts("pandoc fixture"); return 0; }
     QFile input;
     if (!input.open(stdin, QIODevice::ReadOnly)) {
         return 2;

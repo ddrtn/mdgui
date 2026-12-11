@@ -26,6 +26,7 @@ private slots:
     void closeDuringQuery();
     void dialogAndClipboard();
     void menuPreservesDocument();
+    void separateStreams();
 };
 void ToolProbeTests::failuresAndContinuation()
 {
@@ -108,6 +109,22 @@ void ToolProbeTests::menuPreservesDocument()
     QCOMPARE(window.session()->sourceText(), source);
     QVERIFY(window.editor()->document()->isUndoAvailable());
     window.findChild<DependencyDialog*>()->close();
+}
+void ToolProbeTests::separateStreams()
+{
+    const QString fixture = QStringLiteral(MDGUI_TOOL_FIXTURE);
+    ToolProbe probe({{"writers", fixture, {"channels"}, ToolCheck::Writers},
+        {"version", fixture, {"stderr"}}, {"overflow", fixture, {"large-error"}}});
+    QSignalSpy done(&probe, &ToolProbe::completed); probe.start();
+    QTRY_COMPARE_WITH_TIMEOUT(done.count(), 1, 10000);
+    QCOMPARE(probe.results().size(), 3);
+    QVERIFY(probe.results()[0].success);
+    QCOMPARE(probe.results()[0].output, QString("html5"));
+    QCOMPARE(probe.results()[0].diagnostics, QString("typst"));
+    QVERIFY(probe.results()[1].success);
+    QVERIFY(probe.results()[1].output.contains("fixture version"));
+    QVERIFY(!probe.results()[2].success);
+    QVERIFY(probe.results()[2].output.size() <= 16384);
 }
 QTEST_MAIN(ToolProbeTests)
 #include "tool_probe_tests.moc"

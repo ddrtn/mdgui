@@ -5,11 +5,20 @@
 #include <QStringList>
 #include <QProcess>
 #include <QTimer>
+#include <QTemporaryDir>
 
-struct ToolSpec { QString name; QString program; QStringList arguments = {"--version"}; };
-struct ToolResult { ToolSpec tool; QString status; QString output; bool success = false; };
+enum class ToolCheck { Version, Readers, Writers, Options, Latex };
+struct ToolSpec {
+    QString name;
+    QString program;
+    QStringList arguments = {"--version"};
+    ToolCheck check = ToolCheck::Version;
+    QByteArray input = {};
+    qsizetype outputLimit = 16 * 1024;
+};
+struct ToolResult { ToolSpec tool; QString status; QString output; bool success = false; QString diagnostics = {}; };
 
-// Sequential, bounded version queries; never invokes a shell or conversion.
+// Bounded diagnostics without a shell or user document. LaTeX probes do not compile PDF.
 class ToolProbe : public QObject {
     Q_OBJECT
 public:
@@ -28,7 +37,9 @@ private:
     QList<ToolResult> m_results;
     QProcess m_process;
     QTimer m_timer;
+    QTemporaryDir m_directory;
     QByteArray m_output;
+    QByteArray m_error;
     QString m_stopReason;
     bool m_active = false;
     bool m_started = false;

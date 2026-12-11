@@ -1,6 +1,7 @@
 #include "main_window.h"
 #include "dependency_dialog.h"
 #include "tool_paths_dialog.h"
+#include "diagnostics/pandoc_checks.h"
 #include "preview/mermaid_renderer.h"
 #include "mdgui_build_id.h"
 #include "action_icons.h"
@@ -721,11 +722,12 @@ void MainWindow::createActions()
         const auto availability = [this] { return tr("По наличию исполняемых файлов:\nHTML / ODT / EPUB / FB2: %1\nPDF: %2")
             .arg(m_export->isAvailable(ExportService::Format::Html) ? tr("найдены") : tr("не найдены"),
                  m_export->isAvailable(ExportService::Format::Pdf) ? tr("найдены") : tr("не найдены")); };
-        const auto specs = [this] { const auto tools = ToolPaths::read(m_settings); return QList<ToolSpec>{
+        const auto specs = [this] { const auto tools = ToolPaths::read(m_settings); auto list = QList<ToolSpec>{
             {"Pandoc", m_export->pandocProgram()}, {tr("PDF — выбранный движок"), m_export->pdfEngine()},
             {"Mermaid (mmdr)", tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid},
             {"XeLaTeX", QStandardPaths::findExecutable("xelatex")},
-            {"Typst", QStandardPaths::findExecutable("typst")}}; };
+            {"Typst", QStandardPaths::findExecutable("typst")}};
+            list.append(PandocChecks::requests(m_export->pandocProgram())); return list; };
         auto* dialog = new DependencyDialog(specs(), availability(), this);
         connect(dialog, &DependencyDialog::pathsRequested, this, [this, dialog, specs, availability] {
             const bool saved = editToolPaths(ToolPaths::read(m_settings), [this](const ToolPaths& paths) {

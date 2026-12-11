@@ -53,6 +53,8 @@ add_library(mdgui_core STATIC
     src/diagnostics/tool_probe.cpp
     src/diagnostics/tool_paths.cpp
     src/diagnostics/tool_paths.h
+    src/diagnostics/pandoc_checks.cpp
+    src/diagnostics/pandoc_checks.h
     src/app/tool_paths_dialog.cpp
     src/app/tool_paths_dialog.h
     src/diagnostics/tool_probe.h
@@ -322,6 +324,10 @@ if(BUILD_TESTING)
         set_tests_properties(mdgui_build_identity_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     endif()
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_pandoc_checks_tests tests/unit/pandoc_checks_tests.cpp)
+    target_link_libraries(mdgui_pandoc_checks_tests PRIVATE mdgui_core Qt6::Test)
+    add_test(NAME mdgui_pandoc_checks_tests COMMAND mdgui_pandoc_checks_tests)
+    set_tests_properties(mdgui_pandoc_checks_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_tool_paths_tests tests/unit/tool_paths_tests.cpp)
     target_link_libraries(mdgui_tool_paths_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_tool_paths_tests PRIVATE

@@ -1,4 +1,5 @@
 #include "dependency_dialog.h"
+#include "diagnostics/pandoc_checks.h"
 #include "mdgui_build_id.h"
 #include "mdgui_version.h"
 #include <QApplication>
@@ -18,8 +19,8 @@ DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availab
     setObjectName("dependencyDialog"); setWindowTitle(tr("Диагностика зависимостей"));
     setAttribute(Qt::WA_DeleteOnClose);
     auto* layout = new QVBoxLayout(this);
-    auto* note = new QLabel(tr("Пути, выбранные приложением. Запрос версии не заменяет пробный экспорт; "
-        "пользовательские шаблоны и реальное преобразование здесь не проверяются."), this);
+    auto* note = new QLabel(tr("Проверяются версии, заявленные форматы/опции и подготовка LaTeX на встроенном образце. "
+        "Это не заменяет экспорт вашего документа; PDF здесь не компилируется."), this);
     note->setWordWrap(true); layout->addWidget(note);
     m_report->setObjectName("dependencyReport"); m_report->setReadOnly(true); layout->addWidget(m_report);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -49,10 +50,13 @@ void DependencyDialog::refresh()
         .arg(QStringLiteral(MDGUI_VERSION), QStringLiteral(MDGUI_BUILD_ID), QString::fromLatin1(qVersion()),
              m_availability, qEnvironmentVariable("XDG_DATA_HOME", tr("не задан")));
     report += m_complete ? tr("\nПроверка завершена.\n") : tr("\nПроверка выполняется…\n");
+    report += PandocChecks::summary(m_probe->results());
     for (const auto& result : m_probe->results()) {
         report += QString("\n%1\n%2\n%3\n%4\n").arg(result.tool.name,
             result.tool.program.isEmpty() ? tr("Путь не найден") : result.tool.program,
-            result.status, result.output);
+            result.status, result.tool.check == ToolCheck::Latex
+                ? tr("Подготовленный LaTeX используется для проверки; полный текст шаблона в отчёт не включён.")
+                + "\n" + result.diagnostics : result.output + "\n" + result.diagnostics);
     }
     m_report->setPlainText(report);
 }
