@@ -13,6 +13,7 @@
 #include <QRegularExpression>
 #include <QSaveFile>
 #include <QStandardPaths>
+#include <QProcessEnvironment>
 #include <QTemporaryDir>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -339,10 +340,20 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
     m_output = m_temporary->filePath(QStringLiteral("document.") + suffix);
     QStringList arguments = {QStringLiteral("--from=gfm"), QStringLiteral("--standalone"),
                               QStringLiteral("--output=") + m_output};
+    const bool typstPdf = format == Format::Pdf && QFileInfo(m_pdfEngine).baseName() == QStringLiteral("typst");
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (typstPdf) {
+        // Pandoc 3.11 selects relative media paths only for the literal "typst",
+        // not an absolute executable path. Keep the chosen executable first in
+        // this process's PATH; do not change the application's environment.
+        environment.insert("PATH", QFileInfo(m_pdfEngine).absolutePath() + QDir::listSeparator()
+            + environment.value("PATH"));
+    }
+    m_process.setProcessEnvironment(environment);
     if (format != Format::Pdf) {
         arguments.append(QStringLiteral("--to=") + (format == Format::Epub ? QStringLiteral("epub3") : suffix));
     } else {
-        arguments.append(QStringLiteral("--pdf-engine=") + m_pdfEngine);
+        arguments.append(QStringLiteral("--pdf-engine=") + (typstPdf ? QStringLiteral("typst") : m_pdfEngine));
         arguments.append(QStringLiteral("--variable=mainfont:") + options.pdfFont);
         if (options.pdfText.size != PdfTextOptions::Size::Default) {
             arguments.append(QStringLiteral("--variable=fontsize:%1pt")
@@ -571,7 +582,9 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
         }
         arguments.append(QStringLiteral("--embed-resources"));
     }
-    m_process.setWorkingDirectory(resourceDirectory);
+    // Typst and Pandoc's media files stay under the private export root. Source
+    // images are still read through --resource-path, including read-only projects.
+    m_process.setWorkingDirectory(typstPdf ? m_temporary->path() : resourceDirectory);
     if (source.contains(QLatin1Char('$'))) {
         const QString filterPath = m_temporary->filePath(QStringLiteral("math_images.lua"));
         QFile resource(QStringLiteral(":/export/math_images.lua"));

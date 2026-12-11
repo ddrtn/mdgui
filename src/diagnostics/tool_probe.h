@@ -8,7 +8,9 @@
 #include <QTemporaryDir>
 #include <memory>
 
-enum class ToolCheck { Version, Readers, Writers, Options, Latex, Mermaid, Pdf };
+class ExportService;
+
+enum class ToolCheck { Version, Readers, Writers, Options, Latex, Mermaid, Pdf, PandocPdf };
 struct ToolSpec {
     QString name;
     QString program;
@@ -17,10 +19,11 @@ struct ToolSpec {
     QByteArray input = {};
     qsizetype outputLimit = 16 * 1024;
     int timeoutMs = 0;
+    QString pdfEngine = {};
 };
 struct ToolResult { ToolSpec tool; QString status; QString output; bool success = false; QString diagnostics = {}; QByteArray artifact = {}; };
 
-// Bounded diagnostics without a shell or user document. Only Pdf compiles a built-in sample.
+// Bounded diagnostics without a shell or user document. PDF checks use built-in samples.
 class ToolProbe : public QObject {
     Q_OBJECT
 public:
@@ -41,6 +44,7 @@ private:
     QTimer m_timer;
     QTemporaryDir m_directory;
     std::unique_ptr<QTemporaryDir> m_pdfDirectory;
+    std::unique_ptr<ExportService> m_export;
     QByteArray m_artifact;
     int m_timeoutMs;
     QByteArray m_output;

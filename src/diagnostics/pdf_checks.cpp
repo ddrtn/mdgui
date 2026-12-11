@@ -3,6 +3,7 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QImage>
 #include <QObject>
 
 namespace {
@@ -12,6 +13,28 @@ QString engine(const QString& program)
     if (name.endsWith(".exe")) { name.chop(4); }
     return name;
 }
+}
+ToolSpec PdfChecks::pipelineRequest(const QString& pandoc, const QString& pdfEngine)
+{
+    return {QObject::tr("Pandoc → PDF: штатный экспорт встроенного образца"), pandoc, {},
+        ToolCheck::PandocPdf, {}, 128 * 1024, 15000, pdfEngine};
+}
+QString PdfChecks::pipelineSource()
+{
+    return QStringLiteral("# MDGUI PDF pipeline sample\n\nПроверка экспорта через Pandoc.\n\n"
+        "| Column | Value |\n| --- | --- |\n| Sample | 42 |\n\n"
+        "Inline math: $a^2+b^2=c^2$.\n\n```cpp\nint value = 42;\n```\n\n"
+        "![MDGUI sample image](mdgui-diagnostic.png)\n");
+}
+QString PdfChecks::preparePipeline(const QString& directory)
+{
+    QImage image(48, 24, QImage::Format_RGB32);
+    image.fill(QColor(40, 100, 190));
+    QFile file(QDir(directory).filePath("mdgui-diagnostic.png"));
+    if (!file.open(QIODevice::WriteOnly | QIODevice::NewOnly) || !image.save(&file, "PNG") || !file.flush()) {
+        return QObject::tr("Не удалось записать изображение встроенного образца.");
+    }
+    return {};
 }
 ToolSpec PdfChecks::request(const QString& program)
 {
@@ -64,6 +87,21 @@ QString PdfChecks::summary(const QList<ToolResult>& results)
         if (!result.success) { return QObject::tr("\nPDF: создание встроенного образца не подтверждено — %1\n").arg(result.status); }
         return QObject::tr("\nPDF: движок создал файл встроенного образца A4 (%1 байт). Проверены заголовок и EOF; "
             "полный разбор PDF, читаемость и экспорт вашего документа не проверялись.\nSHA-256 PDF: %2\n")
+            .arg(result.artifact.size()).arg(QString::fromLatin1(QCryptographicHash::hash(result.artifact, QCryptographicHash::Sha256).toHex()));
+    }
+    return {};
+}
+QString PdfChecks::pipelineSummary(const QList<ToolResult>& results)
+{
+    for (const auto& result : results) {
+        if (result.tool.check != ToolCheck::PandocPdf) { continue; }
+        QString text = QObject::tr("\nСвязка Pandoc → PDF; стандартный профиль A4, DejaVu Serif / DejaVu Sans Mono.\n"
+            "PDF-движок: %1\n").arg(result.tool.pdfEngine.isEmpty() ? QObject::tr("не найден") : result.tool.pdfEngine);
+        if (!result.success) {
+            return text + QObject::tr("Экспорт встроенного образца не подтверждён — %1\n").arg(result.status);
+        }
+        return text + QObject::tr("Штатный экспорт образца выполнен (%1 байт); проверены заголовок и EOF. "
+            "Читаемость, другие документы и пользовательские профили требуют отдельной проверки.\nSHA-256 PDF связки: %2\n")
             .arg(result.artifact.size()).arg(QString::fromLatin1(QCryptographicHash::hash(result.artifact, QCryptographicHash::Sha256).toHex()));
     }
     return {};

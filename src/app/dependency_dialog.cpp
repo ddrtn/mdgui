@@ -22,7 +22,7 @@ DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availab
     setAttribute(Qt::WA_DeleteOnClose);
     auto* layout = new QVBoxLayout(this);
     auto* note = new QLabel(tr("Проверяются версии, форматы/опции, подготовка LaTeX, встроенная Mermaid-диаграмма "
-        "и компиляция короткого PDF выбранным движком (до 15 с). Образцы создаются во временном каталоге; "
+        "и PDF: отдельно движок и штатный экспорт через Pandoc (по 15 с на пробу плюс остановка). Образцы создаются во временном каталоге; "
         "это не заменяет экспорт вашего документа."), this);
     note->setWordWrap(true); layout->addWidget(note);
     m_report->setObjectName("dependencyReport"); m_report->setReadOnly(true); layout->addWidget(m_report);
@@ -56,6 +56,7 @@ void DependencyDialog::refresh()
     report += PandocChecks::summary(m_probe->results());
     report += MermaidChecks::summary(m_probe->results());
     report += PdfChecks::summary(m_probe->results());
+    report += PdfChecks::pipelineSummary(m_probe->results());
     for (const auto& result : m_probe->results()) {
         report += QString("\n%1\n%2\n%3\n%4\n").arg(result.tool.name,
             result.tool.program.isEmpty() ? tr("Путь не найден") : result.tool.program,

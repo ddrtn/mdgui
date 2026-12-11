@@ -310,7 +310,7 @@ void ExportTests::pdfArguments()
     QVERIFY(awaitResult(finished));
     QVERIFY(finished.first().at(0).toBool());
     const auto args = QJsonDocument::fromJson(readBytes(target)).object().value(QStringLiteral("arguments")).toArray();
-    QVERIFY(args.contains(QStringLiteral("--pdf-engine=") + engine));
+    QVERIFY(args.contains(QStringLiteral("--pdf-engine=") + (typst ? QStringLiteral("typst") : engine)));
     QVERIFY(args.contains(QStringLiteral("--variable=mainfont:DejaVu Serif")));
     QVERIFY(args.contains(typst ? QStringLiteral("--variable=codefont:DejaVu Sans Mono")
                                : QStringLiteral("--variable=monofont:DejaVu Sans Mono")));

@@ -103,7 +103,7 @@ void ToolProbeTests::menuPreservesDocument()
     QCOMPARE(window.findChildren<DependencyDialog*>().size(), 1);
     auto* dialog = window.findChild<DependencyDialog*>();
     auto* report = dialog->findChild<QPlainTextEdit*>("dependencyReport"); QVERIFY(report);
-    QTRY_VERIFY_WITH_TIMEOUT(report->toPlainText().contains("Проверка завершена"), 20000);
+    QTRY_VERIFY_WITH_TIMEOUT(report->toPlainText().contains("Проверка завершена"), 75000);
     const auto screenshot = qEnvironmentVariable("MDGUI_DIAGNOSTICS_MENU_SCREENSHOT");
     if (!screenshot.isEmpty()) { QVERIFY(dialog->grab().save(screenshot)); }
     QCOMPARE(window.session()->sourceText(), source);

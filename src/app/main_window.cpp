@@ -732,6 +732,7 @@ void MainWindow::createActions()
             list.append(PandocChecks::requests(m_export->pandocProgram()));
             list.append(MermaidChecks::request(tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid));
             list.append(PdfChecks::request(m_export->pdfEngine()));
+            list.append(PdfChecks::pipelineRequest(m_export->pandocProgram(), m_export->pdfEngine()));
             return list; };
         auto* dialog = new DependencyDialog(specs(), availability(), this);
         connect(dialog, &DependencyDialog::pathsRequested, this, [this, dialog, specs, availability] {
