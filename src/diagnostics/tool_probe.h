@@ -7,7 +7,7 @@
 #include <QTimer>
 #include <QTemporaryDir>
 
-enum class ToolCheck { Version, Readers, Writers, Options, Latex };
+enum class ToolCheck { Version, Readers, Writers, Options, Latex, Mermaid };
 struct ToolSpec {
     QString name;
     QString program;

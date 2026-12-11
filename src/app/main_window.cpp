@@ -2,6 +2,7 @@
 #include "dependency_dialog.h"
 #include "tool_paths_dialog.h"
 #include "diagnostics/pandoc_checks.h"
+#include "diagnostics/mermaid_checks.h"
 #include "preview/mermaid_renderer.h"
 #include "mdgui_build_id.h"
 #include "action_icons.h"
@@ -727,7 +728,9 @@ void MainWindow::createActions()
             {"Mermaid (mmdr)", tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid},
             {"XeLaTeX", QStandardPaths::findExecutable("xelatex")},
             {"Typst", QStandardPaths::findExecutable("typst")}};
-            list.append(PandocChecks::requests(m_export->pandocProgram())); return list; };
+            list.append(PandocChecks::requests(m_export->pandocProgram()));
+            list.append(MermaidChecks::request(tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid));
+            return list; };
         auto* dialog = new DependencyDialog(specs(), availability(), this);
         connect(dialog, &DependencyDialog::pathsRequested, this, [this, dialog, specs, availability] {
             const bool saved = editToolPaths(ToolPaths::read(m_settings), [this](const ToolPaths& paths) {

@@ -149,10 +149,14 @@ void ToolPathsTests::liveMermaidChange()
     answer.start(20);
     diagnostics->findChild<QPushButton*>("chooseToolPaths")->click();
     QVERIFY(visited);
+    // Stop the separate diagnostic sample before observing the preview's input.
+    delete diagnostics;
     QTRY_VERIFY_WITH_TIMEOUT(QFile::exists(captured), 10000);
     QTRY_VERIFY_WITH_TIMEOUT(!window.preview()->isRendering(), 10000);
     QCOMPARE(window.session()->sourceText(), source);
     QVERIFY(window.editor()->document()->isUndoAvailable());
+    QFile input(captured); QVERIFY(input.open(QIODevice::ReadOnly));
+    QCOMPARE(input.readAll().trimmed(), QByteArray("graph TD\nA-->B"));
 }
 void ToolPathsTests::realSelectedPandoc()
 {

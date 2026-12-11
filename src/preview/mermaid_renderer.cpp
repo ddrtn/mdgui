@@ -160,54 +160,7 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
         return {{}, QStringLiteral("Mermaid: ошибка mmdr. %1")
             .arg(QString::fromUtf8(errors.left(2048)).trimmed())};
     }
-    // No script, HTML, bitmap/file resources or external references enter the document.
-    if (svg.size() > 4 * 1024 * 1024 || svg.contains("<!DOCTYPE") || svg.contains("<!ENTITY")) {
-        return {{}, QStringLiteral("Mermaid: небезопасный или слишком большой SVG.")};
-    }
-    QXmlStreamReader xml(svg);
-    bool root = false;
-    static const QSet<QString> allowedElements{
-        "svg", "g", "path", "rect", "text", "tspan", "defs", "marker", "polygon",
-        "polyline", "line", "circle", "ellipse", "lineargradient", "radialgradient",
-        "stop", "clippath", "style", "title", "desc"};
-    int depth = 0;
-    bool inStyle = false;
-    while (!xml.atEnd()) {
-        xml.readNext();
-        if (xml.isEndElement()) {
-            if (xml.name().compare(QStringLiteral("style"), Qt::CaseInsensitive) == 0) {
-                inStyle = false;
-            }
-            --depth;
-        }
-        if ((xml.isCharacters() && inStyle && unsafeStyle(xml.text().toString()))
-            || xml.isProcessingInstruction()) {
-            return {{}, QStringLiteral("Mermaid: активное содержимое SVG запрещено.")};
-        }
-        if (!xml.isStartElement()) {
-            continue;
-        }
-        const QString name = xml.name().toString().toLower();
-        inStyle = name == QStringLiteral("style");
-        if (!root && name != "svg") {
-            return {{}, QStringLiteral("Mermaid: обработчик не вернул SVG.")};
-        }
-        root = true;
-        if (++depth > 64 || !allowedElements.contains(name)) {
-            return {{}, QStringLiteral("Mermaid: внешние ресурсы и активное содержимое SVG запрещены.")};
-        }
-        for (const auto& attribute : xml.attributes()) {
-            const QString attributeName = attribute.name().toString().toLower();
-            if (attributeName.startsWith(QStringLiteral("on"))
-                || (attributeName == "href" && !attribute.value().startsWith(QLatin1Char('#')))
-                || unsafeStyle(attribute.value().toString())) {
-                return {{}, QStringLiteral("Mermaid: небезопасная ссылка или обработчик в SVG.")};
-            }
-        }
-    }
-    if (!root || xml.hasError()) {
-        return {{}, QStringLiteral("Mermaid: некорректный SVG: %1").arg(xml.errorString())};
-    }
+    if (const auto error = validateSvg(svg); !error.isEmpty()) { return {{}, error}; }
     svg = SvgText::normalizeLines(svg);
     if (flowchart.match(source).hasMatch()) {
         svg = SvgRoutes::straightenBranchStubs(svg);
@@ -227,4 +180,57 @@ MermaidResult MermaidRenderer::render(const QString& source, const QString& prog
     }
     m_cache.insert(key, new QByteArray(svg), static_cast<int>(svg.size()));
     return {svg, {}};
+}
+
+QString MermaidRenderer::validateSvg(const QByteArray& svg)
+{
+    // No script, HTML, bitmap/file resources or external references enter the document.
+    if (svg.size() > 4 * 1024 * 1024 || svg.contains("<!DOCTYPE") || svg.contains("<!ENTITY")) {
+        return QStringLiteral("Mermaid: небезопасный или слишком большой SVG.");
+    }
+    QXmlStreamReader xml(svg);
+    bool root = false;
+    static const QSet<QString> allowedElements{
+        "svg", "g", "path", "rect", "text", "tspan", "defs", "marker", "polygon",
+        "polyline", "line", "circle", "ellipse", "lineargradient", "radialgradient",
+        "stop", "clippath", "style", "title", "desc"};
+    int depth = 0;
+    bool inStyle = false;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        if (xml.isEndElement()) {
+            if (xml.name().compare(QStringLiteral("style"), Qt::CaseInsensitive) == 0) {
+                inStyle = false;
+            }
+            --depth;
+        }
+        if ((xml.isCharacters() && inStyle && unsafeStyle(xml.text().toString()))
+            || xml.isProcessingInstruction()) {
+            return QStringLiteral("Mermaid: активное содержимое SVG запрещено.");
+        }
+        if (!xml.isStartElement()) {
+            continue;
+        }
+        const QString name = xml.name().toString().toLower();
+        inStyle = name == QStringLiteral("style");
+        if (!root && name != "svg") {
+            return QStringLiteral("Mermaid: обработчик не вернул SVG.");
+        }
+        root = true;
+        if (++depth > 64 || !allowedElements.contains(name)) {
+            return QStringLiteral("Mermaid: внешние ресурсы и активное содержимое SVG запрещены.");
+        }
+        for (const auto& attribute : xml.attributes()) {
+            const QString attributeName = attribute.name().toString().toLower();
+            if (attributeName.startsWith(QStringLiteral("on"))
+                || (attributeName == "href" && !attribute.value().startsWith(QLatin1Char('#')))
+                || unsafeStyle(attribute.value().toString())) {
+                return QStringLiteral("Mermaid: небезопасная ссылка или обработчик в SVG.");
+            }
+        }
+    }
+    if (!root || xml.hasError()) {
+        return QStringLiteral("Mermaid: некорректный SVG: %1").arg(xml.errorString());
+    }
+    return {};
 }

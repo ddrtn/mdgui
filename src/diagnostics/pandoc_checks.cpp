@@ -15,7 +15,7 @@ QList<ToolSpec> PandocChecks::requests(const QString& program)
 QString PandocChecks::summary(const QList<ToolResult>& results)
 {
     bool haveChecks = false;
-    for (const auto& result : results) { haveChecks |= result.tool.check != ToolCheck::Version; }
+    for (const auto& result : results) { haveChecks |= result.tool.check != ToolCheck::Version && result.tool.check != ToolCheck::Mermaid; }
     if (!haveChecks) { return {}; }
     QString text = QObject::tr("\nВозможности выбранного Pandoc (без компиляции PDF):\n");
     bool awaiting = false;

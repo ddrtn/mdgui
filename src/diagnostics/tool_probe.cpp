@@ -1,5 +1,7 @@
 #include "tool_probe.h"
+#include "mermaid_checks.h"
 #include <QFileInfo>
+#include <QProcessEnvironment>
 #include <utility>
 
 ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
@@ -24,6 +26,10 @@ ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
         const auto answer = m_tools.at(m_results.size()).check == ToolCheck::Version ? m_output + m_error : m_output;
         const bool empty = QString::fromUtf8(answer).trimmed().isEmpty();
         const bool ok = m_stopReason.isEmpty() && normal && !empty;
+        if (ok && m_tools.at(m_results.size()).check == ToolCheck::Mermaid) {
+            const auto error = MermaidChecks::svgError(m_output);
+            if (!error.isEmpty()) { finish(false, error); return; }
+        }
         finish(ok, !m_stopReason.isEmpty() ? m_stopReason : ok ? tr("Ответ получен")
             : normal && empty ? tr("Пустой ответ на запрос")
             : tr("Ошибка запроса (код %1)").arg(code));
@@ -68,10 +74,17 @@ void ToolProbe::next()
     if (tool.program.isEmpty()) { finish(false, tr("Не найден")); return; }
     const QFileInfo file(tool.program);
     if (!file.isFile() || !file.isExecutable()) { finish(false, tr("Файл отсутствует или не исполняемый")); return; }
-    if (tool.check == ToolCheck::Latex && !m_directory.isValid()) {
+    const bool sample = tool.check == ToolCheck::Latex || tool.check == ToolCheck::Mermaid;
+    if (sample && !m_directory.isValid()) {
         finish(false, tr("Не удалось создать временный каталог проверки")); return;
     }
-    m_process.setWorkingDirectory(tool.check == ToolCheck::Latex ? m_directory.path() : QString());
+    m_process.setWorkingDirectory(sample ? m_directory.path() : QString());
+    auto environment = QProcessEnvironment::systemEnvironment();
+    if (tool.check == ToolCheck::Mermaid) {
+        environment.insert("XDG_CACHE_HOME", m_directory.path());
+        environment.insert("RAYON_NUM_THREADS", "1");
+    }
+    m_process.setProcessEnvironment(environment);
     m_process.start(tool.program, tool.arguments);
     if (m_active && m_process.state() != QProcess::NotRunning) {
         if (!tool.input.isEmpty()) { m_process.write(tool.input); }
