@@ -409,7 +409,7 @@ void PdfMathTests::realExport()
     QList<double> before, after;
     while (!xml.atEnd()) {
         xml.readNext();
-        if (!xml.isStartElement() || xml.name() != "word") { continue; }
+        if (!xml.isStartElement() || xml.name() != QStringLiteral("word")) { continue; }
         const auto attrs = xml.attributes();
         const double x1 = attrs.value("xMin").toDouble(), x2 = attrs.value("xMax").toDouble();
         const double y1 = attrs.value("yMin").toDouble(), y2 = attrs.value("yMax").toDouble();
@@ -472,7 +472,7 @@ void PdfMathTests::realCells()
     }
     QMap<QString, QRectF> words; QXmlStreamReader xml(bbox);
     while (!xml.atEnd()) {
-        xml.readNext(); if (!xml.isStartElement() || xml.name() != "word") { continue; }
+        xml.readNext(); if (!xml.isStartElement() || xml.name() != QStringLiteral("word")) { continue; }
         const auto a = xml.attributes();
         const QRectF rect(QPointF(a.value("xMin").toDouble(), a.value("yMin").toDouble()),
                           QPointF(a.value("xMax").toDouble(), a.value("yMax").toDouble()));
@@ -494,7 +494,7 @@ void PdfMathTests::realCells()
     if (!vector) {
         QXmlStreamReader trace(read(tracePath)); QList<QRectF> images;
         while (!trace.atEnd()) {
-            trace.readNext(); if (!trace.isStartElement() || trace.name() != "fill_image") { continue; }
+            trace.readNext(); if (!trace.isStartElement() || trace.name() != QStringLiteral("fill_image")) { continue; }
             const auto v = trace.attributes().value("transform").toString().split(' ', Qt::SkipEmptyParts);
             QCOMPARE(v.size(), 6);
             images.append(QRectF(v[4].toDouble(), v[5].toDouble(), v[0].toDouble(), v[3].toDouble()).normalized());
@@ -516,11 +516,11 @@ void PdfMathTests::realCells()
         QXmlStreamReader text(read(structuredPath)); bool math = false; int glyphs = 0;
         while (!text.atEnd()) {
             text.readNext(); if (!text.isStartElement()) { continue; }
-            if (text.name() == "font") {
+            if (text.name() == QStringLiteral("font")) {
                 const auto name = text.attributes().value("name").toString().toLower();
                 math = name.startsWith("cm") || name.startsWith("wnr");
             }
-            if (!math || text.name() != "char") { continue; }
+            if (!math || text.name() != QStringLiteral("char")) { continue; }
             const auto quad = text.attributes().value("quad").toString().split(' ', Qt::SkipEmptyParts);
             QCOMPARE(quad.size(), 8);
             const QRectF rect(QPointF(quad[0].toDouble(), quad[1].toDouble()),

@@ -482,7 +482,7 @@ void CodeClusterTests::wideClusterNegativeControl()
     bool complete = false;
     while (!xml.atEnd()) {
         xml.readNext();
-        if (xml.isStartElement() && xml.name() == "word") {
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
             const qreal right = xml.attributes().value("xMax").toDouble();
             const QString word = xml.readElementText();
             if (canonical(word) == canonical(text)) {
@@ -577,7 +577,7 @@ void CodeClusterTests::wideClusterPdf()
     QXmlStreamReader xml(bbox.output);
     while (!xml.atEnd()) {
         xml.readNext();
-        if (xml.isStartElement() && xml.name() == "word") {
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
             const qreal right = xml.attributes().value("xMax").toDouble();
             QVERIFY(right <= (widthMm - 25) * 72 / 25.4 + 0.5);
         }

@@ -196,7 +196,7 @@ void CodeLimitTests::geometry()
     QString text;
     while (!xml.atEnd()) {
         xml.readNext();
-        if (xml.isStartElement() && xml.name() == "word") {
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
             const auto a = xml.attributes();
             const qreal y = a.value("yMin").toDouble();
             if (y >= (size.height() - page.bottomMm) * 72 / 25.4) { continue; }

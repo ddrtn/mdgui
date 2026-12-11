@@ -1,8 +1,13 @@
 # Версии и локальные выпуски
 
 Единый источник номера приложения — корневой файл `VERSION`.
-Формат — `MAJOR.MINOR.PATCH`, например `0.2.0`. Не меняйте номер отдельно
+Формат — `MAJOR.MINOR.PATCH`, например `0.3.0`. Не меняйте номер отдельно
 в C++, ресурсах Windows или сценариях упаковки. История — `CHANGELOG.md`.
+
+Текущий выпуск — **0.3.0**. Изменения, файлы и ограничения описаны в
+[RELEASE_0.3.0.md](RELEASE_0.3.0.md). AppImage для него собирается в отдельном
+Debian 12-окружении на office; Windows-комплект включает `BUILD-ID.txt`
+автоматически, до расчёта контрольных сумм.
 
 ## Подготовка
 
@@ -25,10 +30,10 @@
 Из корня репозитория после конфигурации Release в `../mdgui-build/`:
 
 ```sh
-MDGUI_APPIMAGE_OUTPUT_DIR="$PWD/../mdgui-appimage-0.2.0" tools/build-appimage.sh
+MDGUI_APPIMAGE_OUTPUT_DIR="$PWD/../mdgui-appimage-0.3.0" tools/build-appimage.sh
 ```
 
-Сценарий сам читает `VERSION` и создаёт `MDGUI-0.2.0-x86_64.AppImage`.
+Сценарий сам читает `VERSION` и создаёт `MDGUI-0.3.0-x86_64.AppImage`.
 В AppImage включены номер версии, журнал изменений и `mmdr` с лицензией.
 Pandoc и PDF-движок устанавливаются отдельно.
 
@@ -40,8 +45,8 @@ Pandoc и PDF-движок устанавливаются отдельно.
 
 ```sh
 python3 tools/build-windows-installer.py \
-  --bundle ../mdgui-build-win64/portable-0.2.0 \
-  --output ../mdgui-build-win64/MDGUI-0.2.0-Windows-x64-Setup.exe
+  --bundle ../mdgui-build-win64/portable-0.3.0 \
+  --output ../mdgui-build-win64/MDGUI-0.3.0-Windows-x64-Setup.exe
 ```
 
 Установщик читает версию из проверенного комплекта. Если указан `--version`,

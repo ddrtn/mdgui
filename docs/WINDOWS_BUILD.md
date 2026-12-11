@@ -16,8 +16,8 @@ VC Redistributable не добавляет функции `USER32.dll`. На Win
 проверять фактически загруженные библиотеки, а не заменять их наугад.
 
 Актуальная поставка:
-`../mdgui-releases/0.2.0/MDGUI-0.2.0-Windows-x64-Setup.exe` и
-`../mdgui-releases/0.2.0/MDGUI-0.2.0-Windows-x64.zip`.
+`../mdgui-releases/0.3.0/MDGUI-0.3.0-Windows-x64-Setup.exe` и
+`../mdgui-releases/0.3.0/MDGUI-0.3.0-Windows-x64.zip`.
 
 Кросс-сборка выполняется на Linux без изменения `/opt/qt`, `/usr`,
 системного PATH, настроек компилятора или пользовательских профилей.
@@ -107,7 +107,7 @@ CMake включает RC только на Windows и создаёт `mdgui.rc`
 ```sh
 cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
   -DQT_ROOT=/opt/qt/6.9.3/mingw_64 \
-  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable-0.2.0" \
+  -DOUTPUT_DIR="$PWD/mdgui-build-win64/portable-0.3.0" \
   -DLICENSE_DIR="$PWD/mdgui-build-win64/licenses" \
   -DMMDR_BINARY="$PWD/mdgui-build-win64/mmdr.exe" \
   -P mdgui/cmake/BundleWindows.cmake
@@ -132,8 +132,8 @@ cmake -DBINARY="$PWD/mdgui-build-win64/app/mdgui.exe" \
 
 ```sh
 python3 mdgui/tools/build-windows-installer.py \
-  --bundle mdgui-build-win64/portable-0.2.0 \
-  --output mdgui-releases/0.2.0/MDGUI-0.2.0-Windows-x64-Setup.exe
+  --bundle mdgui-build-win64/portable-0.3.0 \
+  --output mdgui-releases/0.3.0/MDGUI-0.3.0-Windows-x64-Setup.exe
 ```
 
 Для локально распакованного NSIS дополнительно укажите `--makensis` (путь к
@@ -145,8 +145,8 @@ python3 mdgui/tools/build-windows-installer.py \
 удаляет только файлы поставки. Отдельный переносимый ZIP можно собрать командой:
 
 ```sh
-(cd mdgui-build-win64 && cmake -E tar cf ../mdgui-releases/0.2.0/MDGUI-0.2.0-Windows-x64.zip \
-  --format=zip -- portable-0.2.0)
+(cd mdgui-build-win64 && cmake -E tar cf ../mdgui-releases/0.3.0/MDGUI-0.3.0-Windows-x64.zip \
+  --format=zip -- portable-0.3.0)
 ```
 
 ## Ограничения и ручная проверка

@@ -12,6 +12,8 @@ The snapshot and tinyxml2 are checked in so builds work offline.
 
 Local integration patches:
 
+- `utils/render_limits.cpp`: define the per-thread budgets/cancellation state in
+  one translation unit to avoid duplicate TLS initialization thunks on MinGW 14.
 - `microtex.qrc`, `res/parser/resource_xml.h`, XML parser call sites, and
   `latex.cpp`: load fonts and metadata from a fixed Qt resource prefix, without
   searching the current directory or environment-defined resource locations.

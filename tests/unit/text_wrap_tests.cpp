@@ -67,8 +67,8 @@ QList<Word> words(const QByteArray& bytes)
     int page = 0;
     while (!xml.atEnd()) {
         xml.readNext();
-        if (xml.isStartElement() && xml.name() == "page") { ++page; }
-        if (xml.isStartElement() && xml.name() == "word") {
+        if (xml.isStartElement() && xml.name() == QStringLiteral("page")) { ++page; }
+        if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
             const auto a = xml.attributes();
             const QRectF box(QPointF(a.value("xMin").toDouble(), a.value("yMin").toDouble()),
                              QPointF(a.value("xMax").toDouble(), a.value("yMax").toDouble()));

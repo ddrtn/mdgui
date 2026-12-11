@@ -109,7 +109,7 @@ bool inlineCaption(const QString& raw, QTextDocument::MarkdownFeatures features)
     for (auto block = probe.begin(); block.isValid(); block = block.next()) {
         for (auto it = block.begin(); !it.atEnd(); ++it) {
             const auto format = it.fragment().charFormat();
-            if (format.isImageFormat() && format.toImageFormat().name() == "mdgui-caption-validation") {
+            if (format.isImageFormat() && format.toImageFormat().name() == QStringLiteral("mdgui-caption-validation")) {
                 return true;
             }
         }

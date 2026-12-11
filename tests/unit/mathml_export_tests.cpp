@@ -521,12 +521,12 @@ void MathmlExportTests::realBlockReader()
         xml.readNext();
         if (xml.isStartElement()) {
             ++depth;
-            if (xml.name() == "span" && !xml.attributes().value("data-mdgui-mode").isEmpty()) {
+            if (xml.name() == QStringLiteral("span") && !xml.attributes().value("data-mdgui-mode").isEmpty()) {
                 current = xml.attributes().value("id").toString();
                 QVERIFY(!expected.contains(current));
                 formulaDepth = depth;
                 expected[current].display = xml.attributes().value("class").toString().split(' ').contains("mdgui-math-display");
-            } else if (xml.name() == "img" && !current.isEmpty()) {
+            } else if (xml.name() == QStringLiteral("img") && !current.isEmpty()) {
                 auto& item = expected[current];
                 item.width = xml.attributes().value("width").toDouble();
                 item.height = xml.attributes().value("height").toDouble();
@@ -563,8 +563,8 @@ void MathmlExportTests::realBlockReader()
         QXmlStreamReader trace(read(base + ".xml")); int page = 0;
         while (!trace.atEnd()) {
             trace.readNext();
-            if (trace.isStartElement() && trace.name() == "page") { ++page; }
-            if (!trace.isStartElement() || trace.name() != "fill_image") { continue; }
+            if (trace.isStartElement() && trace.name() == QStringLiteral("page")) { ++page; }
+            if (!trace.isStartElement() || trace.name() != QStringLiteral("fill_image")) { continue; }
             const QSize pixels(trace.attributes().value("width").toInt(), trace.attributes().value("height").toInt());
             QString id;
             for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
@@ -607,8 +607,8 @@ void MathmlExportTests::realBlockReader()
         QXmlStreamReader bbox(read(base + "-bbox.html")); page = 0;
         while (!bbox.atEnd()) {
             bbox.readNext();
-            if (bbox.isStartElement() && bbox.name() == "page") { ++page; }
-            if (!bbox.isStartElement() || bbox.name() != "word") { continue; }
+            if (bbox.isStartElement() && bbox.name() == QStringLiteral("page")) { ++page; }
+            if (!bbox.isStartElement() || bbox.name() != QStringLiteral("word")) { continue; }
             const auto a = bbox.attributes();
             const QRectF rect(QPointF(a.value("xMin").toDouble(), a.value("yMin").toDouble()),
                 QPointF(a.value("xMax").toDouble(), a.value("yMax").toDouble()));

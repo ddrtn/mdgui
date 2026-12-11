@@ -275,10 +275,10 @@ void CodeStyleClusterTests::multiPrefixStyles()
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) { continue; }
-        if (xml.name() == "fontspec") {
+        if (xml.name() == QStringLiteral("fontspec")) {
             colors.insert(xml.attributes().value("id").toString(),
                           xml.attributes().value("color").toString());
-        } else if (xml.name() == "text") {
+        } else if (xml.name() == QStringLiteral("text")) {
             const QString color = colors.value(xml.attributes().value("font").toString());
             const QString text = xml.readElementText(QXmlStreamReader::IncludeChildElements);
             redPrefix |= color == "#ff0000" && text.contains("123");
@@ -669,10 +669,10 @@ void CodeStyleClusterTests::stylePreservation()
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) { continue; }
-        if (xml.name() == "fontspec") {
+        if (xml.name() == QStringLiteral("fontspec")) {
             colors.insert(xml.attributes().value("id").toString(),
                           xml.attributes().value("color").toString());
-        } else if (xml.name() == "text") {
+        } else if (xml.name() == QStringLiteral("text")) {
             const QString color = colors.value(xml.attributes().value("font").toString());
             const QString text = xml.readElementText(QXmlStreamReader::IncludeChildElements);
             redBase |= color == "#ff0000" && text.contains(u'\\');

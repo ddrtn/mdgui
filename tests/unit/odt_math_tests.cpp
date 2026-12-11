@@ -481,9 +481,9 @@ void OdtMathTests::realWide()
     QJsonObject provenance;
     while (!xml.atEnd()) {
         xml.readNext();
-        if (xml.isStartElement() && xml.name() == "user-defined"
+        if (xml.isStartElement() && xml.name() == QStringLiteral("user-defined")
             && xml.attributes().value("urn:oasis:names:tc:opendocument:xmlns:meta:1.0", "name")
-                == "MDGUI.OriginalMath") {
+                == QStringLiteral("MDGUI.OriginalMath")) {
             provenance = QJsonDocument::fromJson(xml.readElementText().toUtf8()).object();
         }
     }

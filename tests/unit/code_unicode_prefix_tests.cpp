@@ -325,10 +325,10 @@ void CodeUnicodePrefixTests::styledPrefix()
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) { continue; }
-        if (xml.name() == "fontspec") {
+        if (xml.name() == QStringLiteral("fontspec")) {
             colors.insert(xml.attributes().value("id").toString(),
                           xml.attributes().value("color").toString());
-        } else if (xml.name() == "text") {
+        } else if (xml.name() == QStringLiteral("text")) {
             const QString color = colors.value(xml.attributes().value("font").toString());
             const QString text = xml.readElementText(QXmlStreamReader::IncludeChildElements);
             if (color == "#ff0000") { red += text; }
@@ -420,7 +420,7 @@ void CodeUnicodePrefixTests::prefixWidthGuard()
         constexpr double right = (70.0 - 25.0) * 72.0 / 25.4;
         while (!xml.atEnd()) {
             xml.readNext();
-            if (xml.isStartElement() && xml.name() == "word") {
+            if (xml.isStartElement() && xml.name() == QStringLiteral("word")) {
                 overflow |= xml.attributes().value("xMax").toDouble() > right + 0.1;
             }
         }

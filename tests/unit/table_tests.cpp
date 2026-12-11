@@ -450,11 +450,11 @@ void TableTests::widePdf()
     while (!xml.atEnd()) {
         xml.readNext();
         if (!xml.isStartElement()) { continue; }
-        if (xml.name() == "page") {
+        if (xml.name() == QStringLiteral("page")) {
             ++pages;
             QVERIFY(qAbs(xml.attributes().value("width").toDouble() - 210 * 72 / 25.4) < 1);
             QVERIFY(qAbs(xml.attributes().value("height").toDouble() - 297 * 72 / 25.4) < 1);
-        } else if (xml.name() == "word") {
+        } else if (xml.name() == QStringLiteral("word")) {
             const auto attrs = xml.attributes();
             Word current{{}, attrs.value("xMin").toDouble(), attrs.value("xMax").toDouble(),
                          attrs.value("yMin").toDouble(), attrs.value("yMax").toDouble()};

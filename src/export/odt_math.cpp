@@ -81,7 +81,7 @@ bool xml(const QByteArray& bytes, QDomDocument* document, const QString& space,
                 element.setAttribute(name, declaration.namespaceUri().toString());
             }
             for (const auto& attribute : reader.attributes()) {
-                if (space == Math && (attribute.name() == "href" || attribute.name() == "src")) {
+                if (space == Math && (attribute.name() == QStringLiteral("href") || attribute.name() == QStringLiteral("src"))) {
                     return false;
                 }
                 element.setAttributeNS(attribute.namespaceUri().toString(),

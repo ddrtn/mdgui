@@ -7,11 +7,11 @@
 
 namespace tex {
 struct RenderLimits {
-    inline static thread_local bool active = false;
-    inline static thread_local unsigned remaining = 0;
-    inline static thread_local unsigned depth = 0;
-    inline static thread_local std::function<bool()> cancelled;
-    inline static thread_local std::chrono::steady_clock::time_point deadline;
+    static thread_local bool active;
+    static thread_local unsigned remaining;
+    static thread_local unsigned depth;
+    static thread_local std::function<bool()> cancelled;
+    static thread_local std::chrono::steady_clock::time_point deadline;
 
     static void check(size_t length = 0)
     {

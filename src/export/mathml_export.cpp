@@ -99,9 +99,9 @@ bool fragment(const QByteArray& bytes, const MathmlFormula& expected, const QStr
             if (++depth > 128) { return false; }
             if (depth == 2) {
                 if (++wrappers > 1) { return false; }
-                wrapper = xml.name() == "span" && xml.attributes().value("id") == "mdgui-" + expected.name
+                wrapper = xml.name() == QStringLiteral("span") && xml.attributes().value("id") == QStringLiteral("mdgui-") + expected.name
                     && xml.attributes().value("data-mdgui-source64").toLatin1() == expected.tex.toUtf8().toBase64();
-                const auto mode = xml.attributes().value("data-mdgui-mode");
+                const auto mode = xml.attributes().value("data-mdgui-mode").toString();
                 if (!wrapper || (mode != "mathml" && mode != "png")) { return false; }
                 *native = mode == "mathml";
             }
@@ -110,20 +110,20 @@ bool fragment(const QByteArray& bytes, const MathmlFormula& expected, const QStr
                 for (const auto& attribute : xml.attributes()) {
                     const auto key = attribute.name().toString().toLower();
                     if (key.startsWith("on") || key == "href" || key == "src") { return false; }
-                    if (key == "style" && (xml.name() != "mtd" || !QRegularExpression(
+                    if (key == "style" && (xml.name() != QStringLiteral("mtd") || !QRegularExpression(
                         "\\Atext-align: (left|right|center)(; padding-(left|right): 0)?\\z")
                         .match(attribute.value().toString()).hasMatch())) { return false; }
                 }
-                if (xml.name() == "math") {
+                if (xml.name() == QStringLiteral("math")) {
                     ++maths;
-                    if (xml.attributes().value("display") != (expected.display ? "block" : "inline")) { return false; }
+                    if (xml.attributes().value("display") != (expected.display ? QStringLiteral("block") : QStringLiteral("inline"))) { return false; }
                 }
-                if (xml.name() == "annotation") {
-                    if (xml.attributes().value("encoding") != "application/x-tex"
+                if (xml.name() == QStringLiteral("annotation")) {
+                    if (xml.attributes().value("encoding") != QStringLiteral("application/x-tex")
                         || xml.readElementText() != expected.tex) { return false; }
                     ++annotations; --depth;
                 }
-            } else if (xml.namespaceUri() == Xhtml && xml.name() == "img") {
+            } else if (xml.namespaceUri() == Xhtml && xml.name() == QStringLiteral("img")) {
                 ++images;
                 QByteArray png;
                 const auto src = xml.attributes().value("src").toString();
@@ -136,7 +136,7 @@ bool fragment(const QByteArray& bytes, const MathmlFormula& expected, const QStr
                     png = QByteArray::fromBase64(src.mid(prefix.size()).toLatin1());
                 }
                 if (QCryptographicHash::hash(png, QCryptographicHash::Sha256) != expected.pngSha256) { return false; }
-            } else if (depth > 1 && (xml.namespaceUri() != Xhtml || xml.name() != "span")) { return false; }
+            } else if (depth > 1 && (xml.namespaceUri() != Xhtml || xml.name() != QStringLiteral("span"))) { return false; }
         } else if (xml.isEndElement()) { --depth; }
     }
     return !xml.hasError() && wrapper && images == 1 && maths == (*native ? 1 : 0) && annotations == maths;
@@ -178,7 +178,7 @@ QByteArray addLink(const QByteArray& bytes, const QString& href, QString* detail
         xml.readNext();
         if (!safeToken(xml)) { *detail += QStringLiteral(": DTD/namespace"); return {}; }
         writer.writeCurrentToken(xml);
-        if (xml.isStartElement() && xml.namespaceUri() == Xhtml && xml.name() == "head") {
+        if (xml.isStartElement() && xml.namespaceUri() == Xhtml && xml.name() == QStringLiteral("head")) {
             if (head) { return {}; } head = true;
             writer.writeStartElement("link"); writer.writeAttribute("rel", "stylesheet");
             writer.writeAttribute("type", "text/css"); writer.writeAttribute("href", href); writer.writeEndElement();
@@ -301,7 +301,7 @@ QString MathmlExport::finish(const QString& path, bool epub, const QList<MathmlF
         QString opfPath;
         while (!c.atEnd()) {
             c.readNext(); if (!safeToken(c)) { return invalid(); }
-            if (c.isStartElement() && c.name() == "rootfile") {
+            if (c.isStartElement() && c.name() == QStringLiteral("rootfile")) {
                 if (!opfPath.isEmpty()) { return invalid(); }
                 opfPath = safePath(c.attributes().value("full-path").toString());
             }
@@ -319,14 +319,14 @@ QString MathmlExport::finish(const QString& path, bool epub, const QList<MathmlF
         while (!reader.atEnd()) {
             reader.readNext(); if (!safeToken(reader)) { return invalid(); }
             if (reader.isStartElement() && reader.namespaceUri() == Opf) {
-                if (reader.name() == "package") {
-                    if (package || reader.attributes().value("version") != "3.0") { return invalid(); }
+                if (reader.name() == QStringLiteral("package")) {
+                    if (package || reader.attributes().value("version") != QStringLiteral("3.0")) { return invalid(); }
                     package = true;
-                } else if (reader.name() == "item") {
+                } else if (reader.name() == QStringLiteral("item")) {
                     const auto id = reader.attributes().value("id").toString();
                     if (id.isEmpty() || ids.contains(id) || id.startsWith("mdgui-math-")) { return invalid(); }
                     ids.insert(id);
-                    if (reader.attributes().value("media-type") == "application/xhtml+xml") {
+                    if (reader.attributes().value("media-type") == QStringLiteral("application/xhtml+xml")) {
                         const auto chapter = safePath("EPUB/" + reader.attributes().value("href").toString());
                         if (chapter.isEmpty() || chapters.contains(id)) { return invalid(); }
                         chapters[id] = chapter;
@@ -334,9 +334,9 @@ QString MathmlExport::finish(const QString& path, bool epub, const QList<MathmlF
                             mathChapters.insert(id);
                         }
                     }
-                } else if (reader.name() == "itemref") { spine.insert(reader.attributes().value("idref").toString()); }
+                } else if (reader.name() == QStringLiteral("itemref")) { spine.insert(reader.attributes().value("idref").toString()); }
             }
-            if (reader.isEndElement() && reader.namespaceUri() == Opf && reader.name() == "manifest") {
+            if (reader.isEndElement() && reader.namespaceUri() == Opf && reader.name() == QStringLiteral("manifest")) {
                 if (manifest) { return invalid(); } manifest = true;
                 const QList<QPair<QString, QString>> assets = {{"styles/mdgui-math.css", "text/css"},
                     {"fonts/mdgui-math.ttf", "font/ttf"}, {"fonts/mdgui-math-LICENSE.txt", "text/plain"}};

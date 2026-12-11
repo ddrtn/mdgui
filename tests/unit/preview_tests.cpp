@@ -590,7 +590,7 @@ void PreviewTests::mermaidSourceSnapshot_data()
         QStringLiteral("  ```mermaid\n  flowchart LR\n    A --> B  \n  \n  ```\n"),
         QStringLiteral("> ```mermaid\n> flowchart LR\n> > literal  \n> \n> ```\n"),
         QStringLiteral("- Item\n\n  ```mermaid\n  flowchart LR\n   A --> B  \n  \n  ```\n"),
-        ("```mermaid\n" + body + "```\n").replace("\n", "\r\n")};
+        QString("```mermaid\n" + body + "```\n").replace("\n", "\r\n")};
     const QStringList expected{body, body, QStringLiteral("flowchart LR\n  A --> B  \n\n"),
         QStringLiteral("flowchart LR\n> literal  \n\n"),
         QStringLiteral("flowchart LR\n A --> B  \n\n"), body};
@@ -653,7 +653,7 @@ void PreviewTests::unfinishedMermaid_data()
     QTest::newRow("quote-ended")
         << QStringLiteral("> ```mermaid\n> %% SLOW\n> A[Кириллица]\n\nOutsideMarker\n")
         << false;
-    QTest::newRow("crlf") << ("```mermaid\n" + body).replace("\n", "\r\n") << false;
+    QTest::newRow("crlf") << QString("```mermaid\n" + body).replace("\n", "\r\n") << false;
     QTest::newRow("missing-program") << "```mermaid\n" + body << true;
 }
 
