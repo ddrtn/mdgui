@@ -3,6 +3,7 @@
 #include "tool_paths_dialog.h"
 #include "diagnostics/pandoc_checks.h"
 #include "diagnostics/mermaid_checks.h"
+#include "diagnostics/pdf_checks.h"
 #include "preview/mermaid_renderer.h"
 #include "mdgui_build_id.h"
 #include "action_icons.h"
@@ -730,6 +731,7 @@ void MainWindow::createActions()
             {"Typst", QStandardPaths::findExecutable("typst")}};
             list.append(PandocChecks::requests(m_export->pandocProgram()));
             list.append(MermaidChecks::request(tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid));
+            list.append(PdfChecks::request(m_export->pdfEngine()));
             return list; };
         auto* dialog = new DependencyDialog(specs(), availability(), this);
         connect(dialog, &DependencyDialog::pathsRequested, this, [this, dialog, specs, availability] {

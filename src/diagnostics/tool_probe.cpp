@@ -1,11 +1,12 @@
 #include "tool_probe.h"
 #include "mermaid_checks.h"
+#include "pdf_checks.h"
 #include <QFileInfo>
 #include <QProcessEnvironment>
 #include <utility>
 
 ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
-    : QObject(parent), m_tools(std::move(tools))
+    : QObject(parent), m_tools(std::move(tools)), m_timeoutMs(timeoutMs)
 {
     m_timer.setSingleShot(true);
     m_timer.setInterval(timeoutMs);
@@ -23,6 +24,15 @@ ToolProbe::ToolProbe(QList<ToolSpec> tools, QObject* parent, int timeoutMs)
         if (!m_active) { return; }
         collectOutput();
         const bool normal = exit == QProcess::NormalExit && code == 0;
+        if (m_tools.at(m_results.size()).check == ToolCheck::Pdf) {
+            if (!m_stopReason.isEmpty() || !normal) {
+                finish(false, m_stopReason.isEmpty() ? tr("Ошибка компиляции PDF (код %1)").arg(code) : m_stopReason);
+                return;
+            }
+            const auto error = PdfChecks::readArtifact(m_pdfDirectory->path(), &m_artifact);
+            finish(error.isEmpty(), error.isEmpty() ? tr("Создан PDF встроенного образца") : error);
+            return;
+        }
         const auto answer = m_tools.at(m_results.size()).check == ToolCheck::Version ? m_output + m_error : m_output;
         const bool empty = QString::fromUtf8(answer).trimmed().isEmpty();
         const bool ok = m_stopReason.isEmpty() && normal && !empty;
@@ -68,9 +78,10 @@ void ToolProbe::start()
 }
 void ToolProbe::next()
 {
+    m_pdfDirectory.reset();
     if (m_results.size() == m_tools.size()) { emit completed(); return; }
     const auto tool = m_tools.at(m_results.size());
-    m_output.clear(); m_error.clear(); m_stopReason.clear(); m_active = true;
+    m_output.clear(); m_error.clear(); m_artifact.clear(); m_stopReason.clear(); m_active = true;
     if (tool.program.isEmpty()) { finish(false, tr("Не найден")); return; }
     const QFileInfo file(tool.program);
     if (!file.isFile() || !file.isExecutable()) { finish(false, tr("Файл отсутствует или не исполняемый")); return; }
@@ -79,6 +90,13 @@ void ToolProbe::next()
         finish(false, tr("Не удалось создать временный каталог проверки")); return;
     }
     m_process.setWorkingDirectory(sample ? m_directory.path() : QString());
+    if (tool.check == ToolCheck::Pdf) {
+        m_pdfDirectory = std::make_unique<QTemporaryDir>();
+        if (!m_pdfDirectory->isValid()) { finish(false, tr("Не удалось создать временный каталог проверки")); return; }
+        const auto error = PdfChecks::prepare(tool.program, m_pdfDirectory->path());
+        if (!error.isEmpty()) { finish(false, error); return; }
+        m_process.setWorkingDirectory(m_pdfDirectory->path());
+    }
     auto environment = QProcessEnvironment::systemEnvironment();
     if (tool.check == ToolCheck::Mermaid) {
         environment.insert("XDG_CACHE_HOME", m_directory.path());
@@ -87,9 +105,9 @@ void ToolProbe::next()
     m_process.setProcessEnvironment(environment);
     m_process.start(tool.program, tool.arguments);
     if (m_active && m_process.state() != QProcess::NotRunning) {
-        if (!tool.input.isEmpty()) { m_process.write(tool.input); }
+        if (tool.check != ToolCheck::Pdf && !tool.input.isEmpty()) { m_process.write(tool.input); }
         m_process.closeWriteChannel();
-        m_timer.start();
+        m_timer.start(tool.timeoutMs > 0 ? tool.timeoutMs : m_timeoutMs);
     }
 }
 void ToolProbe::finish(bool success, const QString& status)
@@ -99,7 +117,7 @@ void ToolProbe::finish(bool success, const QString& status)
     const auto tool = m_tools.at(m_results.size());
     const bool version = tool.check == ToolCheck::Version;
     const auto output = QString::fromUtf8(m_output + (version ? QByteArray("\n") + m_error : QByteArray())).trimmed();
-    m_results.append({tool, status, output, success, version ? QString() : QString::fromUtf8(m_error).trimmed()});
+    m_results.append({tool, status, output, success, version ? QString() : QString::fromUtf8(m_error).trimmed(), m_artifact});
     emit updated();
     QTimer::singleShot(0, this, &ToolProbe::next);
 }

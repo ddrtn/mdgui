@@ -57,6 +57,8 @@ add_library(mdgui_core STATIC
     src/diagnostics/pandoc_checks.h
     src/diagnostics/mermaid_checks.cpp
     src/diagnostics/mermaid_checks.h
+    src/diagnostics/pdf_checks.cpp
+    src/diagnostics/pdf_checks.h
     src/app/tool_paths_dialog.cpp
     src/app/tool_paths_dialog.h
     src/diagnostics/tool_probe.h
@@ -326,6 +328,14 @@ if(BUILD_TESTING)
         set_tests_properties(mdgui_build_identity_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     endif()
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_pdf_engine_fixture tests/helpers/pdf_engine_fixture.cpp)
+    target_link_libraries(mdgui_pdf_engine_fixture PRIVATE Qt6::Gui)
+    add_executable(mdgui_pdf_checks_tests tests/unit/pdf_checks_tests.cpp)
+    target_link_libraries(mdgui_pdf_checks_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_pdf_checks_tests PRIVATE MDGUI_PDF_FIXTURE="$<TARGET_FILE:mdgui_pdf_engine_fixture>")
+    add_dependencies(mdgui_pdf_checks_tests mdgui_pdf_engine_fixture)
+    add_test(NAME mdgui_pdf_checks_tests COMMAND mdgui_pdf_checks_tests)
+    set_tests_properties(mdgui_pdf_checks_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_mermaid_checks_tests tests/unit/mermaid_checks_tests.cpp)
     target_link_libraries(mdgui_mermaid_checks_tests PRIVATE mdgui_core Qt6::Test)
     target_compile_definitions(mdgui_mermaid_checks_tests PRIVATE

@@ -1,6 +1,7 @@
 #include "dependency_dialog.h"
 #include "diagnostics/pandoc_checks.h"
 #include "diagnostics/mermaid_checks.h"
+#include "diagnostics/pdf_checks.h"
 #include "mdgui_build_id.h"
 #include "mdgui_version.h"
 #include <QApplication>
@@ -20,8 +21,9 @@ DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availab
     setObjectName("dependencyDialog"); setWindowTitle(tr("Диагностика зависимостей"));
     setAttribute(Qt::WA_DeleteOnClose);
     auto* layout = new QVBoxLayout(this);
-    auto* note = new QLabel(tr("Проверяются версии, форматы/опции, подготовка LaTeX и отображение встроенной Mermaid-диаграммы. "
-        "Это не заменяет экспорт вашего документа; PDF здесь не компилируется."), this);
+    auto* note = new QLabel(tr("Проверяются версии, форматы/опции, подготовка LaTeX, встроенная Mermaid-диаграмма "
+        "и компиляция короткого PDF выбранным движком (до 15 с). Образцы создаются во временном каталоге; "
+        "это не заменяет экспорт вашего документа."), this);
     note->setWordWrap(true); layout->addWidget(note);
     m_report->setObjectName("dependencyReport"); m_report->setReadOnly(true); layout->addWidget(m_report);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
@@ -53,6 +55,7 @@ void DependencyDialog::refresh()
     report += m_complete ? tr("\nПроверка завершена.\n") : tr("\nПроверка выполняется…\n");
     report += PandocChecks::summary(m_probe->results());
     report += MermaidChecks::summary(m_probe->results());
+    report += PdfChecks::summary(m_probe->results());
     for (const auto& result : m_probe->results()) {
         report += QString("\n%1\n%2\n%3\n%4\n").arg(result.tool.name,
             result.tool.program.isEmpty() ? tr("Путь не найден") : result.tool.program,
