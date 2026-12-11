@@ -18,6 +18,7 @@ public:
     ~MarkdownPreview() override;
     void render(const QString& source, const QString& documentPath);
     void invalidate();
+    void setMermaidProgram(const QString& program);
     void reset();
     bool isRendering() const;
     void navigateToAnchor(const QString& anchor);
@@ -47,6 +48,7 @@ private:
     std::unique_ptr<PreviewWorker> m_worker;
     QTimer m_resizeTimer;
     QString m_source;
+    QString m_mermaidProgram;
     QString m_displayedSource;
     QString m_documentPath;
     QString m_pendingAnchor;

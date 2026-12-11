@@ -12,7 +12,7 @@
 #include <utility>
 
 DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availability, QWidget* parent)
-    : QDialog(parent), m_probe(new ToolProbe(std::move(tools), this)),
+    : QDialog(parent), m_probe(nullptr),
       m_report(new QPlainTextEdit(this)), m_availability(availability)
 {
     setObjectName("dependencyDialog"); setWindowTitle(tr("Диагностика зависимостей"));
@@ -24,14 +24,24 @@ DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availab
     m_report->setObjectName("dependencyReport"); m_report->setReadOnly(true); layout->addWidget(m_report);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
     auto* copy = buttons->addButton(tr("Копировать отчёт"), QDialogButtonBox::ActionRole);
+    auto* paths = buttons->addButton(tr("Выбрать программы…"), QDialogButtonBox::ActionRole);
+    paths->setObjectName("chooseToolPaths");
+    connect(paths, &QPushButton::clicked, this, &DependencyDialog::pathsRequested);
     copy->setObjectName("copyDependencyReport");
     connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(m_report->toPlainText()); });
     connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject); layout->addWidget(buttons);
-    connect(m_probe, &ToolProbe::updated, this, &DependencyDialog::refresh);
-    connect(m_probe, &ToolProbe::completed, this, [this] { m_complete = true; refresh(); });
     auto size = QSize(650, 450);
     if (auto* current = screen()) { size = size.boundedTo(current->availableGeometry().size() - QSize(40, 40)); }
-    resize(size); refresh(); m_probe->start();
+    resize(size); restart(std::move(tools), availability);
+}
+void DependencyDialog::restart(QList<ToolSpec> tools, const QString& availability)
+{
+    delete m_probe;
+    m_probe = new ToolProbe(std::move(tools), this);
+    m_availability = availability; m_complete = false;
+    connect(m_probe, &ToolProbe::updated, this, &DependencyDialog::refresh);
+    connect(m_probe, &ToolProbe::completed, this, [this] { m_complete = true; refresh(); });
+    refresh(); m_probe->start();
 }
 void DependencyDialog::refresh()
 {

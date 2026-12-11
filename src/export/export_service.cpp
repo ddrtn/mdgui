@@ -187,6 +187,12 @@ bool ExportService::isBusy() const { return m_busy; }
 bool ExportService::wasCancelled() const { return m_cancelled; }
 QString ExportService::pdfEngine() const { return m_pdfEngine; }
 QString ExportService::pandocProgram() const { return m_pandoc; }
+bool ExportService::setPrograms(const QString& pandoc, const QString& pdfEngine, const QString& mermaid)
+{
+    if (m_busy) { return false; }
+    m_pandoc = pandoc; m_pdfEngine = pdfEngine; m_mermaidProgram = mermaid;
+    return true;
+}
 QStringList ExportService::warnings() const { return m_warnings; }
 bool ExportService::isAvailable(Format format) const
 {
@@ -664,7 +670,7 @@ bool ExportService::start(const QString& source, const QString& sourcePath, cons
             : qMin(diagrams.maximumHeightMm, area.height() - reserve);
     }
     m_preparation = std::make_unique<ExportPreparation>(source, m_temporary->path(),
-        format == Format::Html, MermaidRenderer::findProgram(), diagrams, reflowable,
+        format == Format::Html, m_mermaidProgram.isEmpty() ? MermaidRenderer::findProgram() : m_mermaidProgram, diagrams, reflowable,
         format == Format::Odt && options.odtEditableMath ? ExportPreparation::MathMode::EditableOdt
             : mathml ? ExportPreparation::MathMode::Mathml
             : options.pdfVectorMath && latexParagraphs ? ExportPreparation::MathMode::VectorPdf

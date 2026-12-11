@@ -1,4 +1,5 @@
 #include "print_dialog.h"
+#include "diagnostics/tool_paths.h"
 #include "action_icons.h"
 #include "export_page_widget.h"
 #include "export_paragraph_widget.h"
@@ -118,7 +119,7 @@ void showDocumentPrintDialog(QString source, QString sourcePath, QSettings& sett
     if (!printSettings(settings, &options, preview, parent)) { return; }
     QTemporaryDir temporary;
     if (!temporary.isValid()) { errorMessage(parent, QObject::tr("Не удалось создать каталог подготовки печати.")); return; }
-    DocumentPrinting::Preparation worker(source, sourcePath, temporary.path(), options);
+    DocumentPrinting::Preparation worker(source, sourcePath, temporary.path(), options, ToolPaths::read(settings).mermaid);
     QProgressDialog progress(QObject::tr("Подготовка документа к печати…"), QObject::tr("Отмена"), 0, 0, parent);
     progress.setObjectName(QStringLiteral("printPreparationProgress"));
     progress.setWindowTitle(QObject::tr("Печать документа"));

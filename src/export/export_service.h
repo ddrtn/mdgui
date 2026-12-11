@@ -52,6 +52,7 @@ public:
     bool isAvailable(Format format) const;
     QString pdfEngine() const;
     QString pandocProgram() const;
+    bool setPrograms(const QString& pandoc, const QString& pdfEngine, const QString& mermaid);
     // Diagnostics of the last accepted job, also available in the finished handler.
     QStringList warnings() const;
     void cancel();
@@ -70,6 +71,7 @@ private:
     bool publish(QString* error);
     QString m_pandoc;
     QString m_pdfEngine;
+    QString m_mermaidProgram;
     QProcess m_process;
     QTimer m_killTimer;
     std::unique_ptr<QTemporaryDir> m_temporary;

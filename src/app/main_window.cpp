@@ -1,5 +1,6 @@
 #include "main_window.h"
 #include "dependency_dialog.h"
+#include "tool_paths_dialog.h"
 #include "preview/mermaid_renderer.h"
 #include "mdgui_build_id.h"
 #include "action_icons.h"
@@ -102,6 +103,9 @@ MainWindow::MainWindow(QSettings& settings, QWidget* parent)
       m_searchInput(new QLineEdit(this)), m_tabs(new QTabBar(this))
 {
     setObjectName(QStringLiteral("mainWindow"));
+    const auto tools = ToolPaths::read(m_settings);
+    m_export->setPrograms(tools.resolvedPandoc(), tools.resolvedPdfEngine(), tools.mermaid);
+    m_preview->setMermaidProgram(tools.mermaid);
     InterfaceTheme::instance()->setTheme(InterfaceTheme::fromId(
         m_settings.value(QStringLiteral("interface/theme"), QStringLiteral("system")).toString()));
     resize(1000, 650);
@@ -714,14 +718,27 @@ void MainWindow::createActions()
         if (auto* existing = findChild<DependencyDialog*>("dependencyDialog")) {
             existing->show(); existing->raise(); existing->activateWindow(); return;
         }
-        const auto availability = tr("По наличию исполняемых файлов:\nHTML / ODT / EPUB / FB2: %1\nPDF: %2")
+        const auto availability = [this] { return tr("По наличию исполняемых файлов:\nHTML / ODT / EPUB / FB2: %1\nPDF: %2")
             .arg(m_export->isAvailable(ExportService::Format::Html) ? tr("найдены") : tr("не найдены"),
-                 m_export->isAvailable(ExportService::Format::Pdf) ? tr("найдены") : tr("не найдены"));
-        auto* dialog = new DependencyDialog({
+                 m_export->isAvailable(ExportService::Format::Pdf) ? tr("найдены") : tr("не найдены")); };
+        const auto specs = [this] { const auto tools = ToolPaths::read(m_settings); return QList<ToolSpec>{
             {"Pandoc", m_export->pandocProgram()}, {tr("PDF — выбранный движок"), m_export->pdfEngine()},
-            {"Mermaid (mmdr)", MermaidRenderer::findProgram()},
+            {"Mermaid (mmdr)", tools.mermaid.isEmpty() ? MermaidRenderer::findProgram() : tools.mermaid},
             {"XeLaTeX", QStandardPaths::findExecutable("xelatex")},
-            {"Typst", QStandardPaths::findExecutable("typst")}}, availability, this);
+            {"Typst", QStandardPaths::findExecutable("typst")}}; };
+        auto* dialog = new DependencyDialog(specs(), availability(), this);
+        connect(dialog, &DependencyDialog::pathsRequested, this, [this, dialog, specs, availability] {
+            const bool saved = editToolPaths(ToolPaths::read(m_settings), [this](const ToolPaths& paths) {
+                if (m_export->isBusy() || m_printing) { return tr("Дождитесь завершения экспорта или печати."); }
+                if (!paths.save(m_settings)) { return tr("Не удалось сохранить настройки программ."); }
+                m_export->setPrograms(paths.resolvedPandoc(), paths.resolvedPdfEngine(), paths.mermaid);
+                m_preview->setMermaidProgram(paths.mermaid);
+                m_previewDirty = true;
+                updatePreview();
+                return QString();
+            }, dialog);
+            if (saved) { dialog->restart(specs(), availability()); }
+        });
         dialog->show();
     });
     auto* about = helpMenu->addAction(tr("О программе…"));

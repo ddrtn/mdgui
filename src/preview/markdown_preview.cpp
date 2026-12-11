@@ -145,6 +145,13 @@ void MarkdownPreview::reset()
     installDocument(std::move(blank));
 }
 
+void MarkdownPreview::setMermaidProgram(const QString& program)
+{
+    if (m_mermaidProgram == program) { return; }
+    m_mermaidProgram = program;
+    invalidate();
+}
+
 void MarkdownPreview::render(const QString& source, const QString& documentPath)
 {
     m_resizeTimer.stop();
@@ -164,7 +171,7 @@ void MarkdownPreview::render(const QString& source, const QString& documentPath)
     request.dpiY = viewport()->logicalDpiY();
     request.dark = palette().color(QPalette::Base).lightness() < 128;
     request.pixelRatio = viewport()->devicePixelRatioF();
-    request.mermaidProgram = MermaidRenderer::findProgram();
+    request.mermaidProgram = m_mermaidProgram.isEmpty() ? MermaidRenderer::findProgram() : m_mermaidProgram;
     if (!asynchronous(source)) {
         if (m_worker) {
             m_worker->cancel(m_generation);
