@@ -1,4 +1,6 @@
 #include "main_window.h"
+#include "dependency_dialog.h"
+#include "preview/mermaid_renderer.h"
 #include "mdgui_build_id.h"
 #include "action_icons.h"
 #include "export_page_widget.h"
@@ -705,6 +707,23 @@ void MainWindow::createActions()
     createImageActions();
     auto* helpMenu = menuBar()->addMenu(tr("&Помощь"));
     helpMenu->setObjectName(QStringLiteral("helpMenu"));
+    auto* diagnostics = helpMenu->addAction(tr("Диагностика зависимостей…"));
+    diagnostics->setObjectName("dependencyDiagnosticsAction");
+    setActionIcon(diagnostics, QStringLiteral("search"));
+    connect(diagnostics, &QAction::triggered, this, [this] {
+        if (auto* existing = findChild<DependencyDialog*>("dependencyDialog")) {
+            existing->show(); existing->raise(); existing->activateWindow(); return;
+        }
+        const auto availability = tr("По наличию исполняемых файлов:\nHTML / ODT / EPUB / FB2: %1\nPDF: %2")
+            .arg(m_export->isAvailable(ExportService::Format::Html) ? tr("найдены") : tr("не найдены"),
+                 m_export->isAvailable(ExportService::Format::Pdf) ? tr("найдены") : tr("не найдены"));
+        auto* dialog = new DependencyDialog({
+            {"Pandoc", m_export->pandocProgram()}, {tr("PDF — выбранный движок"), m_export->pdfEngine()},
+            {"Mermaid (mmdr)", MermaidRenderer::findProgram()},
+            {"XeLaTeX", QStandardPaths::findExecutable("xelatex")},
+            {"Typst", QStandardPaths::findExecutable("typst")}}, availability, this);
+        dialog->show();
+    });
     auto* about = helpMenu->addAction(tr("О программе…"));
     about->setObjectName(QStringLiteral("aboutAction"));
     about->setMenuRole(QAction::AboutRole);

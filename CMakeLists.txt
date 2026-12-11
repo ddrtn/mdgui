@@ -50,6 +50,10 @@ target_include_directories(mdgui_math_engine PRIVATE src)
 target_link_libraries(mdgui_math_engine PRIVATE mdgui_microtex)
 
 add_library(mdgui_core STATIC
+    src/diagnostics/tool_probe.cpp
+    src/diagnostics/tool_probe.h
+    src/app/dependency_dialog.cpp
+    src/app/dependency_dialog.h
     assets/actions.qrc
     assets/export_filters.qrc
     src/app/action_icons.cpp
@@ -314,6 +318,16 @@ if(BUILD_TESTING)
         set_tests_properties(mdgui_build_identity_tests PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
     endif()
     find_package(Qt6 REQUIRED COMPONENTS Test)
+    add_executable(mdgui_tool_version_fixture tests/helpers/tool_version_fixture.cpp)
+    target_link_libraries(mdgui_tool_version_fixture PRIVATE Qt6::Core)
+    add_executable(mdgui_tool_probe_tests tests/unit/tool_probe_tests.cpp)
+    target_link_libraries(mdgui_tool_probe_tests PRIVATE mdgui_core Qt6::Test)
+    target_compile_definitions(mdgui_tool_probe_tests PRIVATE MDGUI_TOOL_FIXTURE="$<TARGET_FILE:mdgui_tool_version_fixture>")
+    add_dependencies(mdgui_tool_probe_tests mdgui_tool_version_fixture)
+    add_test(NAME mdgui_tool_probe_tests COMMAND mdgui_tool_probe_tests)
+    add_test(NAME mdgui_tool_probe_hidpi_tests COMMAND mdgui_tool_probe_tests dialogAndClipboard menuPreservesDocument)
+    set_tests_properties(mdgui_tool_probe_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60 RUN_SERIAL TRUE)
+    set_tests_properties(mdgui_tool_probe_hidpi_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_SCALE_FACTOR=1.5" TIMEOUT 60 RUN_SERIAL TRUE)
     add_executable(mdgui_reader_exports tests/integration/reader_exports.cpp)
     target_link_libraries(mdgui_reader_exports PRIVATE mdgui_core)
     add_executable(mdgui_odt_math_exports tests/integration/odt_math_exports.cpp)

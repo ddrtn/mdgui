@@ -1,0 +1,48 @@
+#include "dependency_dialog.h"
+#include "mdgui_build_id.h"
+#include "mdgui_version.h"
+#include <QApplication>
+#include <QClipboard>
+#include <QDialogButtonBox>
+#include <QLabel>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QScreen>
+#include <QVBoxLayout>
+#include <utility>
+
+DependencyDialog::DependencyDialog(QList<ToolSpec> tools, const QString& availability, QWidget* parent)
+    : QDialog(parent), m_probe(new ToolProbe(std::move(tools), this)),
+      m_report(new QPlainTextEdit(this)), m_availability(availability)
+{
+    setObjectName("dependencyDialog"); setWindowTitle(tr("Диагностика зависимостей"));
+    setAttribute(Qt::WA_DeleteOnClose);
+    auto* layout = new QVBoxLayout(this);
+    auto* note = new QLabel(tr("Пути, выбранные приложением. Запрос версии не заменяет пробный экспорт; "
+        "пользовательские шаблоны и реальное преобразование здесь не проверяются."), this);
+    note->setWordWrap(true); layout->addWidget(note);
+    m_report->setObjectName("dependencyReport"); m_report->setReadOnly(true); layout->addWidget(m_report);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, this);
+    auto* copy = buttons->addButton(tr("Копировать отчёт"), QDialogButtonBox::ActionRole);
+    copy->setObjectName("copyDependencyReport");
+    connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(m_report->toPlainText()); });
+    connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject); layout->addWidget(buttons);
+    connect(m_probe, &ToolProbe::updated, this, &DependencyDialog::refresh);
+    connect(m_probe, &ToolProbe::completed, this, [this] { m_complete = true; refresh(); });
+    auto size = QSize(650, 450);
+    if (auto* current = screen()) { size = size.boundedTo(current->availableGeometry().size() - QSize(40, 40)); }
+    resize(size); refresh(); m_probe->start();
+}
+void DependencyDialog::refresh()
+{
+    QString report = tr("MDGUI %1\nСборка: %2\nQt: %3\n\n%4\n\nXDG_DATA_HOME: %5\n")
+        .arg(QStringLiteral(MDGUI_VERSION), QStringLiteral(MDGUI_BUILD_ID), QString::fromLatin1(qVersion()),
+             m_availability, qEnvironmentVariable("XDG_DATA_HOME", tr("не задан")));
+    report += m_complete ? tr("\nПроверка завершена.\n") : tr("\nПроверка выполняется…\n");
+    for (const auto& result : m_probe->results()) {
+        report += QString("\n%1\n%2\n%3\n%4\n").arg(result.tool.name,
+            result.tool.program.isEmpty() ? tr("Путь не найден") : result.tool.program,
+            result.status, result.output);
+    }
+    m_report->setPlainText(report);
+}

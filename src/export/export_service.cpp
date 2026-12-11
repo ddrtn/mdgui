@@ -186,6 +186,7 @@ ExportService::~ExportService()
 bool ExportService::isBusy() const { return m_busy; }
 bool ExportService::wasCancelled() const { return m_cancelled; }
 QString ExportService::pdfEngine() const { return m_pdfEngine; }
+QString ExportService::pandocProgram() const { return m_pandoc; }
 QStringList ExportService::warnings() const { return m_warnings; }
 bool ExportService::isAvailable(Format format) const
 {

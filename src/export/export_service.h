@@ -51,6 +51,7 @@ public:
     bool wasCancelled() const;
     bool isAvailable(Format format) const;
     QString pdfEngine() const;
+    QString pandocProgram() const;
     // Diagnostics of the last accepted job, also available in the finished handler.
     QStringList warnings() const;
     void cancel();
