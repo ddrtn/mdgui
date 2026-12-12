@@ -7,6 +7,9 @@
 и через `mdgui --version`. История изменений — в [CHANGELOG.md](CHANGELOG.md),
 порядок подготовки выпусков — в [руководстве](docs/RELEASING.md).
 
+[Скачать MDGUI 0.3.0](https://gitflic.ru/project/egbobryshev/mdgui/release/7e323a08-3808-43df-944f-19cfdb0070ee).
+AppImage и установщик Windows находятся в ZIP-архивах; распакуйте их перед запуском.
+
 ## Возможности
 
 - Редактирование с подсветкой Markdown и панелью форматирования.
