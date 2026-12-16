@@ -628,6 +628,7 @@ Windows-поставка проверена на уровне сборки, им
 
 - [План разработки](DEVELOPMENT_PLAN.md)
 - [Правила разработки](AGENTS.md)
+- [Настройка отправки в GitFlic и GitHub](docs/GIT_MIRROR.md)
 - [Сборка Windows](docs/WINDOWS_BUILD.md)
 - [Сборка AppImage](docs/APPIMAGE_BUILD.md)
 - [Формулы и ограничения синтаксиса](docs/MATH.md)
